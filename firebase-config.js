@@ -1,6 +1,9 @@
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyDUsY4lacfSkvJZk_8_wd0IAqHSgFBc3VI",
-  authDomain: "movi-3c57a.firebaseapp.com",
+  // On movirank.com, sign-in runs through the helper pages the site hosts itself
+  // under /__/auth/ (scripts/sync-auth-helpers.sh). Using firebaseapp.com there
+  // breaks redirect sign-in in browsers that partition third-party storage.
+  authDomain: location.hostname === "movirank.com" ? "movirank.com" : "movi-3c57a.firebaseapp.com",
   projectId: "movi-3c57a",
   storageBucket: "movi-3c57a.firebasestorage.app",
   messagingSenderId: "414090157982",
