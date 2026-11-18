@@ -8183,5 +8183,6 @@ const MOVIE_DATA = [
   [820609,"No One Will Save You",2023,"Horror","/ehGIDAMaYy6Eg0o8ga0oqflDjqW.jpg"],
   [1020006,"Priscilla",2023,"Drama","/uDCeELWWpsNq7ErM61Yuq70WAE9.jpg"],
   [1047041,"Detective Conan: Black Iron Submarine",2023,"Animation","/ksQ8uNgoWsVH6a0oPB6zx08pOwU.jpg"],
-  [762430,"Retribution",2023,"Thriller","/oUmmY7QWWn7OhKlcPOnirHJpP1F.jpg"]
+  [762430,"Retribution",2023,"Thriller","/oUmmY7QWWn7OhKlcPOnirHJpP1F.jpg"],
+  [1778991,"The Other End",2026,"Short","/gdA29a7sMQurVJbtYUl3i9DLJeV.jpg"]
 ];

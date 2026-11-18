@@ -96,12 +96,45 @@
       }
     }
 
+    // ─── Title URLs ─────────────────────────────────────────────
+    // Every movie and show has a page at /movie/<tmdb id> or /tv/<tmdb id>. The
+    // site is static, so 404.html forwards those paths here as /?movie=<id>.
+    function readTitleRoute() {
+      var path = window.location.pathname.match(/^\/(movie|tv)\/(\d+)\/?$/);
+      if (path) return { id: Number(path[2]), isTV: path[1] === "tv" };
+      var params = new URLSearchParams(window.location.search);
+      var movieId = params.get("movie");
+      var tvId = params.get("tv");
+      if (movieId && /^\d+$/.test(movieId)) return { id: Number(movieId), isTV: false };
+      if (tvId && /^\d+$/.test(tvId)) return { id: Number(tvId), isTV: true };
+      return null;
+    }
+
+    function titlePath(id, isTV) {
+      return "/" + (isTV ? "tv" : "movie") + "/" + id;
+    }
+
+    // Custom entries have no TMDB id, so there is no page to link to.
+    function isCustomTitle(id) {
+      return typeof id === "string" && id.indexOf("custom_") === 0;
+    }
+
+    function copyTitleLink(id, isTV, onToast) {
+      var url = window.location.origin + titlePath(id, isTV);
+      if (!navigator.clipboard) { onToast("Link: " + url); return; }
+      navigator.clipboard.writeText(url).then(function() {
+        onToast("Link copied to clipboard!");
+      }).catch(function() {
+        onToast("Link: " + url);
+      });
+    }
+
     // ─── Poster Component ───────────────────────────────────────
     function Poster({ poster, title, className, style, size }) {
       const [failed, setFailed] = React.useState(false);
       // A new poster path deserves a fresh attempt
       React.useEffect(() => { setFailed(false); }, [poster]);
-      const base = size === "lg" ? TMDB_IMG_LG : TMDB_IMG;
+      const base = size === "xl" ? TMDB_IMG_XL : size === "lg" ? TMDB_IMG_LG : TMDB_IMG;
       if (poster && !failed) {
         return <img src={`${base}${poster}`} alt={title} className={className} style={style} loading="lazy" onError={() => setFailed(true)} />;
       }
@@ -3721,32 +3754,29 @@
       );
     }
 
-    function MovieDetail({ movie, onClose, onRerank, onRemove, rankedList, isTV, onShareCard }) {
-      var [tmdbDetail, setTmdbDetail] = useState(null);
-      var [detailLoading, setDetailLoading] = useState(false);
+    // Loads a title's TMDB record: credits and overview, plus the basics a title
+    // page needs when the title isn't in the local catalog.
+    function useTmdbDetail(id, isTV) {
+      var [detail, setDetail] = useState(null);
+      var [loading, setLoading] = useState(id != null);
+      var [failed, setFailed] = useState(false);
 
-      // Close on Escape
       useEffect(function() {
-        if (!movie) return;
-        function handleKey(e) { if (e.key === "Escape") onClose(); }
-        document.addEventListener("keydown", handleKey);
-        return function() { document.removeEventListener("keydown", handleKey); };
-      }, [movie && movie.id]);
-
-      // Fetch TMDB details when movie changes
-      useEffect(function() {
-        if (!movie || !TMDB_API_KEY) { setTmdbDetail(null); return; }
+        setDetail(null);
+        setFailed(false);
         // Only fetch for real TMDB IDs (not custom entries)
-        if (typeof movie.id === "string" && movie.id.indexOf("custom_") === 0) { setTmdbDetail(null); return; }
+        if (id == null || !TMDB_API_KEY || isCustomTitle(id)) { setLoading(false); return; }
 
         var cancelled = false;
-        setDetailLoading(true);
-        setTmdbDetail(null);
+        setLoading(true);
         var type = isTV ? "tv" : "movie";
-        var detailUrl = "https://api.themoviedb.org/3/" + type + "/" + movie.id + "?api_key=" + TMDB_API_KEY + "&language=en-US&append_to_response=credits";
+        var detailUrl = "https://api.themoviedb.org/3/" + type + "/" + id + "?api_key=" + TMDB_API_KEY + "&language=en-US&append_to_response=credits";
 
-        fetch(detailUrl).then(function(r) { return r.json(); }).then(function(data) {
-          if (cancelled) return; // a newer movie was opened; drop this stale response
+        fetch(detailUrl).then(function(r) {
+          if (!r.ok) throw new Error("TMDB " + r.status);
+          return r.json();
+        }).then(function(data) {
+          if (cancelled) return; // a newer title was opened; drop this stale response
           var director = "";
           var cast = [];
           if (data.credits) {
@@ -3760,7 +3790,12 @@
             }
             cast = (data.credits.cast || []).slice(0, 5).map(function(c) { return c.name; });
           }
-          setTmdbDetail({
+          var firstGenre = data.genres && data.genres[0];
+          setDetail({
+            title: (isTV ? data.name : data.title) || "",
+            year: ((isTV ? data.first_air_date : data.release_date) || "").slice(0, 4),
+            genre: firstGenre ? ((isTV ? TV_GENRE_MAP : GENRE_MAP)[firstGenre.id] || firstGenre.name) : "",
+            poster: data.poster_path || null,
             overview: data.overview || "",
             director: director,
             cast: cast,
@@ -3768,10 +3803,139 @@
             runtime: data.runtime || (data.episode_run_time && data.episode_run_time[0]) || null,
             seasons: data.number_of_seasons || null,
           });
-          setDetailLoading(false);
-        }).catch(function() { if (!cancelled) setDetailLoading(false); });
+          setLoading(false);
+        }).catch(function() {
+          if (cancelled) return;
+          setFailed(true);
+          setLoading(false);
+        });
         return function() { cancelled = true; };
-      }, [movie && movie.id, isTV]);
+      }, [id, isTV]);
+
+      return { detail: detail, loading: loading, failed: failed };
+    }
+
+    // A movie or show's own shareable page.
+    function TitlePage({ id, isTV, rankedList, watchlistIds, onRank, onWatchlist, onRerank, onShareCard, onToast, onHome }) {
+      var catalogEntry = useMemo(function() {
+        return (isTV ? TV_DB : MOVIE_DB).find(function(m) { return m.id === id; }) || null;
+      }, [id, isTV]);
+      var tmdb = useTmdbDetail(id, isTV);
+      var detail = tmdb.detail;
+
+      var rankIndex = rankedList.findIndex(function(m) { return m.id === id; });
+      var isRanked = rankIndex >= 0;
+      var movie = isRanked ? rankedList[rankIndex] : catalogEntry;
+      if (!movie && detail && detail.title) {
+        movie = { id: id, title: detail.title, year: detail.year, genre: detail.genre, poster: detail.poster, rating: detail.tmdbRating };
+      }
+
+      var pageTitle = movie ? movie.title + (movie.year ? " (" + movie.year + ")" : "") + " · Movi" : null;
+      useEffect(function() {
+        if (!pageTitle) return;
+        var previous = document.title;
+        document.title = pageTitle;
+        return function() { document.title = previous; };
+      }, [pageTitle]);
+
+      if (!movie) {
+        return (
+          <main className="title-page">
+            <button className="title-page-back" onClick={onHome}>&larr; Back to Movi</button>
+            <div className="title-page-status">
+              {tmdb.loading ? "Loading…" : "We couldn’t find that title."}
+            </div>
+          </main>
+        );
+      }
+
+      var score = isRanked ? getScore(rankIndex, rankedList.length) : null;
+      var nytRank = nytRankFor(id, isTV);
+      var onWatchlistAlready = watchlistIds.has(id);
+      return (
+        <main className="title-page">
+          <button className="title-page-back" onClick={onHome}>&larr; Back to Movi</button>
+          <article className="title-page-card">
+            <Poster poster={movie.poster} title={movie.title} size="xl" className="title-page-poster" />
+            <div className="title-page-info">
+              <h1 className="title-page-title">{movie.title}</h1>
+              <div className="title-page-facts">
+                {[
+                  movie.year,
+                  movie.genre,
+                  detail && detail.runtime ? `${detail.runtime}m` : null,
+                  detail && detail.seasons ? `${detail.seasons} season${detail.seasons > 1 ? "s" : ""}` : null,
+                ].filter(Boolean).join(" · ")}
+              </div>
+              {detail && detail.tmdbRating && (
+                <div className="movie-detail-rating">
+                  <span className="tmdb-star">&#x2605;</span> {detail.tmdbRating.toFixed(1)}/10
+                </div>
+              )}
+              {isRanked && (
+                <div className="movie-detail-rank">
+                  Ranked <strong>#{rankIndex + 1}</strong> of {rankedList.length}
+                  {" · "}
+                  <span className={scoreClass(score)}><strong>{score.toFixed(1)}</strong></span>
+                </div>
+              )}
+              {nytRank && (
+                <div className="movie-detail-nyt">
+                  #{nytRank} on NYT&rsquo;s {NYT_LIST_INFO[isTV ? "tv" : "movie"].name}
+                </div>
+              )}
+              {tmdb.loading && <div className="movie-detail-loading">Loading details...</div>}
+              {detail && detail.overview && <p className="title-page-overview">{detail.overview}</p>}
+              {detail && (detail.director || detail.cast.length > 0) && (
+                <div className="movie-detail-meta">
+                  {detail.director && (
+                    <div className="movie-detail-meta-row">
+                      <span className="movie-detail-meta-label">{isTV ? "Created by" : "Director"}</span>
+                      {detail.director}
+                    </div>
+                  )}
+                  {detail.cast.length > 0 && (
+                    <div className="movie-detail-meta-row">
+                      <span className="movie-detail-meta-label">Cast</span>
+                      {detail.cast.join(", ")}
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className="title-page-actions">
+                {isRanked ? (
+                  <>
+                    <button className="title-page-btn primary" onClick={function() { onShareCard(movie, isTV); }}>Share card</button>
+                    <button className="title-page-btn" onClick={function() { onRerank(movie); }}>Re-rank</button>
+                  </>
+                ) : (
+                  <>
+                    <button className="title-page-btn primary" onClick={function() { onRank(movie); }}>Rank it</button>
+                    <button className="title-page-btn" disabled={onWatchlistAlready} onClick={function() { onWatchlist(movie); }}>
+                      {onWatchlistAlready ? "On your watchlist" : "Add to watchlist"}
+                    </button>
+                  </>
+                )}
+                <button className="title-page-btn" onClick={function() { copyTitleLink(id, isTV, onToast); }}>Copy link</button>
+              </div>
+            </div>
+          </article>
+        </main>
+      );
+    }
+
+    function MovieDetail({ movie, onClose, onRerank, onRemove, rankedList, isTV, onShareCard, onToast }) {
+      var tmdb = useTmdbDetail(movie ? movie.id : null, isTV);
+      var tmdbDetail = tmdb.detail;
+      var detailLoading = tmdb.loading;
+
+      // Close on Escape
+      useEffect(function() {
+        if (!movie) return;
+        function handleKey(e) { if (e.key === "Escape") onClose(); }
+        document.addEventListener("keydown", handleKey);
+        return function() { document.removeEventListener("keydown", handleKey); };
+      }, [movie && movie.id]);
 
       if (!movie) return null;
       var rankIndex = rankedList ? rankedList.findIndex(function(m) { return m.id === movie.id; }) : -1;
@@ -3832,6 +3996,12 @@
                 </div>
               )}
             </div>
+            {!isCustomTitle(movie.id) && (
+              <div className="movie-detail-links">
+                <a href={titlePath(movie.id, isTV)}>Open page</a>
+                <button onClick={function() { copyTitleLink(movie.id, isTV, onToast); }}>Copy link</button>
+              </div>
+            )}
             {isRanked && onRerank && (
               <div className="movie-detail-actions">
                 {onShareCard && (
@@ -3873,7 +4043,10 @@
 
     // ─── App ────────────────────────────────────────────────────
     function App() {
+      // Non-null while showing a title's own page (/movie/<id> or /tv/<id>).
+      const [titleRoute, setTitleRoute] = useState(readTitleRoute);
       const [mode, setMode] = useState(() => {
+        if (titleRoute) return titleRoute.isTV ? "tv" : "movies";
         const params = new URLSearchParams(window.location.search);
         return params.get("type") === "tv" ? "tv" : "movies";
       });
@@ -3982,6 +4155,11 @@
           return { ...m, rating: r };
         }));
       }
+
+      // 404.html forwards title URLs as /?movie=<id>; put the real path back
+      useEffect(() => {
+        if (titleRoute) window.history.replaceState({}, "", titlePath(titleRoute.id, titleRoute.isTV));
+      }, []);
 
       // Check URL for shared profile
       useEffect(() => {
@@ -4510,8 +4688,10 @@
 
       function handleGoHome() {
         setViewingUid(null);
+        setTitleRoute(null);
         setTab("rank");
         const url = new URL(window.location);
+        url.pathname = "/";
         url.searchParams.delete("u");
         url.searchParams.delete("type");
         window.history.replaceState({}, "", url);
@@ -4556,7 +4736,7 @@
                 itemLabel={isTV ? "TV show" : "movie"} />
               <MovieDetail movie={detailMovie} onClose={() => setDetailMovie(null)}
                 onRerank={handleRerank} onRemove={handleRemove} rankedList={activeList} isTV={isTV}
-                onShareCard={openShareCardFor} />
+                onShareCard={openShareCardFor} onToast={showToast} />
               <ShareCard item={shareCard} user={user} isPrivate={isPrivate}
                 onClose={() => setShareCard(null)} onToast={showToast}
                 onMakePublic={isPrivate ? handleTogglePrivate : null} />
@@ -4589,14 +4769,16 @@
             <p>Every {isTV ? "TV show" : "movie"} ranked, one matchup at a time.</p>
           </div>
 
-          <div className="mode-toggle">
-            <button className={`mode-btn ${!isTV ? "active" : ""}`} onClick={() => setMode("movies")}>
-              Movies
-            </button>
-            <button className={`mode-btn ${isTV ? "active" : ""}`} onClick={() => setMode("tv")}>
-              TV Shows
-            </button>
-          </div>
+          {!titleRoute && (
+            <div className="mode-toggle">
+              <button className={`mode-btn ${!isTV ? "active" : ""}`} onClick={() => setMode("movies")}>
+                Movies
+              </button>
+              <button className={`mode-btn ${isTV ? "active" : ""}`} onClick={() => setMode("tv")}>
+                TV Shows
+              </button>
+            </div>
+          )}
 
           <AuthBar user={user} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
                 authMode={authMode} setAuthMode={setAuthMode}
@@ -4605,6 +4787,15 @@
                 authDisplayName={authDisplayName} setAuthDisplayName={setAuthDisplayName}
                 authError={authError} onEmailSignIn={handleEmailSignIn} onEmailSignUp={handleEmailSignUp} />
 
+          {titleRoute && (
+            <TitlePage id={titleRoute.id} isTV={titleRoute.isTV} rankedList={activeList}
+              watchlistIds={activeWatchlistIds}
+              onRank={handleSelectMovie} onWatchlist={handleAddToWatchlist}
+              onRerank={handleRerank} onShareCard={openShareCardFor}
+              onToast={showToast} onHome={handleGoHome} />
+          )}
+
+          {!titleRoute && <>
           {FIREBASE_READY && !user && !authLoading && !authMode && activeList.length > 0 && (
             <div className="signin-prompt">
               <p>Sign in to save your rankings to the cloud and share them with friends.</p>
@@ -4717,6 +4908,7 @@
               myMovies={rankedList} myTv={tvRankedList}
               onMovieClick={handleActivityMovieClick} />
           )}
+          </>}
 
           <ComparisonView session={activeSession} onChoice={handleChoice} onCancel={handleCancelSession}
             onWatchlist={handleAddToWatchlistFromComparison}
@@ -4724,7 +4916,7 @@
             itemLabel={isTV ? "TV show" : "movie"} />
           <MovieDetail movie={detailMovie} onClose={() => setDetailMovie(null)}
             onRerank={handleRerank} onRemove={handleRemove} rankedList={activeList} isTV={isTV}
-            onShareCard={openShareCardFor} />
+            onShareCard={openShareCardFor} onToast={showToast} />
           <ShareCard item={shareCard} user={user} isPrivate={isPrivate}
             onClose={() => setShareCard(null)} onToast={showToast}
             onMakePublic={isPrivate ? handleTogglePrivate : null} />

@@ -76,12 +76,40 @@ async function searchTMDB(query) {
     return [];
   }
 }
+function readTitleRoute() {
+  var path = window.location.pathname.match(/^\/(movie|tv)\/(\d+)\/?$/);
+  if (path) return { id: Number(path[2]), isTV: path[1] === "tv" };
+  var params = new URLSearchParams(window.location.search);
+  var movieId = params.get("movie");
+  var tvId = params.get("tv");
+  if (movieId && /^\d+$/.test(movieId)) return { id: Number(movieId), isTV: false };
+  if (tvId && /^\d+$/.test(tvId)) return { id: Number(tvId), isTV: true };
+  return null;
+}
+function titlePath(id, isTV) {
+  return "/" + (isTV ? "tv" : "movie") + "/" + id;
+}
+function isCustomTitle(id) {
+  return typeof id === "string" && id.indexOf("custom_") === 0;
+}
+function copyTitleLink(id, isTV, onToast) {
+  var url = window.location.origin + titlePath(id, isTV);
+  if (!navigator.clipboard) {
+    onToast("Link: " + url);
+    return;
+  }
+  navigator.clipboard.writeText(url).then(function() {
+    onToast("Link copied to clipboard!");
+  }).catch(function() {
+    onToast("Link: " + url);
+  });
+}
 function Poster({ poster, title, className, style, size }) {
   const [failed, setFailed] = React.useState(false);
   React.useEffect(() => {
     setFailed(false);
   }, [poster]);
-  const base = size === "lg" ? TMDB_IMG_LG : TMDB_IMG;
+  const base = size === "xl" ? TMDB_IMG_XL : size === "lg" ? TMDB_IMG_LG : TMDB_IMG;
   if (poster && !failed) {
     return /* @__PURE__ */ React.createElement("img", { src: `${base}${poster}`, alt: title, className, style, loading: "lazy", onError: () => setFailed(true) });
   }
@@ -3418,34 +3446,23 @@ function ShareCard({ item, user, isPrivate, onClose, onToast, onMakePublic }) {
     " Share"
   ), /* @__PURE__ */ React.createElement("button", { className: "sharecard-btn ig", disabled: busy || !previewUrl, onClick: handleInstagram }, /* @__PURE__ */ React.createElement("span", null, "\u{1F4F7}"), " ", canShareFiles ? "Instagram" : "Save for Instagram"), /* @__PURE__ */ React.createElement("button", { className: "sharecard-btn", disabled: busy || !previewUrl, onClick: handleX }, /* @__PURE__ */ React.createElement("span", null, "\u{1D54F}"), " Post on X"), /* @__PURE__ */ React.createElement("button", { className: "sharecard-btn", disabled: busy || !previewUrl, onClick: downloadImage }, /* @__PURE__ */ React.createElement("span", null, "\u2B07"), " Download"), canCopyImage && /* @__PURE__ */ React.createElement("button", { className: "sharecard-btn", disabled: busy || !previewUrl, onClick: handleCopyImage }, /* @__PURE__ */ React.createElement("span", null, "\u{1F5BC}"), " Copy image"), /* @__PURE__ */ React.createElement("button", { className: "sharecard-btn", onClick: copyCaption }, /* @__PURE__ */ React.createElement("span", null, "\u{1F4CB}"), " Copy caption")), /* @__PURE__ */ React.createElement("div", { className: "sharecard-caption" }, caption)));
 }
-function MovieDetail({ movie, onClose, onRerank, onRemove, rankedList, isTV, onShareCard }) {
-  var [tmdbDetail, setTmdbDetail] = useState(null);
-  var [detailLoading, setDetailLoading] = useState(false);
+function useTmdbDetail(id, isTV) {
+  var [detail, setDetail] = useState(null);
+  var [loading, setLoading] = useState(id != null);
+  var [failed, setFailed] = useState(false);
   useEffect(function() {
-    if (!movie) return;
-    function handleKey(e) {
-      if (e.key === "Escape") onClose();
-    }
-    document.addEventListener("keydown", handleKey);
-    return function() {
-      document.removeEventListener("keydown", handleKey);
-    };
-  }, [movie && movie.id]);
-  useEffect(function() {
-    if (!movie || !TMDB_API_KEY) {
-      setTmdbDetail(null);
-      return;
-    }
-    if (typeof movie.id === "string" && movie.id.indexOf("custom_") === 0) {
-      setTmdbDetail(null);
+    setDetail(null);
+    setFailed(false);
+    if (id == null || !TMDB_API_KEY || isCustomTitle(id)) {
+      setLoading(false);
       return;
     }
     var cancelled = false;
-    setDetailLoading(true);
-    setTmdbDetail(null);
+    setLoading(true);
     var type = isTV ? "tv" : "movie";
-    var detailUrl = "https://api.themoviedb.org/3/" + type + "/" + movie.id + "?api_key=" + TMDB_API_KEY + "&language=en-US&append_to_response=credits";
+    var detailUrl = "https://api.themoviedb.org/3/" + type + "/" + id + "?api_key=" + TMDB_API_KEY + "&language=en-US&append_to_response=credits";
     fetch(detailUrl).then(function(r) {
+      if (!r.ok) throw new Error("TMDB " + r.status);
       return r.json();
     }).then(function(data) {
       if (cancelled) return;
@@ -3467,7 +3484,12 @@ function MovieDetail({ movie, onClose, onRerank, onRemove, rankedList, isTV, onS
           return c.name;
         });
       }
-      setTmdbDetail({
+      var firstGenre = data.genres && data.genres[0];
+      setDetail({
+        title: (isTV ? data.name : data.title) || "",
+        year: ((isTV ? data.first_air_date : data.release_date) || "").slice(0, 4),
+        genre: firstGenre ? (isTV ? TV_GENRE_MAP : GENRE_MAP)[firstGenre.id] || firstGenre.name : "",
+        poster: data.poster_path || null,
         overview: data.overview || "",
         director,
         cast,
@@ -3475,14 +3497,80 @@ function MovieDetail({ movie, onClose, onRerank, onRemove, rankedList, isTV, onS
         runtime: data.runtime || data.episode_run_time && data.episode_run_time[0] || null,
         seasons: data.number_of_seasons || null
       });
-      setDetailLoading(false);
+      setLoading(false);
     }).catch(function() {
-      if (!cancelled) setDetailLoading(false);
+      if (cancelled) return;
+      setFailed(true);
+      setLoading(false);
     });
     return function() {
       cancelled = true;
     };
-  }, [movie && movie.id, isTV]);
+  }, [id, isTV]);
+  return { detail, loading, failed };
+}
+function TitlePage({ id, isTV, rankedList, watchlistIds, onRank, onWatchlist, onRerank, onShareCard, onToast, onHome }) {
+  var catalogEntry = useMemo(function() {
+    return (isTV ? TV_DB : MOVIE_DB).find(function(m) {
+      return m.id === id;
+    }) || null;
+  }, [id, isTV]);
+  var tmdb = useTmdbDetail(id, isTV);
+  var detail = tmdb.detail;
+  var rankIndex = rankedList.findIndex(function(m) {
+    return m.id === id;
+  });
+  var isRanked = rankIndex >= 0;
+  var movie = isRanked ? rankedList[rankIndex] : catalogEntry;
+  if (!movie && detail && detail.title) {
+    movie = { id, title: detail.title, year: detail.year, genre: detail.genre, poster: detail.poster, rating: detail.tmdbRating };
+  }
+  var pageTitle = movie ? movie.title + (movie.year ? " (" + movie.year + ")" : "") + " \xB7 Movi" : null;
+  useEffect(function() {
+    if (!pageTitle) return;
+    var previous = document.title;
+    document.title = pageTitle;
+    return function() {
+      document.title = previous;
+    };
+  }, [pageTitle]);
+  if (!movie) {
+    return /* @__PURE__ */ React.createElement("main", { className: "title-page" }, /* @__PURE__ */ React.createElement("button", { className: "title-page-back", onClick: onHome }, "\u2190 Back to Movi"), /* @__PURE__ */ React.createElement("div", { className: "title-page-status" }, tmdb.loading ? "Loading\u2026" : "We couldn\u2019t find that title."));
+  }
+  var score = isRanked ? getScore(rankIndex, rankedList.length) : null;
+  var nytRank = nytRankFor(id, isTV);
+  var onWatchlistAlready = watchlistIds.has(id);
+  return /* @__PURE__ */ React.createElement("main", { className: "title-page" }, /* @__PURE__ */ React.createElement("button", { className: "title-page-back", onClick: onHome }, "\u2190 Back to Movi"), /* @__PURE__ */ React.createElement("article", { className: "title-page-card" }, /* @__PURE__ */ React.createElement(Poster, { poster: movie.poster, title: movie.title, size: "xl", className: "title-page-poster" }), /* @__PURE__ */ React.createElement("div", { className: "title-page-info" }, /* @__PURE__ */ React.createElement("h1", { className: "title-page-title" }, movie.title), /* @__PURE__ */ React.createElement("div", { className: "title-page-facts" }, [
+    movie.year,
+    movie.genre,
+    detail && detail.runtime ? `${detail.runtime}m` : null,
+    detail && detail.seasons ? `${detail.seasons} season${detail.seasons > 1 ? "s" : ""}` : null
+  ].filter(Boolean).join(" \xB7 ")), detail && detail.tmdbRating && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-rating" }, /* @__PURE__ */ React.createElement("span", { className: "tmdb-star" }, "\u2605"), " ", detail.tmdbRating.toFixed(1), "/10"), isRanked && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-rank" }, "Ranked ", /* @__PURE__ */ React.createElement("strong", null, "#", rankIndex + 1), " of ", rankedList.length, " \xB7 ", /* @__PURE__ */ React.createElement("span", { className: scoreClass(score) }, /* @__PURE__ */ React.createElement("strong", null, score.toFixed(1)))), nytRank && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-nyt" }, "#", nytRank, " on NYT\u2019s ", NYT_LIST_INFO[isTV ? "tv" : "movie"].name), tmdb.loading && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-loading" }, "Loading details..."), detail && detail.overview && /* @__PURE__ */ React.createElement("p", { className: "title-page-overview" }, detail.overview), detail && (detail.director || detail.cast.length > 0) && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta" }, detail.director && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta-row" }, /* @__PURE__ */ React.createElement("span", { className: "movie-detail-meta-label" }, isTV ? "Created by" : "Director"), detail.director), detail.cast.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta-row" }, /* @__PURE__ */ React.createElement("span", { className: "movie-detail-meta-label" }, "Cast"), detail.cast.join(", "))), /* @__PURE__ */ React.createElement("div", { className: "title-page-actions" }, isRanked ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "title-page-btn primary", onClick: function() {
+    onShareCard(movie, isTV);
+  } }, "Share card"), /* @__PURE__ */ React.createElement("button", { className: "title-page-btn", onClick: function() {
+    onRerank(movie);
+  } }, "Re-rank")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "title-page-btn primary", onClick: function() {
+    onRank(movie);
+  } }, "Rank it"), /* @__PURE__ */ React.createElement("button", { className: "title-page-btn", disabled: onWatchlistAlready, onClick: function() {
+    onWatchlist(movie);
+  } }, onWatchlistAlready ? "On your watchlist" : "Add to watchlist")), /* @__PURE__ */ React.createElement("button", { className: "title-page-btn", onClick: function() {
+    copyTitleLink(id, isTV, onToast);
+  } }, "Copy link")))));
+}
+function MovieDetail({ movie, onClose, onRerank, onRemove, rankedList, isTV, onShareCard, onToast }) {
+  var tmdb = useTmdbDetail(movie ? movie.id : null, isTV);
+  var tmdbDetail = tmdb.detail;
+  var detailLoading = tmdb.loading;
+  useEffect(function() {
+    if (!movie) return;
+    function handleKey(e) {
+      if (e.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", handleKey);
+    return function() {
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [movie && movie.id]);
   if (!movie) return null;
   var rankIndex = rankedList ? rankedList.findIndex(function(m) {
     return m.id === movie.id;
@@ -3502,7 +3590,9 @@ function MovieDetail({ movie, onClose, onRerank, onRemove, rankedList, isTV, onS
     movie.genre,
     tmdbDetail && tmdbDetail.runtime ? `${tmdbDetail.runtime}m` : null,
     tmdbDetail && tmdbDetail.seasons ? `${tmdbDetail.seasons} season${tmdbDetail.seasons > 1 ? "s" : ""}` : null
-  ].filter(Boolean).join(" \xB7 ")), tmdbDetail && tmdbDetail.tmdbRating && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-rating" }, /* @__PURE__ */ React.createElement("span", { className: "tmdb-star" }, "\u2605"), " ", tmdbDetail.tmdbRating.toFixed(1), "/10"), isRanked && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-rank" }, "Ranked ", /* @__PURE__ */ React.createElement("strong", null, "#", rankIndex + 1), " of ", rankedList.length, " \xB7 ", /* @__PURE__ */ React.createElement("span", { className: scoreClass(score) }, /* @__PURE__ */ React.createElement("strong", null, score.toFixed(1)))), nytRankFor(movie.id, isTV) && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-nyt" }, "#", nytRankFor(movie.id, isTV), " on NYT\u2019s ", NYT_LIST_INFO[isTV ? "tv" : "movie"].name), detailLoading && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-loading" }, "Loading details..."), tmdbDetail && tmdbDetail.overview && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-overview" }, tmdbDetail.overview), tmdbDetail && (tmdbDetail.director || tmdbDetail.cast.length > 0) && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta" }, tmdbDetail.director && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta-row" }, /* @__PURE__ */ React.createElement("span", { className: "movie-detail-meta-label" }, isTV ? "Created by" : "Director"), tmdbDetail.director), tmdbDetail.cast.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta-row" }, /* @__PURE__ */ React.createElement("span", { className: "movie-detail-meta-label" }, "Cast"), tmdbDetail.cast.join(", ")))), isRanked && onRerank && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-actions" }, onShareCard && /* @__PURE__ */ React.createElement("button", { className: "movie-detail-sharecard", onClick: function() {
+  ].filter(Boolean).join(" \xB7 ")), tmdbDetail && tmdbDetail.tmdbRating && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-rating" }, /* @__PURE__ */ React.createElement("span", { className: "tmdb-star" }, "\u2605"), " ", tmdbDetail.tmdbRating.toFixed(1), "/10"), isRanked && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-rank" }, "Ranked ", /* @__PURE__ */ React.createElement("strong", null, "#", rankIndex + 1), " of ", rankedList.length, " \xB7 ", /* @__PURE__ */ React.createElement("span", { className: scoreClass(score) }, /* @__PURE__ */ React.createElement("strong", null, score.toFixed(1)))), nytRankFor(movie.id, isTV) && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-nyt" }, "#", nytRankFor(movie.id, isTV), " on NYT\u2019s ", NYT_LIST_INFO[isTV ? "tv" : "movie"].name), detailLoading && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-loading" }, "Loading details..."), tmdbDetail && tmdbDetail.overview && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-overview" }, tmdbDetail.overview), tmdbDetail && (tmdbDetail.director || tmdbDetail.cast.length > 0) && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta" }, tmdbDetail.director && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta-row" }, /* @__PURE__ */ React.createElement("span", { className: "movie-detail-meta-label" }, isTV ? "Created by" : "Director"), tmdbDetail.director), tmdbDetail.cast.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta-row" }, /* @__PURE__ */ React.createElement("span", { className: "movie-detail-meta-label" }, "Cast"), tmdbDetail.cast.join(", ")))), !isCustomTitle(movie.id) && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-links" }, /* @__PURE__ */ React.createElement("a", { href: titlePath(movie.id, isTV) }, "Open page"), /* @__PURE__ */ React.createElement("button", { onClick: function() {
+    copyTitleLink(movie.id, isTV, onToast);
+  } }, "Copy link")), isRanked && onRerank && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-actions" }, onShareCard && /* @__PURE__ */ React.createElement("button", { className: "movie-detail-sharecard", onClick: function() {
     onShareCard(movie, isTV);
     onClose();
   } }, "Share card"), /* @__PURE__ */ React.createElement("button", { className: "movie-detail-rerank", onClick: function() {
@@ -3518,7 +3608,9 @@ function ThemeToggle({ nightMode, onToggle }) {
   return /* @__PURE__ */ React.createElement("button", { className: "theme-toggle", onClick: onToggle, title: label, "aria-label": label }, nightMode ? /* @__PURE__ */ React.createElement("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round" }, /* @__PURE__ */ React.createElement("circle", { cx: "12", cy: "12", r: "4" }), /* @__PURE__ */ React.createElement("path", { d: "M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" })) : /* @__PURE__ */ React.createElement("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round" }, /* @__PURE__ */ React.createElement("path", { d: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" })));
 }
 function App() {
+  const [titleRoute, setTitleRoute] = useState(readTitleRoute);
   const [mode, setMode] = useState(() => {
+    if (titleRoute) return titleRoute.isTV ? "tv" : "movies";
     const params = new URLSearchParams(window.location.search);
     return params.get("type") === "tv" ? "tv" : "movies";
   });
@@ -3626,6 +3718,9 @@ function App() {
       return { ...m, rating: r };
     }));
   }
+  useEffect(() => {
+    if (titleRoute) window.history.replaceState({}, "", titlePath(titleRoute.id, titleRoute.isTV));
+  }, []);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const sharedUid = params.get("u");
@@ -4107,8 +4202,10 @@ function App() {
   }
   function handleGoHome() {
     setViewingUid(null);
+    setTitleRoute(null);
     setTab("rank");
     const url = new URL(window.location);
+    url.pathname = "/";
     url.searchParams.delete("u");
     url.searchParams.delete("type");
     window.history.replaceState({}, "", url);
@@ -4171,7 +4268,8 @@ function App() {
           onRemove: handleRemove,
           rankedList: activeList,
           isTV,
-          onShareCard: openShareCardFor
+          onShareCard: openShareCardFor,
+          onToast: showToast
         }
       ), /* @__PURE__ */ React.createElement(
         ShareCard,
@@ -4193,7 +4291,7 @@ function App() {
       ), /* @__PURE__ */ React.createElement("footer", { style: { textAlign: "center", padding: "40px 0 20px", opacity: 0.5 } }, /* @__PURE__ */ React.createElement("div", { style: { color: "var(--text-muted)", fontSize: "12px", marginBottom: "8px" } }, "a website by Axel Hufford \xB7 ", /* @__PURE__ */ React.createElement("a", { href: "https://axelhufford.com", target: "_blank", rel: "noopener noreferrer", style: { color: "var(--text-muted)" } }, "axelhufford.com")), /* @__PURE__ */ React.createElement("a", { href: "https://www.themoviedb.org", target: "_blank", rel: "noopener noreferrer", style: { display: "inline-flex", alignItems: "center", gap: "8px", color: "var(--text-muted)", textDecoration: "none", fontSize: "12px" } }, /* @__PURE__ */ React.createElement("img", { src: "https://www.themoviedb.org/assets/2/v4/logos/v2/blue_square_1-5bdc75aaebeb75dc7ae79426ddd9be3b2be1e342510f8202baf6bffa71d7f5c4.svg", alt: "TMDB", style: { height: "16px" } }), "Data provided by TMDB")));
     }
   }
-  return /* @__PURE__ */ React.createElement("div", { className: `app-theme ${isTV ? "tv-mode" : ""} ${nightMode ? "night-mode" : ""}` }, /* @__PURE__ */ React.createElement(ThemeToggle, { nightMode, onToggle: toggleNightMode }), /* @__PURE__ */ React.createElement("div", { className: "header" }, /* @__PURE__ */ React.createElement("div", { className: "logo-strip", onClick: handleGoHome }, /* @__PURE__ */ React.createElement("div", { className: "logo-frame" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "3"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" })), /* @__PURE__ */ React.createElement("div", { className: "logo-frame active" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "1"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" })), /* @__PURE__ */ React.createElement("div", { className: "logo-frame" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "2"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" }))), /* @__PURE__ */ React.createElement("div", { className: "logo-wordmark" }, "Movi"), /* @__PURE__ */ React.createElement("div", { className: "logo-tv-sub" }, "Television"), /* @__PURE__ */ React.createElement("p", null, "Every ", isTV ? "TV show" : "movie", " ranked, one matchup at a time.")), /* @__PURE__ */ React.createElement("div", { className: "mode-toggle" }, /* @__PURE__ */ React.createElement("button", { className: `mode-btn ${!isTV ? "active" : ""}`, onClick: () => setMode("movies") }, "Movies"), /* @__PURE__ */ React.createElement("button", { className: `mode-btn ${isTV ? "active" : ""}`, onClick: () => setMode("tv") }, "TV Shows")), /* @__PURE__ */ React.createElement(
+  return /* @__PURE__ */ React.createElement("div", { className: `app-theme ${isTV ? "tv-mode" : ""} ${nightMode ? "night-mode" : ""}` }, /* @__PURE__ */ React.createElement(ThemeToggle, { nightMode, onToggle: toggleNightMode }), /* @__PURE__ */ React.createElement("div", { className: "header" }, /* @__PURE__ */ React.createElement("div", { className: "logo-strip", onClick: handleGoHome }, /* @__PURE__ */ React.createElement("div", { className: "logo-frame" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "3"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" })), /* @__PURE__ */ React.createElement("div", { className: "logo-frame active" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "1"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" })), /* @__PURE__ */ React.createElement("div", { className: "logo-frame" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "2"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" }))), /* @__PURE__ */ React.createElement("div", { className: "logo-wordmark" }, "Movi"), /* @__PURE__ */ React.createElement("div", { className: "logo-tv-sub" }, "Television"), /* @__PURE__ */ React.createElement("p", null, "Every ", isTV ? "TV show" : "movie", " ranked, one matchup at a time.")), !titleRoute && /* @__PURE__ */ React.createElement("div", { className: "mode-toggle" }, /* @__PURE__ */ React.createElement("button", { className: `mode-btn ${!isTV ? "active" : ""}`, onClick: () => setMode("movies") }, "Movies"), /* @__PURE__ */ React.createElement("button", { className: `mode-btn ${isTV ? "active" : ""}`, onClick: () => setMode("tv") }, "TV Shows")), /* @__PURE__ */ React.createElement(
     AuthBar,
     {
       user,
@@ -4212,7 +4310,21 @@ function App() {
       onEmailSignIn: handleEmailSignIn,
       onEmailSignUp: handleEmailSignUp
     }
-  ), FIREBASE_READY && !user && !authLoading && !authMode && activeList.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "signin-prompt" }, /* @__PURE__ */ React.createElement("p", null, "Sign in to save your rankings to the cloud and share them with friends."), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signin", onClick: handleSignIn }, "Sign in with Google"), /* @__PURE__ */ React.createElement("div", { className: "auth-divider", style: { margin: "8px 0" } }, "or"), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-email", onClick: () => setAuthMode("signin") }, "Sign in with Email")), /* @__PURE__ */ React.createElement("div", { className: "nav-tabs" }, /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "rank" ? "active" : ""}`, onClick: () => setTab("rank") }, "My Rankings"), /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "watchlist" ? "active" : ""}`, onClick: () => setTab("watchlist") }, "Watchlist ", activeWatchlist.length > 0 ? `(${activeWatchlist.length})` : ""), FIREBASE_READY && /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "community" ? "active" : ""}`, onClick: () => setTab("community") }, "Community")), tab === "rank" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+  ), titleRoute && /* @__PURE__ */ React.createElement(
+    TitlePage,
+    {
+      id: titleRoute.id,
+      isTV: titleRoute.isTV,
+      rankedList: activeList,
+      watchlistIds: activeWatchlistIds,
+      onRank: handleSelectMovie,
+      onWatchlist: handleAddToWatchlist,
+      onRerank: handleRerank,
+      onShareCard: openShareCardFor,
+      onToast: showToast,
+      onHome: handleGoHome
+    }
+  ), !titleRoute && /* @__PURE__ */ React.createElement(React.Fragment, null, FIREBASE_READY && !user && !authLoading && !authMode && activeList.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "signin-prompt" }, /* @__PURE__ */ React.createElement("p", null, "Sign in to save your rankings to the cloud and share them with friends."), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signin", onClick: handleSignIn }, "Sign in with Google"), /* @__PURE__ */ React.createElement("div", { className: "auth-divider", style: { margin: "8px 0" } }, "or"), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-email", onClick: () => setAuthMode("signin") }, "Sign in with Email")), /* @__PURE__ */ React.createElement("div", { className: "nav-tabs" }, /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "rank" ? "active" : ""}`, onClick: () => setTab("rank") }, "My Rankings"), /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "watchlist" ? "active" : ""}`, onClick: () => setTab("watchlist") }, "Watchlist ", activeWatchlist.length > 0 ? `(${activeWatchlist.length})` : ""), FIREBASE_READY && /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "community" ? "active" : ""}`, onClick: () => setTab("community") }, "Community")), tab === "rank" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
     SearchBar,
     {
       onSelect: handleSelectMovie,
@@ -4299,7 +4411,7 @@ function App() {
       myTv: tvRankedList,
       onMovieClick: handleActivityMovieClick
     }
-  ), /* @__PURE__ */ React.createElement(
+  )), /* @__PURE__ */ React.createElement(
     ComparisonView,
     {
       session: activeSession,
@@ -4318,7 +4430,8 @@ function App() {
       onRemove: handleRemove,
       rankedList: activeList,
       isTV,
-      onShareCard: openShareCardFor
+      onShareCard: openShareCardFor,
+      onToast: showToast
     }
   ), /* @__PURE__ */ React.createElement(
     ShareCard,
