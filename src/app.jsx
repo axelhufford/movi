@@ -861,7 +861,13 @@
 
     var _lastActivityWrite = 0;
 
-    async function saveProfile(user, rankedList, tvRankedList, watchlist, tvWatchlist, isPrivate) {
+    // A list this long in the cloud is never replaced by an empty one unless
+    // the user emptied it with "Clear All" (allowClear; ranked lists only).
+    // Watchlists only lose one title at a time, so each save shrinks them by
+    // one and a legitimate removal never trips this.
+    const EMPTY_GUARD_MIN = 5;
+
+    async function saveProfile(user, rankedList, tvRankedList, watchlist, tvWatchlist, isPrivate, allowClear) {
       if (!db || !user) return;
       try {
         // Load existing profile to detect changes for activity feed
@@ -871,7 +877,7 @@
         var oldTop10Ids = oldData && oldData.movies ? oldData.movies.slice(0, 10).map(function(m) { return m.id; }).join(",") : "";
 
         const toSave = m => ({ id: m.id, title: m.title, year: m.year, genre: m.genre, poster: m.poster, rating: m.rating || null });
-        await db.collection("profiles").doc(user.uid).set({
+        const data = {
           displayName: user.displayName || "Anonymous",
           photoURL: user.photoURL || null,
           movies: rankedList.map(toSave),
@@ -884,7 +890,29 @@
           tvWatchlistCount: (tvWatchlist || []).length,
           isPrivate: !!isPrivate,
           updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-        }, { merge: true });
+        };
+
+        // Last line of defence against a device that holds empty lists it
+        // never got from the cloud: leave the cloud's list alone. The device
+        // picks the cloud copy back up on its next load.
+        var guarded = false;
+        [
+          ["movies", "movieCount", rankedList],
+          ["tvShows", "tvShowCount", tvRankedList],
+          ["watchlist", "watchlistCount", watchlist || []],
+          ["tvWatchlist", "tvWatchlistCount", tvWatchlist || []],
+        ].forEach(function(f) {
+          var cloudLen = oldData && oldData[f[0]] ? oldData[f[0]].length : 0;
+          if (f[2].length === 0 && cloudLen >= EMPTY_GUARD_MIN && !(allowClear && allowClear[f[0]])) {
+            console.warn("Not replacing " + cloudLen + " cloud " + f[0] + " with an empty list");
+            delete data[f[0]];
+            delete data[f[1]];
+            guarded = true;
+          }
+        });
+
+        await db.collection("profiles").doc(user.uid).set(data, { merge: true });
+        if (guarded) return;
 
         // Throttle activity writes: max once per 30s (client-side tracking)
         var now = Date.now();
@@ -993,15 +1021,21 @@
       }
     }
 
-    async function loadProfile(uid) {
+    // Resolves to null only when the profile really doesn't exist; a failed
+    // read throws. The signed-in sync depends on telling those apart.
+    async function fetchProfile(uid) {
       if (!db) return null;
+      const doc = await db.collection("profiles").doc(uid).get();
+      return doc.exists ? doc.data() : null;
+    }
+
+    async function loadProfile(uid) {
       try {
-        const doc = await db.collection("profiles").doc(uid).get();
-        if (doc.exists) return doc.data();
+        return await fetchProfile(uid);
       } catch (e) {
         console.error("Failed to load profile:", e);
+        return null;
       }
-      return null;
     }
 
     async function adminSaveProfile(uid, movies, tvShows) {
@@ -4088,6 +4122,9 @@
       const [statsOpen, setStatsOpen] = useState(false);
       const saveTimerRef = useRef(null);
       const syncedRef = useRef(false);
+      // Ranked lists the user deliberately emptied since the last save; only
+      // these may overwrite a non-empty cloud list with nothing.
+      const clearedRef = useRef({ movies: false, tvShows: false });
       const toastTimerRef = useRef(null);
 
       const isTV = mode === "tv";
@@ -4174,12 +4211,32 @@
       // Firebase auth listener
       useEffect(() => {
         if (!auth) return;
+        // Bumped on every auth change, so a retry loop for an earlier
+        // sign-in stops once it is no longer the current one.
+        let syncToken = 0;
         const unsub = auth.onAuthStateChanged(async (firebaseUser) => {
+          const token = ++syncToken;
           syncedRef.current = false;
           setUser(firebaseUser);
           setAuthLoading(false);
           if (firebaseUser) {
-            const profile = await loadProfile(firebaseUser.uid);
+            // Cloud saves stay blocked until the cloud copy has actually been
+            // read. A failed read used to count as "no profile yet", so a
+            // browser with empty local storage marked itself synced and its
+            // next save replaced the whole profile with empty lists.
+            let profile = null;
+            for (let attempt = 0; ; attempt++) {
+              try {
+                profile = await fetchProfile(firebaseUser.uid);
+                break;
+              } catch (e) {
+                console.error("Failed to load profile, retrying:", e);
+                if (attempt === 0) showToast("Can't reach the cloud. Retrying, and holding saves until it connects.", 5000);
+                await new Promise(r => setTimeout(r, Math.min(30000, 2000 * Math.pow(2, attempt))));
+                if (token !== syncToken) return;
+              }
+            }
+            if (token !== syncToken) return;
             if (profile) {
               // Sync movies
               if (profile.movies && profile.movies.length > 0) {
@@ -4226,7 +4283,7 @@
             backfillRatings(tvRankedList, setTvRankedList, "tv");
           }
         });
-        return () => unsub();
+        return () => { syncToken++; unsub(); };
       }, []);
 
       // Handle redirect result
@@ -4259,7 +4316,9 @@
         if (!user || !db || !syncedRef.current) return;
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
         saveTimerRef.current = setTimeout(() => {
-          saveProfile(user, rankedList, tvRankedList, watchlist, tvWatchlist, isPrivate);
+          const allowClear = clearedRef.current;
+          clearedRef.current = { movies: false, tvShows: false };
+          saveProfile(user, rankedList, tvRankedList, watchlist, tvWatchlist, isPrivate, allowClear);
         }, 1500);
         return () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); };
       }, [rankedList, tvRankedList, watchlist, tvWatchlist, user, isPrivate]);
@@ -4270,6 +4329,7 @@
         let restored;
         try { restored = JSON.parse(backup); } catch { restored = null; }
         if (!Array.isArray(restored)) { showToast("Import backup is corrupted — cannot undo."); return; }
+        if (restored.length === 0) clearedRef.current.movies = true;
         setRankedList(restored);
         localStorage.removeItem("movi-import-backup");
         localStorage.removeItem("movi-import-backup-time");
@@ -4646,7 +4706,10 @@
       }
 
       function handleRemove(id) { setActiveList(prev => prev.filter(m => m.id !== id)); }
-      function handleClear() { setActiveList([]); }
+      function handleClear() {
+        clearedRef.current[isTV ? "tvShows" : "movies"] = true;
+        setActiveList([]);
+      }
       function handleMove(draggedId, beforeId) {
         setActiveList(function(prev) {
           var next = prev.slice();
