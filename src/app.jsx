@@ -4526,7 +4526,7 @@
           showToast("Sign in to share your rankings!");
           return;
         }
-        let url = window.location.origin + window.location.pathname + "?u=" + user.uid;
+        let url = SHARE_SITE_URL + "/?u=" + user.uid;
         if (isTV) url += "&type=tv";
         navigator.clipboard.writeText(url).then(() => {
           showToast("Share link copied to clipboard!");
@@ -4827,7 +4827,8 @@
                   <div className="logo-frame active"><span className="sprocket sprocket-top"></span><span className="frame-num">1</span><span className="sprocket sprocket-bot"></span></div>
                   <div className="logo-frame"><span className="sprocket sprocket-top"></span><span className="frame-num">2</span><span className="sprocket sprocket-bot"></span></div>
                 </div>
-                <div className="logo-wordmark">Movi</div>
+                {/* A title page has its own heading, the title. */}
+                {titleRoute ? <div className="logo-wordmark">Movi</div> : <h1 className="logo-wordmark">Movi</h1>}
                 <div className="logo-tv-sub">Television</div>
             <p>Every {isTV ? "TV show" : "movie"} ranked, one matchup at a time.</p>
           </div>
