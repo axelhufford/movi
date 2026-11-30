@@ -1,0 +1,12 @@
+# Cloudflare Pages headers.
+
+# Keep the pages.dev copies out of search results; movirank.com stays indexed.
+https://:project.pages.dev/*
+  X-Robots-Tag: noindex
+
+https://:version.:project.pages.dev/*
+  X-Robots-Tag: noindex
+
+# Artwork templates, not pages for visitors.
+/brand/*
+  X-Robots-Tag: noindex
