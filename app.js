@@ -11,7 +11,8 @@ const ADMIN_UID = "lF7taXh4NETa3h2UPZI6SGnWWcj2";
 const TMDB_IMG = "https://image.tmdb.org/t/p/w200";
 const TMDB_IMG_LG = "https://image.tmdb.org/t/p/w300";
 const TMDB_IMG_XL = "https://image.tmdb.org/t/p/w500";
-const TMDB_IMG_MD = "https://image.tmdb.org/t/p/w342";
+const CARD_IMG = "https://image.tmdb.org/t/p/w780";
+const CARD_IMG_NEIGHBOR = "https://image.tmdb.org/t/p/w342";
 const TMDB_API_KEY = typeof TMDB_API_KEY_CONFIG !== "undefined" && TMDB_API_KEY_CONFIG ? TMDB_API_KEY_CONFIG : "39a17d2f20e6ebc19af8eadbf015f5ab";
 const TMDB_SEARCH_URL = "https://api.themoviedb.org/3/search/movie";
 const NEW_RELEASE_YEAR = (/* @__PURE__ */ new Date()).getFullYear() - 1;
@@ -483,9 +484,9 @@ async function renderShareCard(opts) {
   } catch (e) {
   }
   var loads = [
-    loadImageCORS(opts.movie.poster ? TMDB_IMG_XL + opts.movie.poster : null),
-    loadImageCORS(opts.above && opts.above.poster ? TMDB_IMG_MD + opts.above.poster : null),
-    loadImageCORS(opts.below && opts.below.poster ? TMDB_IMG_MD + opts.below.poster : null)
+    loadImageCORS(opts.movie.poster ? CARD_IMG + opts.movie.poster : null),
+    loadImageCORS(opts.above && opts.above.poster ? CARD_IMG_NEIGHBOR + opts.above.poster : null),
+    loadImageCORS(opts.below && opts.below.poster ? CARD_IMG_NEIGHBOR + opts.below.poster : null)
   ];
   var imgs = await Promise.all(loads);
   var heroImg = imgs[0], aboveImg = imgs[1], belowImg = imgs[2];
