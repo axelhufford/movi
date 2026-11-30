@@ -133,7 +133,7 @@ export function renderTitlePage(html, t, path) {
   out = set(out, /<script type="application\/ld\+json">[\s\S]*?<\/script>/, `<script type="application/ld+json">${scriptJson(jsonLd(t))}</script>`);
   out = set(out, /<main class="static-about">[\s\S]*?<\/main>/, summaryHtml(t));
   // The app puts back the tab title it found when someone leaves a title page, so let it find the home page's.
-  out = set(out, /(?=[ \t]*<script src="\/app\.js">)/, `  <script>document.title = ${scriptJson(decodeEntities(homeTitle))};</script>\n`);
+  out = set(out, /(?=[ \t]*<script src="\/app\.js(?:\?v=\w+)?">)/, `  <script>document.title = ${scriptJson(decodeEntities(homeTitle))};</script>\n`);
   return out;
 }
 

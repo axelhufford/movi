@@ -49,8 +49,8 @@ test("a movie's page has its own preview and still runs the app", async () => {
     "<h1>Fight Club (1999)</h1>",
     "Directed by David Fincher",
     "not endorsed or certified by TMDB",
-    '<script src="/app.js"></script>',
-    '<script src="/firebase-config.js"></script>',
+    '<script src="/app.js?v=',
+    '<script src="/firebase-config.js?v=',
   ]) assert.ok(html.includes(s), s);
   assert.equal((html.match(/application\/ld\+json/g) || []).length, 1);
   assert.equal((html.match(/<h1/g) || []).length, 1);
@@ -60,7 +60,7 @@ test("the app finds the home page's tab title to put back", async () => {
   tmdb(200, FIGHT_CLUB);
   const html = await (await get("/movie/550")).text();
   const home = HOME.match(/<title>(.*?)<\/title>/)[1];
-  assert.ok(html.indexOf(`document.title = ${JSON.stringify(home)}`) < html.indexOf('src="/app.js"'));
+  assert.ok(html.indexOf(`document.title = ${JSON.stringify(home)}`) < html.indexOf('src="/app.js?v='));
   assert.ok(html.includes(`document.title = ${JSON.stringify(home)}`));
 });
 
@@ -103,7 +103,7 @@ test("when TMDB is down, slow or odd, the plain page still loads", async () => {
     const res = await get("/movie/550");
     const html = await res.text();
     assert.equal(res.status, 200);
-    assert.ok(html.includes('src="/app.js"') && html.includes('href="https://movirank.com/movie/550"'));
+    assert.ok(html.includes('src="/app.js?v=') && html.includes('href="https://movirank.com/movie/550"'));
   }
 });
 
