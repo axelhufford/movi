@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RankView: View {
     @Environment(LibraryStore.self) private var store
+    @State private var showAccount = false
     @State private var kind = MediaKind.movies
     @State private var query = ""
     @State private var isSearching = false
@@ -14,6 +15,14 @@ struct RankView: View {
         let id = UUID()
         let kind: MediaKind
         let session: RankingSession
+    }
+
+    private var accountIcon: String {
+        switch store.status {
+        case .signedOut: "person.crop.circle"
+        case .waiting: "exclamationmark.icloud"
+        default: "person.crop.circle.badge.checkmark"
+        }
     }
 
     private var theme: Theme { .of(kind) }
@@ -36,6 +45,9 @@ struct RankView: View {
             .searchable(text: $query, isPresented: $isSearching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search for a \(kind.noun) to rank")
             .autocorrectionDisabled()
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Account", systemImage: accountIcon) { showAccount = true }
+                }
                 ToolbarItem(placement: .principal) {
                     Picker("List", selection: $kind) {
                         ForEach(MediaKind.allCases) { Text($0.rawValue).tag($0) }
@@ -50,6 +62,7 @@ struct RankView: View {
             .safeAreaInset(edge: .bottom) { noticeBar }
         }
         .tint(theme.accent)
+        .sheet(isPresented: $showAccount) { AccountView() }
         // Load the catalog before the first search needs it.
         .task { await Catalog.warmUp() }
         .fullScreenCover(item: $matchup) { matchup in

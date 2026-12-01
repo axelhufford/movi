@@ -5,6 +5,8 @@ options:
   deploymentTarget: { iOS: "18.0" }
 packages:
   MoviCore: { path: MoviCore }
+  Firebase: { url: "https://github.com/firebase/firebase-ios-sdk", exactVersion: 13.2.0 }
+  GoogleSignIn: { url: "https://github.com/google/GoogleSignIn-iOS", exactVersion: 10.1.0 }
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -17,11 +19,18 @@ targets:
     type: application
     platform: iOS
     sources: [Movi]
-    dependencies: [{ package: MoviCore }]
+    configFiles: { Debug: Support/Movi.xcconfig, Release: Support/Movi.xcconfig }
+    dependencies:
+      - package: MoviCore
+      - { package: Firebase, product: FirebaseAuth }
+      - { package: Firebase, product: FirebaseFirestore }
+      - { package: GoogleSignIn, product: GoogleSignIn }
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.movirank.movi
         GENERATE_INFOPLIST_FILE: YES
+        OTHER_LDFLAGS: -ObjC
+        INFOPLIST_FILE: Support/Info.plist
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_CFBundleDisplayName: Movi
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { USERNAME, cardFields, chunks, cleanUsername, displayNameProblem, friendsOfFriends, hasBlockedWord, similarTaste, suggestUsernames, usernameProblem } from "../src/core/people.mjs";
 
 test("usernames", () => {
@@ -63,4 +64,8 @@ test("similar taste ranks by shared favourites and skips private accounts", () =
 test("chunks", () => {
   assert.deepEqual(chunks([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
   assert.deepEqual(chunks([], 2), []);
+});
+
+test("cards match the fixtures the iPhone app is held to", () => {
+  for (const c of JSON.parse(readFileSync(new URL("../shared/fixtures/cards.json", import.meta.url)))) assert.deepEqual(cardFields(c, c.isPrivate), c.expected);
 });

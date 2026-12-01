@@ -6,6 +6,7 @@ import { getScore } from "../src/core/score.mjs";
 import { createSession, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
+import { cardFields } from "../src/core/people.mjs";
 
 const OUT = new URL("../shared/fixtures/", import.meta.url);
 mkdirSync(OUT, { recursive: true });
@@ -137,3 +138,9 @@ const profiles = [
   ["watchlist emptied on purpose", P([], slims(20, 6), false), P([], [], false), P([], slims(20, 6), false), { watchlist: ids(slims(20, 6)) }],
 ];
 write("profiles", profiles.map(([name, base, local, remote, removed]) => ({ name, base, local, remote, removed, expected: mergeProfiles(base, local, remote, removed) })));
+
+const cards = [[0, 0, false], [3, 2, false], [3, 2, true], [60, 55, false], [12, 0, false]].map(([m, t, isPrivate]) => {
+  const library = { movies: slims(5, m), tvShows: slims(200, t) };
+  return { ...library, isPrivate, expected: cardFields(library, isPrivate) };
+});
+write("cards", cards);

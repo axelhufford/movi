@@ -63,6 +63,20 @@ func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
     }
 }
 
+@Test func cardsMatch() throws {
+    struct Expected: Decodable { let isPrivate: Bool, movieCount: Int, tvShowCount: Int, top: [String] }
+    struct Case: Decodable { let movies, tvShows: [Title], isPrivate: Bool, expected: Expected }
+    for c in try fixture("cards", as: [Case].self) {
+        var library = Library()
+        library.movies = c.movies
+        library.tvShows = c.tvShows
+        library.isPrivate = c.isPrivate
+        let card = CardFields(library)
+        #expect(card.top == c.expected.top)
+        #expect((card.isPrivate, card.movieCount, card.tvShowCount) == (c.expected.isPrivate, c.expected.movieCount, c.expected.tvShowCount))
+    }
+}
+
 @Test func titleIDsRoundTrip() throws {
     let json = #"[5,"custom_9","5"]"#
     let ids = try JSONDecoder().decode([TitleID].self, from: Data(json.utf8))
