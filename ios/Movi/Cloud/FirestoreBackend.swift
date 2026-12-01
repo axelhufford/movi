@@ -96,6 +96,12 @@ final class FirestoreBackend: SyncBackend {
         let extra = try await backups.count.getAggregation(source: .server).count.intValue - Self.keepBackups
         guard extra > 0 else { return }
         let oldest = try await backups.order(by: FieldPath.documentID()).limit(to: extra).getDocuments(source: .server)
+        guard let newest = oldest.documents.last else { return }
+        // Another device may have taken some away since the count, and these would then
+        // reach into the ones to keep. Only ones with enough newer than them may go, and
+        // once that is so it stays so.
+        let newer = try await backups.whereField(FieldPath.documentID(), isGreaterThan: newest.documentID).count.getAggregation(source: .server).count.intValue
+        guard newer >= Self.keepBackups else { return }
         for old in oldest.documents { try await old.reference.delete() }
     }
 
