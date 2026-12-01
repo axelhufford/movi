@@ -25,6 +25,7 @@ struct WatchlistView: View {
             .mainToolbar()
             .searchable(text: $query, isPresented: $isSearching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search for a \(kind.noun) to add")
             .autocorrectionDisabled()
+            .titlePages()
             .noticeBar()
         }
     }
@@ -40,7 +41,8 @@ struct WatchlistView: View {
             ForEach(titles) { title in
                 let row = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 12))
                 row {
-                    TitleRow(title: title, theme: theme)
+                    NavigationLink(value: TitleRef(title: title, kind: kind)) { TitleRow(title: title, theme: theme) }
+                        .navigationLinkIndicatorVisibility(.hidden)
                     HStack(spacing: 12) {
                         // An action, not "Watched": that reads as having seen it.
                         Button { ranker.start(title) } label: { Text("Rank it").foregroundStyle(.white) }

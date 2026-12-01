@@ -12,6 +12,7 @@ struct MatchupView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var picked: TitleID?
     @State private var choices = 0
+    @State private var glance: TitleRef?
 
     private var theme: Theme { .of(kind) }
 
@@ -59,6 +60,11 @@ struct MatchupView: View {
         .tint(theme.accent)
         .sensoryFeedback(.impact(weight: .medium), trigger: choices)
         .interactiveDismissDisabled()
+        .sheet(item: $glance) { ref in
+            NavigationStack {
+                TitlePage(ref: ref, isGlance: true).toolbar { Button("Done") { glance = nil } }
+            }
+        }
     }
 
     @ViewBuilder private var otherChoices: some View {
@@ -96,6 +102,18 @@ struct MatchupView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("I prefer \(title.title)")
+        .accessibilityAction(named: "About this \(kind.noun)") { glance = TitleRef(title: title, kind: kind) }
+        .overlay(alignment: .topTrailing) {
+            Button { glance = TitleRef(title: title, kind: kind) } label: {
+                Image(systemName: "info").font(.footnote.bold()).foregroundStyle(.white)
+                    .frame(width: 30, height: 30).background(.black.opacity(0.6), in: .circle).overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1) }
+                    .padding(14)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .accessibilityHidden(true) // the card's own action does this
+        }
     }
 
     private func choose(_ preferNew: Bool) {

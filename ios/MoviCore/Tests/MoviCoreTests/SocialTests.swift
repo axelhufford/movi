@@ -56,10 +56,10 @@ struct SocialTests {
     }
 
     @Test func readsTitleDetails() throws {
-        let movie = try TMDBPage.details(Data(#"{"id":12,"title":"Finding Nemo","release_date":"2003-05-30","genres":[{"id":16,"name":"Animation"}],"poster_path":"/p","vote_average":7.8}"#.utf8), isTV: false)
+        let movie = try TitleInfo(Data(#"{"id":12,"title":"Finding Nemo","release_date":"2003-05-30","genres":[{"id":16,"name":"Animation"}],"poster_path":"/p","vote_average":7.8}"#.utf8), isTV: false).title
         #expect(movie == Title(id: 12, title: "Finding Nemo", year: "2003", genre: "Animation", poster: "/p", rating: 7.8))
-        let show = try TMDBPage.details(Data(#"{"id":5,"name":"S","first_air_date":"","genres":[],"poster_path":null}"#.utf8), isTV: true)
+        let show = try TitleInfo(Data(#"{"id":5,"name":"S","first_air_date":"","genres":[],"poster_path":null}"#.utf8), isTV: true).title
         #expect(show == Title(id: 5, title: "S", genre: "Drama"))
-        #expect(throws: (any Error).self) { try TMDBPage.details(Data(#"{"success":false}"#.utf8), isTV: false) }
+        #expect(throws: (any Error).self) { try TitleInfo(Data(#"{"success":false}"#.utf8), isTV: false) }
     }
 }

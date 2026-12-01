@@ -19,14 +19,19 @@ struct SearchResults: View {
         let ranked = Set(store.ranked(model.kind).map(\.id)), waiting = Set(store.watchlist(model.kind).map(\.id))
         List(found) { title in
             let isRanked = ranked.contains(title.id), isWaiting = waiting.contains(title.id)
-            Button {
-                if purpose == .rank { ranker.start(title) } else if !isRanked && !isWaiting { ranker.toggleWatchlist(title) }
-            } label: {
-                HStack(spacing: 12) {
-                    TitleRow(title: title, theme: theme)
+            HStack(spacing: 12) {
+                NavigationLink(value: TitleRef(title: title, kind: model.kind)) { TitleRow(title: title, theme: theme) }
+                    .navigationLinkIndicatorVisibility(.hidden)
+                Button {
+                    if purpose == .rank { ranker.start(title, in: model.kind) } else { ranker.toggleWatchlist(title, in: model.kind) }
+                } label: {
                     Text(label(isRanked: isRanked, isWaiting: isWaiting)).font(.subheadline.bold())
                         .foregroundStyle(purpose == .watchlist && (isRanked || isWaiting) ? theme.muted : theme.accentText)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
                 }
+                .buttonStyle(.borderless)
+                .disabled(purpose == .watchlist && (isRanked || isWaiting))
+                .accessibilityLabel("\(label(isRanked: isRanked, isWaiting: isWaiting)) \(title.title)")
             }
             .swipeActions(allowsFullSwipe: false) {
                 if purpose == .rank && !isRanked {

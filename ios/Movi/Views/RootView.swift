@@ -11,6 +11,8 @@ struct RootView: View {
     @Environment(LibraryStore.self) private var store
     @State private var screen = Screen.browse
     @State private var ranker: Ranker
+    /// A new one shows a list from its start, not a page left open over it.
+    @State private var visits = 0
     @State private var movies = BrowseModel(kind: .movies)
     @State private var tv = BrowseModel(kind: .tv)
 
@@ -32,19 +34,19 @@ struct RootView: View {
                     .id(ranker.kind)
             }
             Tab("My Ranking", systemImage: "list.number", value: Screen.ranking) {
-                RankingView { screen = .browse }
+                RankingView { screen = .browse }.id(visits)
             }
             Tab("Watchlist", systemImage: "bookmark", value: Screen.watchlist) {
-                WatchlistView(model: model) { screen = .browse }.id(ranker.kind)
+                WatchlistView(model: model) { screen = .browse }.id("\(ranker.kind) \(visits)")
             }
             Tab("Feed", systemImage: "person.2", value: Screen.feed) {
                 FeedView(movies: movies, tv: tv)
             }
             .badge(social.badge)
         }
-        .environment(ranker)
         .onChange(of: link, initial: true) {
             guard let link else { return }
+            visits += 1
             ranker.kind = link.kind
             screen = link.list == .ranked ? .ranking : .watchlist
             self.link = nil
@@ -64,6 +66,8 @@ struct RootView: View {
                 ranker.finish(title, at: index, in: matchup.kind)
             }
         }
+        .sheet(item: $ranker.sharing) { ShareCardView(item: $0) }
+        .environment(ranker)
         .task(id: store.status) { if store.status == .waiting { await account.stopIfDeleted() } }
         // Once a change of privacy is saved, what follows from it.
         .task(id: [store.status == .synced, store.library.isPrivate, social.state == .ready]) {
@@ -71,7 +75,7 @@ struct RootView: View {
         }
         .sensoryFeedback(.success, trigger: ranker.notice) { $1 != nil }
         .task(id: ranker.notice) {
-            guard ranker.notice != nil, (try? await Task.sleep(for: .seconds(4))) != nil else { return }
+            guard ranker.notice != nil, (try? await Task.sleep(for: .seconds(ranker.shareable == nil ? 4 : 6))) != nil else { return }
             withAnimation { ranker.notice = nil }
         }
     }
@@ -140,12 +144,22 @@ private struct NoticeBar: ViewModifier {
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom) {
             if let notice = ranker.notice {
-                Text(notice)
-                    .font(.subheadline.bold()).foregroundStyle(.white)
-                    .padding(.horizontal, 18).padding(.vertical, 12)
-                    .background(Theme.of(ranker.kind).accent, in: .capsule)
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                HStack(spacing: 14) {
+                    Text(notice)
+                    if let item = ranker.shareable {
+                        Button("Share", systemImage: "square.and.arrow.up") {
+                            withAnimation { ranker.notice = nil }
+                            ranker.sharing = item
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(.white.opacity(0.22), in: .capsule)
+                    }
+                }
+                .font(.subheadline.bold()).foregroundStyle(.white)
+                .padding(.leading, 18).padding(.trailing, ranker.shareable == nil ? 18 : 10).padding(.vertical, ranker.shareable == nil ? 12 : 8)
+                .background(Theme.of(ranker.kind).accent, in: .capsule)
+                .padding(.horizontal).padding(.bottom, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
     }

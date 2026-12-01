@@ -134,7 +134,7 @@ final class BrowseModel {
     /// A title in full, from its id: from TMDB, or the ones bundled with the app.
     func details(_ id: TitleID) async -> Title? {
         guard case .tmdb(let number) = id else { return nil }
-        if let title = try? await source.details(number, isTV: kind == .tv) { return title }
+        if let info = try? await source.details(number, isTV: kind == .tv) { return info.title }
         return Catalog.titles(kind).first { $0.id == id }
     }
 

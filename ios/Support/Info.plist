@@ -15,5 +15,10 @@
 			<array><string>movirank</string></array>
 		</dict>
 	</array>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Saves the share cards you make to your photos.</string>
+	<!-- To know whether to offer Instagram. -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array><string>instagram</string></array>
 </dict>
 </plist>

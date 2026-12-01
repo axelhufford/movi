@@ -22,9 +22,9 @@ private actor FakeSource: TitleSource {
 }
 
 extension FakeSource {
-    func details(_ id: Int, isTV: Bool) throws -> Title {
+    func details(_ id: Int, isTV: Bool) throws -> TitleInfo {
         try failIfDown()
-        return Title(id: .tmdb(id), title: "Full", year: "1999", genre: "Drama", poster: "/p", rating: 7)
+        return TitleInfo(title: Title(id: .tmdb(id), title: "Full", year: "1999", genre: "Drama", poster: "/p", rating: 7))
     }
 }
 
