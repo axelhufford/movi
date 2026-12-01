@@ -6,10 +6,10 @@ export const host = process.env.FIRESTORE_EMULATOR_HOST;
 assert.ok(host, "run through npm run test:rules");
 export const ADMIN = "lF7taXh4NETa3h2UPZI6SGnWWcj2";
 const project = `projects/demo-movi/databases/(default)/documents`;
-const root = `http://${host}/v1/${project}`;
+export const root = `http://${host}/v1/${project}`;
 const b64 = o => Buffer.from(JSON.stringify(o)).toString("base64url");
 // The emulator accepts unsigned sign-in tokens.
-const token = uid => uid === "owner" ? "owner" : `${b64({ alg: "none", typ: "JWT" })}.${b64({ sub: uid, user_id: uid, iat: 1, exp: 9999999999, aud: "demo-movi", iss: "https://securetoken.google.com/demo-movi" })}.`;
+export const token = uid => uid === "owner" ? "owner" : `${b64({ alg: "none", typ: "JWT" })}.${b64({ sub: uid, user_id: uid, iat: 1, exp: 9999999999, aud: "demo-movi", iss: "https://securetoken.google.com/demo-movi" })}.`;
 
 export const NOW = Symbol("server time");
 const value = v => v === null ? { nullValue: null } : Array.isArray(v) ? { arrayValue: { values: v.map(value) } }

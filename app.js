@@ -633,9 +633,25 @@
 
   // src/cloud.mjs
   var KEEP_BACKUPS = 30;
-  function createCloud({ db: db2, firebase: firebase2, identity, hasCard = () => false }) {
+  function createCloud({ db: db2, firebase: firebase2, identity, documents, token, hasCard = () => false }) {
     const profile = (uid) => db2.collection("profiles").doc(uid);
     const backups = (uid) => profile(uid).collection("backups");
+    async function backupIds(uid) {
+      const name = [{ fieldPath: "__name__" }];
+      const response = await fetch(`${documents}/profiles/${encodeURIComponent(uid)}:runQuery`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + await token(uid) },
+        body: JSON.stringify({ structuredQuery: {
+          select: { fields: name },
+          from: [{ collectionId: "backups" }],
+          orderBy: [{ field: name[0], direction: "ASCENDING" }]
+        } })
+      });
+      if (!response.ok) throw new Error("Couldn't list backups: " + response.status);
+      const rows = await response.json();
+      if (rows.some((row) => row.error)) throw new Error("Couldn't list backups");
+      return rows.filter((row) => row.document).map((row) => row.document.name.split("/").pop());
+    }
     return {
       watch(uid, onProfile, onError) {
         return profile(uid).onSnapshot({ includeMetadataChanges: true }, (snap) => {
@@ -673,8 +689,7 @@
         if (!existing.exists) {
           await backups(uid).doc(label).set({ ...data, savedAt: firebase2.firestore.FieldValue.serverTimestamp() });
         }
-        const all = await backups(uid).get({ source: "server" });
-        const old = all.docs.map((d) => d.id).sort().slice(0, -KEEP_BACKUPS);
+        const old = (await backupIds(uid)).sort().slice(0, -KEEP_BACKUPS);
         await Promise.all(old.map((id) => backups(uid).doc(id).delete()));
       },
       async listBackups(uid) {
@@ -3132,6 +3147,12 @@
   var cloud = db && createCloud({
     db,
     firebase,
+    documents: `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents`,
+    token: async (uid) => {
+      const user = auth.currentUser;
+      if (!user || user.uid !== uid) throw new Error("Signed out");
+      return user.getIdToken();
+    },
     hasCard: (uid) => !!myCard && myCard.uid === uid,
     identity: () => ({
       displayName: myCard && myCard.displayName || auth.currentUser && auth.currentUser.displayName || "Anonymous",

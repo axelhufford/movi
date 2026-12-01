@@ -6,9 +6,30 @@ const KEEP_BACKUPS = 30;
 
 // hasCard(uid): this account has picked a username, so its public card is kept in
 // step with its lists and privacy.
-export function createCloud({ db, firebase, identity, hasCard = () => false }) {
+// documents: where Firestore's REST API keeps this database's documents.
+// token(uid): that account's sign-in token.
+export function createCloud({ db, firebase, identity, documents, token, hasCard = () => false }) {
   const profile = uid => db.collection("profiles").doc(uid);
   const backups = uid => profile(uid).collection("backups");
+
+  // The ids alone, oldest first. Every backup is a whole copy of someone's lists,
+  // and the compat SDK can neither count them nor leave out what's in them.
+  async function backupIds(uid) {
+    const name = [{ fieldPath: "__name__" }];
+    const response = await fetch(`${documents}/profiles/${encodeURIComponent(uid)}:runQuery`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + await token(uid) },
+      body: JSON.stringify({ structuredQuery: {
+        select: { fields: name },
+        from: [{ collectionId: "backups" }],
+        orderBy: [{ field: name[0], direction: "ASCENDING" }],
+      } }),
+    });
+    if (!response.ok) throw new Error("Couldn't list backups: " + response.status);
+    const rows = await response.json();
+    if (rows.some(row => row.error)) throw new Error("Couldn't list backups");
+    return rows.filter(row => row.document).map(row => row.document.name.split("/").pop());
+  }
 
   return {
     watch(uid, onProfile, onError) {
@@ -53,8 +74,7 @@ export function createCloud({ db, firebase, identity, hasCard = () => false }) {
       if (!existing.exists) {
         await backups(uid).doc(label).set({ ...data, savedAt: firebase.firestore.FieldValue.serverTimestamp() });
       }
-      const all = await backups(uid).get({ source: "server" });
-      const old = all.docs.map(d => d.id).sort().slice(0, -KEEP_BACKUPS);
+      const old = (await backupIds(uid)).sort().slice(0, -KEEP_BACKUPS);
       await Promise.all(old.map(id => backups(uid).doc(id).delete()));
     },
 

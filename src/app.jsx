@@ -796,6 +796,12 @@
 
     const cloud = db && createCloud({
       db, firebase,
+      documents: `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents`,
+      token: async uid => {
+        const user = auth.currentUser;
+        if (!user || user.uid !== uid) throw new Error("Signed out");
+        return user.getIdToken();
+      },
       hasCard: uid => !!myCard && myCard.uid === uid,
       identity: () => ({
         displayName: (myCard && myCard.displayName) || (auth.currentUser && auth.currentUser.displayName) || "Anonymous",
