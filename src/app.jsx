@@ -2,6 +2,9 @@
     import { getScore, scoreClass } from "./core/score.mjs";
     import { globalIndexOf, createSession, recordChoice } from "./core/ranking.mjs";
     import { computeCompatibility } from "./core/compatibility.mjs";
+    import { mergeLists } from "./core/merge.mjs";
+    import { createSync, rebaseList } from "./core/sync.mjs";
+    import { createCloud } from "./cloud.mjs";
 
     const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -775,146 +778,44 @@
 
     var _lastActivityWrite = 0;
 
-    // A list this long in the cloud is never replaced by an empty one unless
-    // the user emptied it with "Clear All" (allowClear; ranked lists only).
-    // Watchlists only lose one title at a time, so each save shrinks them by
-    // one and a legitimate removal never trips this.
-    const EMPTY_GUARD_MIN = 5;
+    const cloud = db && createCloud({
+      db, firebase,
+      identity: () => ({
+        displayName: (auth.currentUser && auth.currentUser.displayName) || "Anonymous",
+        photoURL: (auth.currentUser && auth.currentUser.photoURL) || null,
+      }),
+    });
 
-    async function saveProfile(user, rankedList, tvRankedList, watchlist, tvWatchlist, isPrivate, allowClear) {
-      if (!db || !user) return;
-      try {
-        // Load existing profile to detect changes for activity feed
-        var oldDoc = await db.collection("profiles").doc(user.uid).get();
-        var oldData = oldDoc.exists ? oldDoc.data() : null;
-        var oldMovieCount = oldData ? (oldData.movieCount || 0) : 0;
-        var oldTop10Ids = oldData && oldData.movies ? oldData.movies.slice(0, 10).map(function(m) { return m.id; }).join(",") : "";
+    // Announces what the user just did on this device (see edits in sync.mjs).
+    function writeActivity(user, { edits, library, created }) {
+      if (!user || library.isPrivate) return;
+      // Throttle activity writes: max once per 30s (client-side tracking)
+      if (Date.now() - _lastActivityWrite < 30000) return;
+      const event = fields => writeActivityEvent({
+        uid: user.uid,
+        displayName: user.displayName || "Anonymous",
+        photoURL: user.photoURL || null,
+        timestamp: firebase.firestore.FieldValue.serverTimestamp(),
+        movie: null, rank: null, count: null,
+        ...fields,
+      });
+      const ranked = (list, ids, extra) => {
+        const index = list.findIndex(m => ids.includes(String(m.id)));
+        if (index === -1) return false;
+        const m = list[index];
+        event({ type: "ranked", movie: { id: m.id, title: m.title, poster: m.poster || null }, rank: index + 1, ...extra });
+        return true;
+      };
 
-        const toSave = m => ({ id: m.id, title: m.title, year: m.year, genre: m.genre, poster: m.poster, rating: m.rating || null });
-        const data = {
-          displayName: user.displayName || "Anonymous",
-          photoURL: user.photoURL || null,
-          movies: rankedList.map(toSave),
-          movieCount: rankedList.length,
-          tvShows: tvRankedList.map(toSave),
-          tvShowCount: tvRankedList.length,
-          watchlist: (watchlist || []).map(toSave),
-          watchlistCount: (watchlist || []).length,
-          tvWatchlist: (tvWatchlist || []).map(toSave),
-          tvWatchlistCount: (tvWatchlist || []).length,
-          isPrivate: !!isPrivate,
-          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-        };
-
-        // Last line of defence against a device that holds empty lists it
-        // never got from the cloud: leave the cloud's list alone. The device
-        // picks the cloud copy back up on its next load.
-        var guarded = false;
-        [
-          ["movies", "movieCount", rankedList],
-          ["tvShows", "tvShowCount", tvRankedList],
-          ["watchlist", "watchlistCount", watchlist || []],
-          ["tvWatchlist", "tvWatchlistCount", tvWatchlist || []],
-        ].forEach(function(f) {
-          var cloudLen = oldData && oldData[f[0]] ? oldData[f[0]].length : 0;
-          if (f[2].length === 0 && cloudLen >= EMPTY_GUARD_MIN && !(allowClear && allowClear[f[0]])) {
-            console.warn("Not replacing " + cloudLen + " cloud " + f[0] + " with an empty list");
-            delete data[f[0]];
-            delete data[f[1]];
-            guarded = true;
-          }
-        });
-
-        await db.collection("profiles").doc(user.uid).set(data, { merge: true });
-        if (guarded) return;
-
-        // Throttle activity writes: max once per 30s (client-side tracking)
-        var now = Date.now();
-        if (now - _lastActivityWrite < 30000) return;
-
-        var baseEvent = {
-          uid: user.uid,
-          displayName: user.displayName || "Anonymous",
-          photoURL: user.photoURL || null,
-          timestamp: firebase.firestore.FieldValue.serverTimestamp()
-        };
-
-        // Priority: joined > milestone > top10 > ranked (check both movies and TV)
-        if (!oldData) {
-          writeActivityEvent(Object.assign({}, baseEvent, { type: "joined", movie: null, rank: null, count: null }));
-        } else {
-          var newMovieCount = rankedList.length;
-          var newTvCount = tvRankedList.length;
-          var oldTvCount = oldData.tvShowCount || 0;
-          var oldTvTop10Ids = oldData.tvShows ? oldData.tvShows.slice(0, 10).map(function(m) { return m.id; }).join(",") : "";
-
-          // Check movie milestone
-          var hitMilestone = null;
-          for (var mi = 0; mi < MILESTONES.length; mi++) {
-            if (oldMovieCount < MILESTONES[mi] && newMovieCount >= MILESTONES[mi]) {
-              hitMilestone = MILESTONES[mi];
-            }
-          }
-          if (hitMilestone) {
-            writeActivityEvent(Object.assign({}, baseEvent, { type: "milestone", movie: null, rank: null, count: hitMilestone }));
-          } else {
-            // Check movie top 10 change
-            var newTop10Ids = rankedList.slice(0, 10).map(function(m) { return m.id; }).join(",");
-            if (oldTop10Ids && newTop10Ids !== oldTop10Ids && oldMovieCount >= 10) {
-              writeActivityEvent(Object.assign({}, baseEvent, { type: "top10", movie: null, rank: null, count: null }));
-            } else if (newMovieCount > oldMovieCount) {
-              // New movie ranked
-              var oldMovieIds = new Set((oldData.movies || []).map(function(m) { return m.id; }));
-              var newest = null;
-              var newestRank = null;
-              for (var ri = 0; ri < rankedList.length; ri++) {
-                if (!oldMovieIds.has(rankedList[ri].id)) {
-                  newest = rankedList[ri];
-                  newestRank = ri + 1;
-                  break;
-                }
-              }
-              if (newest) {
-                writeActivityEvent(Object.assign({}, baseEvent, {
-                  type: "ranked",
-                  movie: { id: newest.id, title: newest.title, poster: newest.poster || null },
-                  rank: newestRank,
-                  count: null
-                }));
-              }
-            } else if (newTvCount > oldTvCount) {
-              // New TV show ranked
-              var oldTvIds = new Set((oldData.tvShows || []).map(function(m) { return m.id; }));
-              var newestTv = null;
-              var newestTvRank = null;
-              for (var ti = 0; ti < tvRankedList.length; ti++) {
-                if (!oldTvIds.has(tvRankedList[ti].id)) {
-                  newestTv = tvRankedList[ti];
-                  newestTvRank = ti + 1;
-                  break;
-                }
-              }
-              if (newestTv) {
-                writeActivityEvent(Object.assign({}, baseEvent, {
-                  type: "ranked",
-                  movie: { id: newestTv.id, title: newestTv.title, poster: newestTv.poster || null },
-                  rank: newestTvRank,
-                  count: null,
-                  isTV: true
-                }));
-              }
-            } else {
-              // Check TV top 10 change
-              var newTvTop10Ids = tvRankedList.slice(0, 10).map(function(m) { return m.id; }).join(",");
-              if (oldTvTop10Ids && newTvTop10Ids !== oldTvTop10Ids && oldTvCount >= 10) {
-                writeActivityEvent(Object.assign({}, baseEvent, { type: "top10", movie: null, rank: null, count: null, isTV: true }));
-              }
-            }
-          }
-        }
-      } catch (e) {
-        console.error("Failed to save profile:", e);
-      }
+      // Priority: joined > milestone > top10 > ranked (check both movies and TV)
+      if (created) { event({ type: "joined" }); return; }
+      const total = library.movies.length, before = total - edits.added.movies.length;
+      const milestone = MILESTONES.filter(m => before < m && total >= m).pop();
+      if (milestone) { event({ type: "milestone", count: milestone }); return; }
+      if (edits.top10.movies) { event({ type: "top10" }); return; }
+      if (ranked(library.movies, edits.added.movies)) return;
+      if (ranked(library.tvShows, edits.added.tvShows, { isTV: true })) return;
+      if (edits.top10.tvShows) event({ type: "top10", isTV: true });
     }
 
     async function loadActivityFeed(limit) {
@@ -952,17 +853,29 @@
       }
     }
 
-    async function adminSaveProfile(uid, movies, tvShows) {
+    async function adminSaveProfile(uid, movies, tvShows, before) {
       if (!db) return;
       try {
         const toSave = m => ({ id: m.id, title: m.title, year: m.year, genre: m.genre, poster: m.poster, rating: m.rating || null });
-        await db.collection("profiles").doc(uid).update({
+        // Say which titles were taken off, or the owner's devices will take
+        // them for lost and put them back.
+        const gone = (was, now) => {
+          const kept = new Set(now.map(m => m.id));
+          return (was || []).filter(m => !kept.has(m.id)).map(m => String(m.id));
+        };
+        const { increment, arrayUnion, serverTimestamp } = firebase.firestore.FieldValue;
+        const fields = {
           movies: movies.map(toSave),
           movieCount: movies.length,
           tvShows: tvShows.map(toSave),
           tvShowCount: tvShows.length,
-          updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-        });
+          rev: increment(1),
+          updatedAt: serverTimestamp(),
+        };
+        const goneMovies = gone(before.movies, movies), goneShows = gone(before.tvShows, tvShows);
+        if (goneMovies.length) fields["removed.movies"] = arrayUnion(...goneMovies);
+        if (goneShows.length) fields["removed.tvShows"] = arrayUnion(...goneShows);
+        await db.collection("profiles").doc(uid).update(fields);
       } catch (e) {
         console.error("Failed to admin save profile:", e);
       }
@@ -3155,7 +3068,7 @@
 
       async function handleAdminSave() {
         setSaving(true);
-        await adminSaveProfile(uid, editedMovies || [], editedTv || []);
+        await adminSaveProfile(uid, editedMovies || [], editedTv || [], profile);
         setSaving(false);
         // Reload profile
         const p = await loadProfile(uid);
@@ -3228,7 +3141,7 @@
     }
 
     // ─── Auth Bar ───────────────────────────────────────────────
-    function AuthBar({ user, onSignIn, onSignOut, authLoading, authMode, setAuthMode,
+    function AuthBar({ user, syncStatus, onRestore, onSignIn, onSignOut, authLoading, authMode, setAuthMode,
       authEmail, setAuthEmail, authPassword, setAuthPassword, authDisplayName, setAuthDisplayName,
       authError, onEmailSignIn, onEmailSignUp }) {
       if (!FIREBASE_READY) return null;
@@ -3300,7 +3213,8 @@
       return (
         <div className="auth-bar">
           <div className="auth-sync">
-            <span className="auth-sync-dot"></span> Synced
+            <span className={"auth-sync-dot" + (syncStatus === "synced" ? "" : " pending")}></span>{" "}
+            {{ synced: "Synced", saving: "Saving\u2026", loading: "Syncing\u2026", blocked: "Sync off" }[syncStatus] || "Waiting to sync"}
           </div>
           <div className="auth-user">
             {user.photoURL
@@ -3309,7 +3223,37 @@
             }
             <span className="auth-name">{user.displayName}</span>
           </div>
+          <button className="auth-btn auth-btn-signout" onClick={onRestore}>Backups</button>
           <button className="auth-btn auth-btn-signout" onClick={onSignOut}>Sign Out</button>
+        </div>
+      );
+    }
+
+    // ─── Backups ───────────────────────────────────────────────
+    function Backups({ uid, onRestore, onClose }) {
+      const [items, setItems] = useState(null);
+      const [failed, setFailed] = useState(false);
+      useEffect(() => {
+        cloud.listBackups(uid).then(setItems, e => { console.error("Failed to load backups:", e); setFailed(true); });
+      }, [uid]);
+      return (
+        <div className="import-overlay" onClick={onClose}>
+          <div className="import-modal" onClick={e => e.stopPropagation()}>
+            <h3>Backups</h3>
+            <p>A copy of your rankings is kept each day you use Movi, and before a big removal such as Clear All. Restoring brings back missing titles and that copy's order. Anything you've ranked since stays.</p>
+            {failed && <p>Backups couldn't be loaded.</p>}
+            {!failed && !items && <div className="spinner"></div>}
+            {items && items.length === 0 && <p>No backups yet.</p>}
+            {items && items.map(({ label, data }) => (
+              <div key={label} className="backup-row">
+                <span>{new Date(label.slice(0, 10) + "T12:00:00").toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })}
+                  {label.length > 10 ? ", before a big removal" : ""}
+                  <small>{(data.movies || []).length} movies, {(data.tvShows || []).length} shows</small></span>
+                <button className="import-btn import-btn-secondary" onClick={() => onRestore(data)}>Restore</button>
+              </div>
+            ))}
+            <button className="import-btn import-btn-secondary" onClick={onClose}>Close</button>
+          </div>
         </div>
       );
     }
@@ -3995,6 +3939,7 @@
       const [shareCard, setShareCard] = useState(null);
       const [detailMovie, setDetailMovie] = useState(null);
       const [showImport, setShowImport] = useState(false);
+      const [showBackups, setShowBackups] = useState(false);
       const [user, setUser] = useState(null);
       const [authLoading, setAuthLoading] = useState(FIREBASE_READY);
       const [authMode, setAuthMode] = useState(null); // null, "signin", "signup"
@@ -4005,12 +3950,36 @@
       const [tab, setTab] = useState("rank"); // "rank", "community"
       const [viewingUid, setViewingUid] = useState(null);
       const [statsOpen, setStatsOpen] = useState(false);
-      const saveTimerRef = useRef(null);
-      const syncedRef = useRef(false);
-      // Ranked lists the user deliberately emptied since the last save; only
-      // these may overwrite a non-empty cloud list with nothing.
-      const clearedRef = useRef({ movies: false, tvShows: false });
+      const [syncStatus, setSyncStatus] = useState("synced");
+      const syncHandlers = useRef({});
+      // Local lists and the cloud profile, kept in step (src/core/sync.mjs).
+      const [sync] = useState(() => db && createSync({
+        backend: cloud,
+        storage: { get: k => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v) },
+        library: { movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist, isPrivate },
+        // `seen` is what the engine last knew. An edit React has queued since
+        // then is kept, moved onto the new list. `replace` is a different
+        // account's lists, which share nothing with what was here.
+        onLibrary: (next, seen, replace) => {
+          const apply = (set, name) => set(prev => replace ? next[name] : rebaseList(seen[name], prev, next[name], sync.removedIds()[name]));
+          apply(setRankedList, "movies");
+          apply(setTvRankedList, "tvShows");
+          apply(setWatchlist, "watchlist");
+          apply(setTvWatchlist, "tvWatchlist");
+          setIsPrivate(prev => replace || prev === seen.isPrivate ? next.isPrivate : prev);
+        },
+        onSaved: info => writeActivity(auth.currentUser, info),
+        onStatus: (state, error) => syncHandlers.current.status(state, error),
+      }));
       const toastTimerRef = useRef(null);
+
+      // Titles only leave a list through here; anything else that goes missing is
+      // put back by the next sync.
+      function recordRemoved(name, ids) { if (sync) sync.removed(name, ids); }
+      const idsNotIn = (list, kept) => {
+        const keep = new Set(kept.map(m => m.id));
+        return list.filter(m => !keep.has(m.id)).map(m => m.id);
+      };
 
       const isTV = mode === "tv";
       const activeList = isTV ? tvRankedList : rankedList;
@@ -4094,81 +4063,56 @@
       }, []);
 
       // Firebase auth listener
+      const backfilledFor = useRef(null);
+      syncHandlers.current.status = (state, error) => {
+        setSyncStatus(state);
+        if (state === "waiting") {
+          console.error("Sync is waiting:", error);
+          if (syncStatus !== "waiting") showToast("Can't reach the cloud. Your changes are safe on this device and will sync when it connects.", 5000);
+        }
+        if (state === "blocked") showToast("This browser's storage is full, so syncing is off.", 5000);
+        // Once the account's lists have arrived, fill in missing ratings
+        const uid = auth.currentUser && auth.currentUser.uid;
+        if (state === "synced" && uid && backfilledFor.current !== uid) {
+          backfilledFor.current = uid;
+          const library = sync.library();
+          backfillRatings(library.movies, setRankedList, "movie");
+          backfillRatings(library.tvShows, setTvRankedList, "tv");
+        }
+      };
       useEffect(() => {
         if (!auth) return;
-        // Bumped on every auth change, so a retry loop for an earlier
-        // sign-in stops once it is no longer the current one.
-        let syncToken = 0;
-        const unsub = auth.onAuthStateChanged(async (firebaseUser) => {
-          const token = ++syncToken;
-          syncedRef.current = false;
+        return auth.onAuthStateChanged(firebaseUser => {
           setUser(firebaseUser);
           setAuthLoading(false);
           if (firebaseUser) {
-            // Cloud saves stay blocked until the cloud copy has actually been
-            // read. A failed read used to count as "no profile yet", so a
-            // browser with empty local storage marked itself synced and its
-            // next save replaced the whole profile with empty lists.
-            let profile = null;
-            for (let attempt = 0; ; attempt++) {
-              try {
-                profile = await fetchProfile(firebaseUser.uid);
-                break;
-              } catch (e) {
-                console.error("Failed to load profile, retrying:", e);
-                if (attempt === 0) showToast("Can't reach the cloud. Retrying, and holding saves until it connects.", 5000);
-                await new Promise(r => setTimeout(r, Math.min(30000, 2000 * Math.pow(2, attempt))));
-                if (token !== syncToken) return;
-              }
-            }
-            if (token !== syncToken) return;
-            if (profile) {
-              // Sync movies
-              if (profile.movies && profile.movies.length > 0) {
-                const localList = JSON.parse(localStorage.getItem("movi-ranked-list") || "[]");
-                if (localList.length === 0 || profile.movieCount > localList.length) {
-                  setRankedList(profile.movies);
-                }
-              }
-              // Sync TV shows
-              if (profile.tvShows && profile.tvShows.length > 0) {
-                const localTvList = JSON.parse(localStorage.getItem("movi-tv-ranked-list") || "[]");
-                if (localTvList.length === 0 || profile.tvShowCount > localTvList.length) {
-                  setTvRankedList(profile.tvShows);
-                }
-              }
-              // Sync watchlists
-              if (profile.watchlist && profile.watchlist.length > 0) {
-                const localWl = JSON.parse(localStorage.getItem("movi-watchlist") || "[]");
-                if (localWl.length === 0 || profile.watchlistCount > localWl.length) {
-                  setWatchlist(profile.watchlist);
-                }
-              }
-              if (profile.tvWatchlist && profile.tvWatchlist.length > 0) {
-                const localTvWl = JSON.parse(localStorage.getItem("movi-tv-watchlist") || "[]");
-                if (localTvWl.length === 0 || profile.tvWatchlistCount > localTvWl.length) {
-                  setTvWatchlist(profile.tvWatchlist);
-                }
-              }
-            }
-            // Sync private mode setting
-            if (profile && profile.isPrivate !== undefined) {
-              setIsPrivate(!!profile.isPrivate);
-              localStorage.setItem("movi-private", profile.isPrivate ? "true" : "false");
-            }
-            // Backfill ratings after Firestore sync
-            const movieList = (profile && profile.movies && profile.movies.length > 0) ? profile.movies : rankedList;
-            const tvList = (profile && profile.tvShows && profile.tvShows.length > 0) ? profile.tvShows : tvRankedList;
-            backfillRatings(movieList, setRankedList, "movie");
-            backfillRatings(tvList, setTvRankedList, "tv");
-            syncedRef.current = true;
+            sync.signIn(firebaseUser.uid);
           } else {
+            sync.signOut();
+            backfilledFor.current = null;
             // Not signed in — backfill from localStorage
-            backfillRatings(rankedList, setRankedList, "movie");
-            backfillRatings(tvRankedList, setTvRankedList, "tv");
+            const library = sync.library();
+            backfillRatings(library.movies, setRankedList, "movie");
+            backfillRatings(library.tvShows, setTvRankedList, "tv");
           }
         });
-        return () => { syncToken++; unsub(); };
+      }, []);
+
+      // Every edit goes to the sync engine, which saves it a moment later
+      React.useLayoutEffect(() => {
+        if (sync) sync.update({ movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist, isPrivate });
+      }, [rankedList, tvRankedList, watchlist, tvWatchlist, isPrivate]);
+
+      // Save at once when the connection returns or the page is being left
+      useEffect(() => {
+        if (!sync) return;
+        const now = () => { if (document.visibilityState === "hidden" || navigator.onLine) sync.flush(); };
+        window.addEventListener("online", now);
+        document.addEventListener("visibilitychange", now);
+        return () => {
+          window.removeEventListener("online", now);
+          document.removeEventListener("visibilitychange", now);
+        };
       }, []);
 
       // Handle redirect result
@@ -4195,18 +4139,9 @@
         localStorage.setItem("movi-tv-watchlist", JSON.stringify(tvWatchlist));
       }, [tvWatchlist]);
 
-      // Debounced save to Firestore (saves all lists)
-      // Only saves after initial Firestore sync is complete to prevent overwriting cloud data
       useEffect(() => {
-        if (!user || !db || !syncedRef.current) return;
-        if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = setTimeout(() => {
-          const allowClear = clearedRef.current;
-          clearedRef.current = { movies: false, tvShows: false };
-          saveProfile(user, rankedList, tvRankedList, watchlist, tvWatchlist, isPrivate, allowClear);
-        }, 1500);
-        return () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current); };
-      }, [rankedList, tvRankedList, watchlist, tvWatchlist, user, isPrivate]);
+        localStorage.setItem("movi-private", isPrivate ? "true" : "false");
+      }, [isPrivate]);
 
       function undoLastImport() {
         const backup = localStorage.getItem("movi-import-backup");
@@ -4214,11 +4149,25 @@
         let restored;
         try { restored = JSON.parse(backup); } catch { restored = null; }
         if (!Array.isArray(restored)) { showToast("Import backup is corrupted — cannot undo."); return; }
-        if (restored.length === 0) clearedRef.current.movies = true;
+        recordRemoved("movies", idsNotIn(rankedList, restored));
+        if (sync) sync.quietly();
         setRankedList(restored);
         localStorage.removeItem("movi-import-backup");
         localStorage.removeItem("movi-import-backup-time");
         showToast("Rankings restored to pre-import state!");
+      }
+
+      // Brings back what a backup had that is missing now. Nothing ranked since
+      // is removed.
+      function handleRestore(data) {
+        const merge = (set, name) => set(prev => mergeLists(null, prev, data[name] || []));
+        const had = new Set([...rankedList, ...tvRankedList].map(m => m.id));
+        const back = [...(data.movies || []), ...(data.tvShows || [])].filter(m => !had.has(m.id)).length;
+        sync.quietly();
+        merge(setRankedList, "movies");
+        merge(setTvRankedList, "tvShows");
+        setShowBackups(false);
+        showToast(back ? `Brought back ${back} ${back === 1 ? "title" : "titles"}.` : "Order restored. No titles were missing.", 4000);
       }
 
       function handleLetterboxdImport(movies, mode, moviesWithRatings) {
@@ -4226,6 +4175,7 @@
         localStorage.setItem("movi-import-backup", JSON.stringify(rankedList));
         localStorage.setItem("movi-import-backup-time", Date.now().toString());
         if (mode === "replace") {
+          recordRemoved("movies", idsNotIn(rankedList, movies));
           setRankedList(movies);
           showToast(`Imported ${movies.length} movies from Letterboxd!`);
         } else {
@@ -4261,7 +4211,6 @@
       function handleTogglePrivate() {
         const next = !isPrivate;
         setIsPrivate(next);
-        localStorage.setItem("movi-private", next ? "true" : "false");
         showToast(next ? "Rankings set to private" : "Rankings set to public");
       }
 
@@ -4332,6 +4281,9 @@
 
       async function handleSignOut() {
         if (!auth) return;
+        // Give unsaved changes a moment; what doesn't make it waits here for
+        // this account's next sign-in.
+        if (sync) await Promise.race([sync.flush(), new Promise(r => setTimeout(r, 3000))]);
         await auth.signOut();
         showToast("Signed out.");
       }
@@ -4451,12 +4403,14 @@
       }
 
       function handleRemoveFromWatchlist(id) {
+        recordRemoved(isTV ? "tvWatchlist" : "watchlist", [id]);
         setActiveWatchlist(prev => prev.filter(m => m.id !== id));
       }
 
       // A movie that just got ranked should no longer sit on the watchlist
       function removeFromWatchlistById(id, useTV) {
         const setWl = useTV ? setTvWatchlist : setWatchlist;
+        if ((useTV ? tvWatchlistIds : watchlistIds).has(id)) recordRemoved(useTV ? "tvWatchlist" : "watchlist", [id]);
         setWl(prev => prev.filter(m => m.id !== id));
       }
 
@@ -4519,7 +4473,7 @@
         // Build the session against the list minus this title, but deliberately
         // do NOT commit that removal to state. A transient shorter list gets
         // picked up by the debounced profile save, and the later re-insert then
-        // looks like a brand new ranking to saveProfile's count comparison —
+        // looks like a brand new ranking to the activity feed —
         // which spammed the activity feed even when the user cancelled.
         const filtered = targetList.filter(function(m) { return m.id !== movie.id; });
 
@@ -4590,9 +4544,12 @@
         }
       }
 
-      function handleRemove(id) { setActiveList(prev => prev.filter(m => m.id !== id)); }
+      function handleRemove(id) {
+        recordRemoved(isTV ? "tvShows" : "movies", [id]);
+        setActiveList(prev => prev.filter(m => m.id !== id));
+      }
       function handleClear() {
-        clearedRef.current[isTV ? "tvShows" : "movies"] = true;
+        recordRemoved(isTV ? "tvShows" : "movies", activeList.map(m => m.id));
         setActiveList([]);
       }
       function handleMove(draggedId, beforeId) {
@@ -4664,7 +4621,7 @@
                 <div className="logo-tv-sub">Television</div>
                 <p>{isTV ? "TV show" : "Movie"} rankings</p>
               </div>
-              <AuthBar user={user} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
+              <AuthBar user={user} syncStatus={syncStatus} onRestore={() => setShowBackups(true)} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
                 authMode={authMode} setAuthMode={setAuthMode}
                 authEmail={authEmail} setAuthEmail={setAuthEmail}
                 authPassword={authPassword} setAuthPassword={setAuthPassword}
@@ -4729,7 +4686,7 @@
             </div>
           )}
 
-          <AuthBar user={user} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
+          <AuthBar user={user} syncStatus={syncStatus} onRestore={() => setShowBackups(true)} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
                 authMode={authMode} setAuthMode={setAuthMode}
                 authEmail={authEmail} setAuthEmail={setAuthEmail}
                 authPassword={authPassword} setAuthPassword={setAuthPassword}
@@ -4869,6 +4826,9 @@
           <ShareCard item={shareCard} user={user} isPrivate={isPrivate}
             onClose={() => setShareCard(null)} onToast={showToast}
             onMakePublic={isPrivate ? handleTogglePrivate : null} />
+          {showBackups && user && (
+            <Backups uid={user.uid} onRestore={handleRestore} onClose={() => setShowBackups(false)} />
+          )}
           {showImport && (
             <LetterboxdImport
               onImport={handleLetterboxdImport}

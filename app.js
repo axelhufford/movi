@@ -133,6 +133,450 @@
     return Math.round(blended);
   }
 
+  // src/core/merge.mjs
+  var keyOf = (item) => String(item.id);
+  function dedupe(list) {
+    const seen2 = /* @__PURE__ */ new Set();
+    return (list || []).filter((item) => {
+      const key = keyOf(item);
+      if (seen2.has(key)) return false;
+      seen2.add(key);
+      return true;
+    });
+  }
+  function movedKeys(base, list) {
+    const basePos = new Map(base.map((item, i) => [keyOf(item), i]));
+    const common = list.map(keyOf).filter((key) => basePos.has(key));
+    const tails = [];
+    const prev = new Array(common.length).fill(-1);
+    common.forEach((key, i) => {
+      const pos = basePos.get(key);
+      let lo = 0, hi = tails.length;
+      while (lo < hi) {
+        const mid = lo + hi >> 1;
+        if (basePos.get(common[tails[mid]]) < pos) lo = mid + 1;
+        else hi = mid;
+      }
+      if (lo > 0) prev[i] = tails[lo - 1];
+      tails[lo] = i;
+    });
+    const kept = /* @__PURE__ */ new Set();
+    for (let i = tails.length ? tails[tails.length - 1] : -1; i >= 0; i = prev[i]) kept.add(common[i]);
+    return new Set(common.filter((key) => !kept.has(key)));
+  }
+  var FIELDS = ["title", "year", "genre", "poster", "rating"];
+  function combineItem(baseItem, remoteItem, localItem) {
+    if (!remoteItem) return localItem;
+    if (!localItem) return remoteItem;
+    const item = { ...remoteItem };
+    FIELDS.forEach((field) => {
+      const mine = localItem[field];
+      if (mine == null) return;
+      const changedHere = baseItem && mine !== baseItem[field];
+      if (changedHere || field === "rating" && item.rating == null) item[field] = mine;
+    });
+    return item;
+  }
+  function mergeLists(baseList, localList, remoteList, removedIds, remoteRemovedIds) {
+    const hasBase = baseList != null;
+    const base = dedupe(baseList), local = dedupe(localList), remote = dedupe(remoteList);
+    const baseKeys = new Set(base.map(keyOf));
+    const baseByKey = new Map(base.map((item) => [keyOf(item), item]));
+    const localByKey = new Map(local.map((item) => [keyOf(item), item]));
+    const remoteByKey = new Map(remote.map((item) => [keyOf(item), item]));
+    const removed = new Set((removedIds || []).map(String).filter((key) => !localByKey.has(key)));
+    const remoteRemoved = new Set((remoteRemovedIds || []).map(String).filter((key) => !remoteByKey.has(key)));
+    const movedLocal = hasBase ? movedKeys(base, local) : /* @__PURE__ */ new Set();
+    const movedRemote = hasBase ? movedKeys(base, remote) : /* @__PURE__ */ new Set();
+    const place = /* @__PURE__ */ new Set();
+    local.forEach((item) => {
+      const key = keyOf(item);
+      const inRemote = remoteByKey.has(key);
+      if (baseKeys.has(key)) {
+        if (inRemote ? movedLocal.has(key) : !remoteRemoved.has(key)) place.add(key);
+      } else if (!inRemote || hasBase) {
+        place.add(key);
+      }
+    });
+    const result = remote.filter((item) => {
+      const key = keyOf(item);
+      return !removed.has(key) && !place.has(key);
+    }).map((item) => combineItem(baseByKey.get(keyOf(item)), item, localByKey.get(keyOf(item))));
+    const inResult = new Set(result.map(keyOf));
+    let anchor = null;
+    local.forEach((item) => {
+      const key = keyOf(item);
+      if (place.has(key)) {
+        const at = anchor === null ? 0 : result.findIndex((r) => keyOf(r) === anchor) + 1;
+        result.splice(at, 0, combineItem(baseByKey.get(key), remoteByKey.get(key), item));
+        inResult.add(key);
+        anchor = key;
+      } else if (inResult.has(key) && !movedRemote.has(key)) {
+        anchor = key;
+      }
+    });
+    return result;
+  }
+  var LISTS = ["movies", "tvShows", "watchlist", "tvWatchlist"];
+  function mergeProfiles(base, local, remote, removed) {
+    const cloud2 = remote || {};
+    const merged = { removed: {} };
+    LISTS.forEach((name) => {
+      merged[name] = mergeLists(
+        base && remote ? base[name] || [] : null,
+        local[name],
+        cloud2[name],
+        removed && removed[name],
+        cloud2.removed && cloud2.removed[name]
+      );
+    });
+    [["movies", "watchlist"], ["tvShows", "tvWatchlist"]].forEach(([ranked, watch]) => {
+      const rankedKeys = new Set(merged[ranked].map(keyOf));
+      const cloudRanked = new Set((cloud2[ranked] || []).map(keyOf));
+      const both = new Set((cloud2[watch] || []).map(keyOf).filter((key) => cloudRanked.has(key)));
+      merged[watch] = merged[watch].filter((item) => !rankedKeys.has(keyOf(item)) || both.has(keyOf(item)));
+    });
+    LISTS.forEach((name) => {
+      const present = new Set(merged[name].map(keyOf));
+      const all = [...cloud2.removed && cloud2.removed[name] || [], ...removed && removed[name] || []];
+      merged.removed[name] = [...new Set(all.map(String))].filter((key) => !present.has(key));
+    });
+    const changedHere = !remote || !!base && !!local.isPrivate !== !!base.isPrivate;
+    merged.isPrivate = changedHere ? !!local.isPrivate : !!cloud2.isPrivate;
+    return merged;
+  }
+
+  // src/core/sync.mjs
+  var LISTS2 = ["movies", "tvShows", "watchlist", "tvWatchlist"];
+  var COUNTS = { movies: "movieCount", tvShows: "tvShowCount", watchlist: "watchlistCount", tvWatchlist: "tvWatchlistCount" };
+  var KEY = "movi-sync";
+  var BULK = 5;
+  var MAX_REMOVED = 1e3;
+  var emptyLibrary = () => ({ movies: [], tvShows: [], watchlist: [], tvWatchlist: [], isPrivate: false });
+  var noRemovals = () => ({ movies: [], tvShows: [], watchlist: [], tvWatchlist: [] });
+  var storedTitle = (m) => ({
+    id: m.id,
+    title: m.title ?? "",
+    year: m.year ?? "",
+    genre: m.genre ?? "",
+    poster: m.poster ?? null,
+    rating: m.rating || null
+  });
+  function toLibrary(source) {
+    const library = { isPrivate: !!source.isPrivate };
+    LISTS2.forEach((name) => {
+      library[name] = (source[name] || []).map(storedTitle);
+    });
+    return library;
+  }
+  var sameList = (a, b) => JSON.stringify(a.map(storedTitle)) === JSON.stringify(b.map(storedTitle));
+  var isEmpty = (library) => LISTS2.every((name) => library[name].length === 0);
+  function rebaseList(seen2, current, next, removed) {
+    return current === seen2 ? next : mergeLists(seen2, current, next, removed, notIn(seen2, next));
+  }
+  function rebaseLibrary(seen2, current, next, removed) {
+    const out = { isPrivate: current.isPrivate !== seen2.isPrivate ? current.isPrivate : next.isPrivate };
+    LISTS2.forEach((name) => {
+      out[name] = rebaseList(seen2[name], current[name], next[name], removed[name]);
+    });
+    return out;
+  }
+  var noEdits = () => ({ added: { movies: [], tvShows: [] }, top10: { movies: false, tvShows: false } });
+  var top10 = (list) => list.slice(0, 10).map((m) => m.id).join();
+  function noteEdits(edits, before, after) {
+    ["movies", "tvShows"].forEach((name) => {
+      if (before[name] === after[name]) return;
+      const had = new Set(before[name].map((m) => String(m.id))), has = new Set(after[name].map((m) => String(m.id)));
+      edits.added[name] = [...edits.added[name].filter((id) => has.has(id)), ...[...has].filter((id) => !had.has(id) && !edits.added[name].includes(id))];
+      if (before[name].length >= 10 && top10(before[name]) !== top10(after[name])) edits.top10[name] = true;
+    });
+  }
+  function joinEdits(a, b) {
+    const out = noEdits();
+    ["movies", "tvShows"].forEach((name) => {
+      out.added[name] = [.../* @__PURE__ */ new Set([...a.added[name], ...b.added[name]])];
+      out.top10[name] = a.top10[name] || b.top10[name];
+    });
+    return out;
+  }
+  var anyEdits = (e) => ["movies", "tvShows"].some((name) => e.added[name].length || e.top10[name]);
+  function notIn(before, after) {
+    const kept = new Set(after.map((m) => String(m.id)));
+    return before.map((m) => String(m.id)).filter((id) => !kept.has(id));
+  }
+  var browserTimers = { set: (fn, ms) => setTimeout(fn, ms), clear: (id) => clearTimeout(id) };
+  function createSync({ backend, storage, library, onLibrary, onSaved, onStatus, delay = 1500, retry = (n) => Math.min(6e4, 2e3 * 2 ** n), timers = browserTimers }) {
+    let local = library;
+    let saved = { owner: null, base: null, removed: noRemovals(), backupDay: null };
+    let uid = null, ready = false, saving = false, savedRev = 0;
+    let edits = noEdits(), quiet = false;
+    let held;
+    let timer = null, rewatch = null, failures = 0, stopWatch = null, generation = 0;
+    try {
+      const stored = JSON.parse(storage.get(KEY));
+      if (stored && typeof stored === "object") {
+        saved = { ...saved, ...stored, removed: { ...noRemovals(), ...stored.removed } };
+        if (saved.base) saved.base = toLibrary(saved.base);
+      }
+    } catch {
+    }
+    const persist = () => {
+      try {
+        storage.set(KEY, JSON.stringify(saved));
+      } catch {
+      }
+    };
+    const status = (state, error) => onStatus && onStatus(state, error);
+    function setLocal(next) {
+      if (LISTS2.every((name) => sameList(local[name], next[name])) && local.isPrivate === next.isPrivate) return;
+      const seen2 = local;
+      local = { isPrivate: next.isPrivate };
+      LISTS2.forEach((name) => {
+        local[name] = sameList(seen2[name], next[name]) ? seen2[name] : next[name];
+      });
+      onLibrary(local, seen2);
+    }
+    function schedule(ms) {
+      if (!uid || !ready) return;
+      if (timer) timers.clear(timer);
+      timer = timers.set(() => {
+        timer = null;
+        save();
+      }, ms);
+    }
+    function absorb(profile) {
+      if (profile && (profile.rev || 0) < savedRev) return;
+      ready = true;
+      if (!profile) {
+        savedRev = 0;
+        if (!isEmpty(local)) schedule(delay);
+        else status("synced");
+        return;
+      }
+      const merged = mergeProfiles(saved.base, local, profile, saved.removed);
+      saved.base = toLibrary(profile);
+      setLocal(toLibrary(merged));
+      persist();
+      if (differs(merged, profile)) schedule(delay);
+      else status("synced");
+    }
+    function differs(merged, profile) {
+      if (!!merged.isPrivate !== !!profile.isPrivate) return true;
+      if (LISTS2.some((name) => !sameList(merged[name], profile[name] || []))) return true;
+      return LISTS2.some((name) => {
+        const recorded = new Set(((profile.removed || {})[name] || []).map(String));
+        return saved.removed[name].some((id) => merged.removed[name].includes(String(id)) && !recorded.has(String(id)));
+      });
+    }
+    async function save() {
+      if (!uid || !ready || saving) return;
+      saving = true;
+      const mine = generation, owner = uid;
+      const sent = local, base = saved.base, removed = saved.removed, sentEdits = edits;
+      edits = noEdits();
+      let merged, rev, created, wrote;
+      status("saving");
+      try {
+        await backend.transact(owner, (profile) => {
+          merged = mergeProfiles(base, sent, profile, removed);
+          created = !profile;
+          wrote = !profile || differs(merged, profile);
+          rev = (profile && profile.rev || 0) + (wrote ? 1 : 0);
+          if (!wrote) return null;
+          const fields = { isPrivate: merged.isPrivate, rev, removed: {} };
+          LISTS2.forEach((name) => {
+            fields[name] = merged[name].map(storedTitle);
+            fields[COUNTS[name]] = merged[name].length;
+            fields.removed[name] = merged.removed[name].slice(-MAX_REMOVED);
+          });
+          return fields;
+        });
+        if (mine !== generation) return;
+        failures = 0;
+        savedRev = rev;
+        const later = noRemovals();
+        LISTS2.forEach((name) => {
+          later[name] = saved.removed[name].filter((id) => !removed[name].includes(id));
+        });
+        const now = local;
+        const next = toLibrary(merged);
+        saved.removed = later;
+        saved.base = next;
+        setLocal(now === sent ? next : rebaseLibrary(sent, now, next, later));
+        persist();
+        if (onSaved && (created || anyEdits(sentEdits))) onSaved({ edits: sentEdits, library: next, created });
+        status("synced");
+        if (now !== sent || LISTS2.some((name) => later[name].length)) schedule(delay);
+      } catch (error) {
+        if (mine !== generation) return;
+        edits = joinEdits(sentEdits, edits);
+        if (failures > 0) status("waiting", error);
+        schedule(retry(failures++));
+      } finally {
+        if (mine === generation) {
+          saving = false;
+          const waiting = held;
+          held = void 0;
+          if (waiting !== void 0) absorb(waiting);
+        }
+      }
+    }
+    function watch(owner, attempt) {
+      const mine = generation;
+      stopWatch = backend.watch(owner, (profile) => {
+        if (mine !== generation) return;
+        attempt = 0;
+        const day = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+        if (profile && saved.backupDay !== day) {
+          Promise.resolve(backend.backup(owner, profile, day)).then(() => {
+            if (mine === generation) {
+              saved.backupDay = day;
+              persist();
+            }
+          }, () => {
+          });
+        }
+        if (saving) held = profile;
+        else absorb(profile);
+      }, (error) => {
+        if (mine !== generation) return;
+        status("waiting", error);
+        rewatch = timers.set(() => {
+          if (mine === generation) watch(owner, attempt + 1);
+        }, retry(attempt));
+      });
+    }
+    function stop() {
+      generation++;
+      if (timer) timers.clear(timer);
+      if (rewatch) timers.clear(rewatch);
+      if (stopWatch) stopWatch();
+      timer = rewatch = stopWatch = null;
+      uid = null;
+      ready = saving = false;
+      held = void 0;
+      failures = 0;
+      savedRev = 0;
+    }
+    return {
+      // The lists as the user sees them, after any edit.
+      update(next) {
+        if (LISTS2.every((name) => local[name] === next[name]) && local.isPrivate === next.isPrivate) return;
+        if (!quiet) noteEdits(edits, local, next);
+        quiet = false;
+        local = { isPrivate: !!next.isPrivate };
+        LISTS2.forEach((name) => {
+          local[name] = next[name];
+        });
+        schedule(delay);
+      },
+      // The next edit isn't news, e.g. restoring a backup.
+      quietly() {
+        quiet = true;
+      },
+      // Call for every title the user takes off a list. Nothing else removes one.
+      removed(name, ids) {
+        const add = ids.map(String).filter((id) => !saved.removed[name].includes(id));
+        if (!add.length) return;
+        if (uid && add.length >= BULK) {
+          const copy = { ...toLibrary(local) };
+          LISTS2.forEach((list) => {
+            copy[COUNTS[list]] = copy[list].length;
+          });
+          Promise.resolve(backend.backup(uid, copy, (/* @__PURE__ */ new Date()).toISOString().slice(0, 19).replace(/:/g, "-"))).catch(() => {
+          });
+        }
+        saved.removed = { ...saved.removed, [name]: [...saved.removed[name], ...add] };
+        persist();
+      },
+      removedIds: () => saved.removed,
+      signIn(nextUid) {
+        if (uid === nextUid) return;
+        stop();
+        if (saved.owner && saved.owner !== nextUid) {
+          try {
+            storage.set(KEY + "-" + saved.owner, JSON.stringify({ saved, local }));
+          } catch (error) {
+            status("blocked", error);
+            return;
+          }
+          let theirs = null;
+          try {
+            theirs = JSON.parse(storage.get(KEY + "-" + nextUid));
+          } catch {
+          }
+          saved = { owner: nextUid, base: null, removed: noRemovals(), backupDay: null };
+          if (theirs && theirs.saved) {
+            saved = { ...saved, ...theirs.saved, owner: nextUid, removed: { ...noRemovals(), ...theirs.saved.removed } };
+            if (saved.base) saved.base = toLibrary(saved.base);
+          }
+          const seen2 = local;
+          edits = noEdits();
+          local = theirs && theirs.local ? toLibrary(theirs.local) : emptyLibrary();
+          onLibrary(local, seen2, true);
+        }
+        if (!saved.owner) saved.removed = noRemovals();
+        saved.owner = nextUid;
+        persist();
+        uid = nextUid;
+        status("loading");
+        watch(nextUid, 0);
+      },
+      signOut: stop,
+      library: () => local,
+      // Save what is waiting now, e.g. when back online or leaving the page.
+      flush() {
+        if (!timer) return Promise.resolve();
+        timers.clear(timer);
+        timer = null;
+        return save();
+      },
+      _state: () => ({ local, saved, ready, saving, pending: !!timer })
+    };
+  }
+
+  // src/cloud.mjs
+  var KEEP_BACKUPS = 30;
+  function createCloud({ db: db2, firebase: firebase2, identity }) {
+    const profile = (uid) => db2.collection("profiles").doc(uid);
+    const backups = (uid) => profile(uid).collection("backups");
+    return {
+      watch(uid, onProfile, onError) {
+        return profile(uid).onSnapshot({ includeMetadataChanges: true }, (snap) => {
+          if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+          onProfile(snap.exists ? snap.data() : null);
+        }, onError);
+      },
+      transact(uid, update) {
+        return db2.runTransaction(async (tx) => {
+          const snap = await tx.get(profile(uid));
+          const fields = update(snap.exists ? snap.data() : null);
+          if (!fields) return;
+          tx.set(profile(uid), {
+            ...identity(),
+            ...fields,
+            updatedAt: firebase2.firestore.FieldValue.serverTimestamp()
+          }, { merge: true });
+        });
+      },
+      // Labels are dates, or dates with a time, so they sort oldest first. The
+      // rules refuse to overwrite a copy, so the first with a label stands.
+      async backup(uid, data, label) {
+        const existing = await backups(uid).doc(label).get({ source: "server" });
+        if (!existing.exists) {
+          await backups(uid).doc(label).set({ ...data, savedAt: firebase2.firestore.FieldValue.serverTimestamp() });
+        }
+        const all = await backups(uid).get({ source: "server" });
+        const old = all.docs.map((d) => d.id).sort().slice(0, -KEEP_BACKUPS);
+        await Promise.all(old.map((id) => backups(uid).doc(id).delete()));
+      },
+      async listBackups(uid) {
+        const all = await backups(uid).get({ source: "server" });
+        return all.docs.map((d) => ({ label: d.id, data: d.data() })).sort((a, b) => b.label.localeCompare(a.label));
+      }
+    };
+  }
+
   // src/app.jsx
   var { useState, useEffect, useRef, useMemo, useCallback } = React;
   var FIREBASE_READY = typeof FIREBASE_CONFIG !== "undefined" && FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.apiKey !== "YOUR_API_KEY_HERE";
@@ -876,135 +1320,51 @@
     }
   }
   var _lastActivityWrite = 0;
-  var EMPTY_GUARD_MIN = 5;
-  async function saveProfile(user, rankedList, tvRankedList, watchlist, tvWatchlist, isPrivate, allowClear) {
-    if (!db || !user) return;
-    try {
-      var oldDoc = await db.collection("profiles").doc(user.uid).get();
-      var oldData = oldDoc.exists ? oldDoc.data() : null;
-      var oldMovieCount = oldData ? oldData.movieCount || 0 : 0;
-      var oldTop10Ids = oldData && oldData.movies ? oldData.movies.slice(0, 10).map(function(m) {
-        return m.id;
-      }).join(",") : "";
-      const toSave = (m) => ({ id: m.id, title: m.title, year: m.year, genre: m.genre, poster: m.poster, rating: m.rating || null });
-      const data = {
-        displayName: user.displayName || "Anonymous",
-        photoURL: user.photoURL || null,
-        movies: rankedList.map(toSave),
-        movieCount: rankedList.length,
-        tvShows: tvRankedList.map(toSave),
-        tvShowCount: tvRankedList.length,
-        watchlist: (watchlist || []).map(toSave),
-        watchlistCount: (watchlist || []).length,
-        tvWatchlist: (tvWatchlist || []).map(toSave),
-        tvWatchlistCount: (tvWatchlist || []).length,
-        isPrivate: !!isPrivate,
-        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      };
-      var guarded = false;
-      [
-        ["movies", "movieCount", rankedList],
-        ["tvShows", "tvShowCount", tvRankedList],
-        ["watchlist", "watchlistCount", watchlist || []],
-        ["tvWatchlist", "tvWatchlistCount", tvWatchlist || []]
-      ].forEach(function(f) {
-        var cloudLen = oldData && oldData[f[0]] ? oldData[f[0]].length : 0;
-        if (f[2].length === 0 && cloudLen >= EMPTY_GUARD_MIN && !(allowClear && allowClear[f[0]])) {
-          console.warn("Not replacing " + cloudLen + " cloud " + f[0] + " with an empty list");
-          delete data[f[0]];
-          delete data[f[1]];
-          guarded = true;
-        }
-      });
-      await db.collection("profiles").doc(user.uid).set(data, { merge: true });
-      if (guarded) return;
-      var now = Date.now();
-      if (now - _lastActivityWrite < 3e4) return;
-      var baseEvent = {
-        uid: user.uid,
-        displayName: user.displayName || "Anonymous",
-        photoURL: user.photoURL || null,
-        timestamp: firebase.firestore.FieldValue.serverTimestamp()
-      };
-      if (!oldData) {
-        writeActivityEvent(Object.assign({}, baseEvent, { type: "joined", movie: null, rank: null, count: null }));
-      } else {
-        var newMovieCount = rankedList.length;
-        var newTvCount = tvRankedList.length;
-        var oldTvCount = oldData.tvShowCount || 0;
-        var oldTvTop10Ids = oldData.tvShows ? oldData.tvShows.slice(0, 10).map(function(m) {
-          return m.id;
-        }).join(",") : "";
-        var hitMilestone = null;
-        for (var mi = 0; mi < MILESTONES.length; mi++) {
-          if (oldMovieCount < MILESTONES[mi] && newMovieCount >= MILESTONES[mi]) {
-            hitMilestone = MILESTONES[mi];
-          }
-        }
-        if (hitMilestone) {
-          writeActivityEvent(Object.assign({}, baseEvent, { type: "milestone", movie: null, rank: null, count: hitMilestone }));
-        } else {
-          var newTop10Ids = rankedList.slice(0, 10).map(function(m) {
-            return m.id;
-          }).join(",");
-          if (oldTop10Ids && newTop10Ids !== oldTop10Ids && oldMovieCount >= 10) {
-            writeActivityEvent(Object.assign({}, baseEvent, { type: "top10", movie: null, rank: null, count: null }));
-          } else if (newMovieCount > oldMovieCount) {
-            var oldMovieIds = new Set((oldData.movies || []).map(function(m) {
-              return m.id;
-            }));
-            var newest = null;
-            var newestRank = null;
-            for (var ri = 0; ri < rankedList.length; ri++) {
-              if (!oldMovieIds.has(rankedList[ri].id)) {
-                newest = rankedList[ri];
-                newestRank = ri + 1;
-                break;
-              }
-            }
-            if (newest) {
-              writeActivityEvent(Object.assign({}, baseEvent, {
-                type: "ranked",
-                movie: { id: newest.id, title: newest.title, poster: newest.poster || null },
-                rank: newestRank,
-                count: null
-              }));
-            }
-          } else if (newTvCount > oldTvCount) {
-            var oldTvIds = new Set((oldData.tvShows || []).map(function(m) {
-              return m.id;
-            }));
-            var newestTv = null;
-            var newestTvRank = null;
-            for (var ti = 0; ti < tvRankedList.length; ti++) {
-              if (!oldTvIds.has(tvRankedList[ti].id)) {
-                newestTv = tvRankedList[ti];
-                newestTvRank = ti + 1;
-                break;
-              }
-            }
-            if (newestTv) {
-              writeActivityEvent(Object.assign({}, baseEvent, {
-                type: "ranked",
-                movie: { id: newestTv.id, title: newestTv.title, poster: newestTv.poster || null },
-                rank: newestTvRank,
-                count: null,
-                isTV: true
-              }));
-            }
-          } else {
-            var newTvTop10Ids = tvRankedList.slice(0, 10).map(function(m) {
-              return m.id;
-            }).join(",");
-            if (oldTvTop10Ids && newTvTop10Ids !== oldTvTop10Ids && oldTvCount >= 10) {
-              writeActivityEvent(Object.assign({}, baseEvent, { type: "top10", movie: null, rank: null, count: null, isTV: true }));
-            }
-          }
-        }
-      }
-    } catch (e) {
-      console.error("Failed to save profile:", e);
+  var cloud = db && createCloud({
+    db,
+    firebase,
+    identity: () => ({
+      displayName: auth.currentUser && auth.currentUser.displayName || "Anonymous",
+      photoURL: auth.currentUser && auth.currentUser.photoURL || null
+    })
+  });
+  function writeActivity(user, { edits, library, created }) {
+    if (!user || library.isPrivate) return;
+    if (Date.now() - _lastActivityWrite < 3e4) return;
+    const event = (fields) => writeActivityEvent({
+      uid: user.uid,
+      displayName: user.displayName || "Anonymous",
+      photoURL: user.photoURL || null,
+      timestamp: firebase.firestore.FieldValue.serverTimestamp(),
+      movie: null,
+      rank: null,
+      count: null,
+      ...fields
+    });
+    const ranked = (list, ids, extra) => {
+      const index = list.findIndex((m2) => ids.includes(String(m2.id)));
+      if (index === -1) return false;
+      const m = list[index];
+      event({ type: "ranked", movie: { id: m.id, title: m.title, poster: m.poster || null }, rank: index + 1, ...extra });
+      return true;
+    };
+    if (created) {
+      event({ type: "joined" });
+      return;
     }
+    const total = library.movies.length, before = total - edits.added.movies.length;
+    const milestone = MILESTONES.filter((m) => before < m && total >= m).pop();
+    if (milestone) {
+      event({ type: "milestone", count: milestone });
+      return;
+    }
+    if (edits.top10.movies) {
+      event({ type: "top10" });
+      return;
+    }
+    if (ranked(library.movies, edits.added.movies)) return;
+    if (ranked(library.tvShows, edits.added.tvShows, { isTV: true })) return;
+    if (edits.top10.tvShows) event({ type: "top10", isTV: true });
   }
   async function loadActivityFeed(limit) {
     if (!db) return [];
@@ -1033,17 +1393,27 @@
       return null;
     }
   }
-  async function adminSaveProfile(uid, movies, tvShows) {
+  async function adminSaveProfile(uid, movies, tvShows, before) {
     if (!db) return;
     try {
       const toSave = (m) => ({ id: m.id, title: m.title, year: m.year, genre: m.genre, poster: m.poster, rating: m.rating || null });
-      await db.collection("profiles").doc(uid).update({
+      const gone = (was, now) => {
+        const kept = new Set(now.map((m) => m.id));
+        return (was || []).filter((m) => !kept.has(m.id)).map((m) => String(m.id));
+      };
+      const { increment, arrayUnion, serverTimestamp } = firebase.firestore.FieldValue;
+      const fields = {
         movies: movies.map(toSave),
         movieCount: movies.length,
         tvShows: tvShows.map(toSave),
         tvShowCount: tvShows.length,
-        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-      });
+        rev: increment(1),
+        updatedAt: serverTimestamp()
+      };
+      const goneMovies = gone(before.movies, movies), goneShows = gone(before.tvShows, tvShows);
+      if (goneMovies.length) fields["removed.movies"] = arrayUnion(...goneMovies);
+      if (goneShows.length) fields["removed.tvShows"] = arrayUnion(...goneShows);
+      await db.collection("profiles").doc(uid).update(fields);
     } catch (e) {
       console.error("Failed to admin save profile:", e);
     }
@@ -3060,7 +3430,7 @@
     }
     async function handleAdminSave() {
       setSaving(true);
-      await adminSaveProfile(uid, editedMovies || [], editedTv || []);
+      await adminSaveProfile(uid, editedMovies || [], editedTv || [], profile);
       setSaving(false);
       const p = await loadProfile(uid);
       if (p) {
@@ -3134,6 +3504,8 @@
   }
   function AuthBar({
     user,
+    syncStatus,
+    onRestore,
     onSignIn,
     onSignOut,
     authLoading,
@@ -3209,7 +3581,18 @@
     if (!user) {
       return /* @__PURE__ */ React.createElement("div", { className: "auth-bar", style: { flexDirection: "column", alignItems: "stretch", gap: "8px" } }, /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signin", onClick: onSignIn }, "Sign in with Google"), /* @__PURE__ */ React.createElement("div", { className: "auth-divider" }, "or"), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-email", onClick: () => setAuthMode("signin") }, "Sign in with Email"));
     }
-    return /* @__PURE__ */ React.createElement("div", { className: "auth-bar" }, /* @__PURE__ */ React.createElement("div", { className: "auth-sync" }, /* @__PURE__ */ React.createElement("span", { className: "auth-sync-dot" }), " Synced"), /* @__PURE__ */ React.createElement("div", { className: "auth-user" }, user.photoURL ? /* @__PURE__ */ React.createElement("img", { src: user.photoURL, alt: "", className: "auth-avatar", referrerPolicy: "no-referrer" }) : /* @__PURE__ */ React.createElement("div", { className: "auth-avatar-placeholder" }, (user.displayName || "?")[0]), /* @__PURE__ */ React.createElement("span", { className: "auth-name" }, user.displayName)), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signout", onClick: onSignOut }, "Sign Out"));
+    return /* @__PURE__ */ React.createElement("div", { className: "auth-bar" }, /* @__PURE__ */ React.createElement("div", { className: "auth-sync" }, /* @__PURE__ */ React.createElement("span", { className: "auth-sync-dot" + (syncStatus === "synced" ? "" : " pending") }), " ", { synced: "Synced", saving: "Saving\u2026", loading: "Syncing\u2026", blocked: "Sync off" }[syncStatus] || "Waiting to sync"), /* @__PURE__ */ React.createElement("div", { className: "auth-user" }, user.photoURL ? /* @__PURE__ */ React.createElement("img", { src: user.photoURL, alt: "", className: "auth-avatar", referrerPolicy: "no-referrer" }) : /* @__PURE__ */ React.createElement("div", { className: "auth-avatar-placeholder" }, (user.displayName || "?")[0]), /* @__PURE__ */ React.createElement("span", { className: "auth-name" }, user.displayName)), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signout", onClick: onRestore }, "Backups"), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signout", onClick: onSignOut }, "Sign Out"));
+  }
+  function Backups({ uid, onRestore, onClose }) {
+    const [items, setItems] = useState(null);
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+      cloud.listBackups(uid).then(setItems, (e) => {
+        console.error("Failed to load backups:", e);
+        setFailed(true);
+      });
+    }, [uid]);
+    return /* @__PURE__ */ React.createElement("div", { className: "import-overlay", onClick: onClose }, /* @__PURE__ */ React.createElement("div", { className: "import-modal", onClick: (e) => e.stopPropagation() }, /* @__PURE__ */ React.createElement("h3", null, "Backups"), /* @__PURE__ */ React.createElement("p", null, "A copy of your rankings is kept each day you use Movi, and before a big removal such as Clear All. Restoring brings back missing titles and that copy's order. Anything you've ranked since stays."), failed && /* @__PURE__ */ React.createElement("p", null, "Backups couldn't be loaded."), !failed && !items && /* @__PURE__ */ React.createElement("div", { className: "spinner" }), items && items.length === 0 && /* @__PURE__ */ React.createElement("p", null, "No backups yet."), items && items.map(({ label, data }) => /* @__PURE__ */ React.createElement("div", { key: label, className: "backup-row" }, /* @__PURE__ */ React.createElement("span", null, (/* @__PURE__ */ new Date(label.slice(0, 10) + "T12:00:00")).toLocaleDateString(void 0, { month: "long", day: "numeric", year: "numeric" }), label.length > 10 ? ", before a big removal" : "", /* @__PURE__ */ React.createElement("small", null, (data.movies || []).length, " movies, ", (data.tvShows || []).length, " shows")), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: () => onRestore(data) }, "Restore"))), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: onClose }, "Close")));
   }
   function StatsView({ rankedList, watchlist, isTV }) {
     const itemLabel = isTV ? "shows" : "movies";
@@ -3673,6 +4056,7 @@
     const [shareCard, setShareCard] = useState(null);
     const [detailMovie, setDetailMovie] = useState(null);
     const [showImport, setShowImport] = useState(false);
+    const [showBackups, setShowBackups] = useState(false);
     const [user, setUser] = useState(null);
     const [authLoading, setAuthLoading] = useState(FIREBASE_READY);
     const [authMode, setAuthMode] = useState(null);
@@ -3683,10 +4067,34 @@
     const [tab, setTab] = useState("rank");
     const [viewingUid, setViewingUid] = useState(null);
     const [statsOpen, setStatsOpen] = useState(false);
-    const saveTimerRef = useRef(null);
-    const syncedRef = useRef(false);
-    const clearedRef = useRef({ movies: false, tvShows: false });
+    const [syncStatus, setSyncStatus] = useState("synced");
+    const syncHandlers = useRef({});
+    const [sync] = useState(() => db && createSync({
+      backend: cloud,
+      storage: { get: (k) => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v) },
+      library: { movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist, isPrivate },
+      // `seen` is what the engine last knew. An edit React has queued since
+      // then is kept, moved onto the new list. `replace` is a different
+      // account's lists, which share nothing with what was here.
+      onLibrary: (next, seen2, replace) => {
+        const apply = (set, name) => set((prev) => replace ? next[name] : rebaseList(seen2[name], prev, next[name], sync.removedIds()[name]));
+        apply(setRankedList, "movies");
+        apply(setTvRankedList, "tvShows");
+        apply(setWatchlist, "watchlist");
+        apply(setTvWatchlist, "tvWatchlist");
+        setIsPrivate((prev) => replace || prev === seen2.isPrivate ? next.isPrivate : prev);
+      },
+      onSaved: (info) => writeActivity(auth.currentUser, info),
+      onStatus: (state, error) => syncHandlers.current.status(state, error)
+    }));
     const toastTimerRef = useRef(null);
+    function recordRemoved(name, ids) {
+      if (sync) sync.removed(name, ids);
+    }
+    const idsNotIn = (list, kept) => {
+      const keep = new Set(kept.map((m) => m.id));
+      return list.filter((m) => !keep.has(m.id)).map((m) => m.id);
+    };
     const isTV = mode === "tv";
     const activeList = isTV ? tvRankedList : rankedList;
     const setActiveList = isTV ? setTvRankedList : setRankedList;
@@ -3752,71 +4160,51 @@
       }
       if (params.get("type") === "tv") setMode("tv");
     }, []);
+    const backfilledFor = useRef(null);
+    syncHandlers.current.status = (state, error) => {
+      setSyncStatus(state);
+      if (state === "waiting") {
+        console.error("Sync is waiting:", error);
+        if (syncStatus !== "waiting") showToast("Can't reach the cloud. Your changes are safe on this device and will sync when it connects.", 5e3);
+      }
+      if (state === "blocked") showToast("This browser's storage is full, so syncing is off.", 5e3);
+      const uid = auth.currentUser && auth.currentUser.uid;
+      if (state === "synced" && uid && backfilledFor.current !== uid) {
+        backfilledFor.current = uid;
+        const library = sync.library();
+        backfillRatings(library.movies, setRankedList, "movie");
+        backfillRatings(library.tvShows, setTvRankedList, "tv");
+      }
+    };
     useEffect(() => {
       if (!auth) return;
-      let syncToken = 0;
-      const unsub = auth.onAuthStateChanged(async (firebaseUser) => {
-        const token = ++syncToken;
-        syncedRef.current = false;
+      return auth.onAuthStateChanged((firebaseUser) => {
         setUser(firebaseUser);
         setAuthLoading(false);
         if (firebaseUser) {
-          let profile = null;
-          for (let attempt = 0; ; attempt++) {
-            try {
-              profile = await fetchProfile(firebaseUser.uid);
-              break;
-            } catch (e) {
-              console.error("Failed to load profile, retrying:", e);
-              if (attempt === 0) showToast("Can't reach the cloud. Retrying, and holding saves until it connects.", 5e3);
-              await new Promise((r) => setTimeout(r, Math.min(3e4, 2e3 * Math.pow(2, attempt))));
-              if (token !== syncToken) return;
-            }
-          }
-          if (token !== syncToken) return;
-          if (profile) {
-            if (profile.movies && profile.movies.length > 0) {
-              const localList = JSON.parse(localStorage.getItem("movi-ranked-list") || "[]");
-              if (localList.length === 0 || profile.movieCount > localList.length) {
-                setRankedList(profile.movies);
-              }
-            }
-            if (profile.tvShows && profile.tvShows.length > 0) {
-              const localTvList = JSON.parse(localStorage.getItem("movi-tv-ranked-list") || "[]");
-              if (localTvList.length === 0 || profile.tvShowCount > localTvList.length) {
-                setTvRankedList(profile.tvShows);
-              }
-            }
-            if (profile.watchlist && profile.watchlist.length > 0) {
-              const localWl = JSON.parse(localStorage.getItem("movi-watchlist") || "[]");
-              if (localWl.length === 0 || profile.watchlistCount > localWl.length) {
-                setWatchlist(profile.watchlist);
-              }
-            }
-            if (profile.tvWatchlist && profile.tvWatchlist.length > 0) {
-              const localTvWl = JSON.parse(localStorage.getItem("movi-tv-watchlist") || "[]");
-              if (localTvWl.length === 0 || profile.tvWatchlistCount > localTvWl.length) {
-                setTvWatchlist(profile.tvWatchlist);
-              }
-            }
-          }
-          if (profile && profile.isPrivate !== void 0) {
-            setIsPrivate(!!profile.isPrivate);
-            localStorage.setItem("movi-private", profile.isPrivate ? "true" : "false");
-          }
-          const movieList = profile && profile.movies && profile.movies.length > 0 ? profile.movies : rankedList;
-          const tvList = profile && profile.tvShows && profile.tvShows.length > 0 ? profile.tvShows : tvRankedList;
-          backfillRatings(movieList, setRankedList, "movie");
-          backfillRatings(tvList, setTvRankedList, "tv");
-          syncedRef.current = true;
+          sync.signIn(firebaseUser.uid);
         } else {
-          backfillRatings(rankedList, setRankedList, "movie");
-          backfillRatings(tvRankedList, setTvRankedList, "tv");
+          sync.signOut();
+          backfilledFor.current = null;
+          const library = sync.library();
+          backfillRatings(library.movies, setRankedList, "movie");
+          backfillRatings(library.tvShows, setTvRankedList, "tv");
         }
       });
+    }, []);
+    React.useLayoutEffect(() => {
+      if (sync) sync.update({ movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist, isPrivate });
+    }, [rankedList, tvRankedList, watchlist, tvWatchlist, isPrivate]);
+    useEffect(() => {
+      if (!sync) return;
+      const now = () => {
+        if (document.visibilityState === "hidden" || navigator.onLine) sync.flush();
+      };
+      window.addEventListener("online", now);
+      document.addEventListener("visibilitychange", now);
       return () => {
-        syncToken++;
-        unsub();
+        window.removeEventListener("online", now);
+        document.removeEventListener("visibilitychange", now);
       };
     }, []);
     useEffect(() => {
@@ -3840,17 +4228,8 @@
       localStorage.setItem("movi-tv-watchlist", JSON.stringify(tvWatchlist));
     }, [tvWatchlist]);
     useEffect(() => {
-      if (!user || !db || !syncedRef.current) return;
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = setTimeout(() => {
-        const allowClear = clearedRef.current;
-        clearedRef.current = { movies: false, tvShows: false };
-        saveProfile(user, rankedList, tvRankedList, watchlist, tvWatchlist, isPrivate, allowClear);
-      }, 1500);
-      return () => {
-        if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      };
-    }, [rankedList, tvRankedList, watchlist, tvWatchlist, user, isPrivate]);
+      localStorage.setItem("movi-private", isPrivate ? "true" : "false");
+    }, [isPrivate]);
     function undoLastImport() {
       const backup = localStorage.getItem("movi-import-backup");
       if (!backup) {
@@ -3867,16 +4246,28 @@
         showToast("Import backup is corrupted \u2014 cannot undo.");
         return;
       }
-      if (restored.length === 0) clearedRef.current.movies = true;
+      recordRemoved("movies", idsNotIn(rankedList, restored));
+      if (sync) sync.quietly();
       setRankedList(restored);
       localStorage.removeItem("movi-import-backup");
       localStorage.removeItem("movi-import-backup-time");
       showToast("Rankings restored to pre-import state!");
     }
+    function handleRestore(data) {
+      const merge = (set, name) => set((prev) => mergeLists(null, prev, data[name] || []));
+      const had = new Set([...rankedList, ...tvRankedList].map((m) => m.id));
+      const back = [...data.movies || [], ...data.tvShows || []].filter((m) => !had.has(m.id)).length;
+      sync.quietly();
+      merge(setRankedList, "movies");
+      merge(setTvRankedList, "tvShows");
+      setShowBackups(false);
+      showToast(back ? `Brought back ${back} ${back === 1 ? "title" : "titles"}.` : "Order restored. No titles were missing.", 4e3);
+    }
     function handleLetterboxdImport(movies, mode2, moviesWithRatings) {
       localStorage.setItem("movi-import-backup", JSON.stringify(rankedList));
       localStorage.setItem("movi-import-backup-time", Date.now().toString());
       if (mode2 === "replace") {
+        recordRemoved("movies", idsNotIn(rankedList, movies));
         setRankedList(movies);
         showToast(`Imported ${movies.length} movies from Letterboxd!`);
       } else {
@@ -3908,7 +4299,6 @@
     function handleTogglePrivate() {
       const next = !isPrivate;
       setIsPrivate(next);
-      localStorage.setItem("movi-private", next ? "true" : "false");
       showToast(next ? "Rankings set to private" : "Rankings set to public");
     }
     function showToast(msg, ms, share) {
@@ -3980,6 +4370,7 @@
     }
     async function handleSignOut() {
       if (!auth) return;
+      if (sync) await Promise.race([sync.flush(), new Promise((r) => setTimeout(r, 3e3))]);
       await auth.signOut();
       showToast("Signed out.");
     }
@@ -4090,10 +4481,12 @@
       showToast(`"${movie.title}" added to watchlist!`);
     }
     function handleRemoveFromWatchlist(id) {
+      recordRemoved(isTV ? "tvWatchlist" : "watchlist", [id]);
       setActiveWatchlist((prev) => prev.filter((m) => m.id !== id));
     }
     function removeFromWatchlistById(id, useTV) {
       const setWl = useTV ? setTvWatchlist : setWatchlist;
+      if ((useTV ? tvWatchlistIds : watchlistIds).has(id)) recordRemoved(useTV ? "tvWatchlist" : "watchlist", [id]);
       setWl((prev) => prev.filter((m) => m.id !== id));
     }
     function handleWatchedIt(movie) {
@@ -4196,10 +4589,11 @@
       }
     }
     function handleRemove(id) {
+      recordRemoved(isTV ? "tvShows" : "movies", [id]);
       setActiveList((prev) => prev.filter((m) => m.id !== id));
     }
     function handleClear() {
-      clearedRef.current[isTV ? "tvShows" : "movies"] = true;
+      recordRemoved(isTV ? "tvShows" : "movies", activeList.map((m) => m.id));
       setActiveList([]);
     }
     function handleMove(draggedId, beforeId) {
@@ -4262,6 +4656,8 @@
           AuthBar,
           {
             user,
+            syncStatus,
+            onRestore: () => setShowBackups(true),
             onSignIn: handleSignIn,
             onSignOut: handleSignOut,
             authLoading,
@@ -4339,6 +4735,8 @@
       AuthBar,
       {
         user,
+        syncStatus,
+        onRestore: () => setShowBackups(true),
         onSignIn: handleSignIn,
         onSignOut: handleSignOut,
         authLoading,
@@ -4487,7 +4885,7 @@
         onToast: showToast,
         onMakePublic: isPrivate ? handleTogglePrivate : null
       }
-    ), showImport && /* @__PURE__ */ React.createElement(
+    ), showBackups && user && /* @__PURE__ */ React.createElement(Backups, { uid: user.uid, onRestore: handleRestore, onClose: () => setShowBackups(false) }), showImport && /* @__PURE__ */ React.createElement(
       LetterboxdImport,
       {
         onImport: handleLetterboxdImport,

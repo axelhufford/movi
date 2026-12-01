@@ -1,0 +1,41 @@
+// Step 2, after the new site is live: stops old tabs from replacing lists.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.uid == 'lF7taXh4NETa3h2UPZI6SGnWWcj2';
+    }
+
+    match /profiles/{uid} {
+      allow read: if true;
+      allow create: if request.auth != null
+        && (request.auth.uid == uid || isAdmin());
+      // Every save moves rev forward by one, so a tab from before the new sync,
+      // which doesn't send rev, can't replace newer lists.
+      allow update: if request.auth != null
+        && (request.auth.uid == uid || isAdmin())
+        && request.resource.data.rev is int
+        && request.resource.data.rev == resource.data.get('rev', 0) + 1;
+      allow delete: if isAdmin();
+
+      // Copies of a profile. Only the owner can see them, and none can be changed.
+      match /backups/{label} {
+        allow read, create, delete: if request.auth != null
+          && request.auth.uid == uid;
+        allow update: if false;
+      }
+    }
+
+    match /activity/{doc} {
+      allow read: if true;
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

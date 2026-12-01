@@ -297,6 +297,13 @@
     .auth-sync-dot {
       width: 6px; height: 6px; border-radius: 50%; background: #4caf50; display: inline-block;
     }
+    .auth-sync-dot.pending { background: var(--gold); }
+    .backup-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 0.85rem;
+    }
+    .backup-row small { display: block; color: var(--text-muted); }
+    .backup-row button, .backup-row + .import-btn { flex: none; }
 
     /* Share */
     .share-btn {
@@ -1588,6 +1595,6 @@
   <script src="/nyt-lists.js?v=f06f95b2d8"></script>
   <script src="/firebase-config.js?v=265ac4fcf9"></script>
 
-  <script src="/app.js?v=4603f2e0dc"></script>
+  <script src="/app.js?v=e43bb3107a"></script>
 </body>
 </html>
