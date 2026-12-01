@@ -28,6 +28,7 @@ struct RankingView: View {
                 }
             }
             .overlay { if ranked.isEmpty && store.loadError == nil { empty } }
+            .titlePages()
             .noticeBar()
         }
         .alert("Remove \(removing?.title ?? "")?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, presenting: removing) { title in
@@ -51,17 +52,22 @@ struct RankingView: View {
     private var rankings: some View {
         ForEach(Array(ranked.enumerated()), id: \.element.id) { index, title in
             let value = score(index: index, total: ranked.count)
-            HStack(spacing: 12) {
-                Text("\(index + 1)").font(.headline.monospacedDigit()).foregroundStyle(theme.muted).frame(minWidth: 28)
-                TitleRow(title: title, theme: theme)
-                Text(value, format: .number.precision(.fractionLength(1)))
-                    .font(.headline.monospacedDigit()).foregroundStyle(theme.score(value))
+            NavigationLink(value: TitleRef(title: title, kind: kind)) {
+                HStack(spacing: 12) {
+                    Text("\(index + 1)").font(.headline.monospacedDigit()).foregroundStyle(theme.muted).frame(minWidth: 28)
+                    TitleRow(title: title, theme: theme)
+                    Text(value, format: .number.precision(.fractionLength(1)))
+                        .font(.headline.monospacedDigit()).foregroundStyle(theme.score(value))
+                }
             }
+            .navigationLinkIndicatorVisibility(.hidden)
             .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
             .accessibilityLabel("Number \(index + 1), \(title.title), score \(value.formatted(.number.precision(.fractionLength(1))))")
             .listRowBackground(theme.surface)
             .swipeActions(edge: .leading) {
                 Button("Re-rank", systemImage: "arrow.up.arrow.down") { ranker.start(title) }.tint(theme.accent)
+                Button("Share", systemImage: "square.and.arrow.up") { ranker.share(title, in: kind) }.tint(theme.scoreMid)
             }
             .swipeActions(allowsFullSwipe: false) {
                 Button("Remove", systemImage: "trash") { removing = title }.tint(.red)

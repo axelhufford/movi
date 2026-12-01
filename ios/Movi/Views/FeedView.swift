@@ -42,6 +42,7 @@ struct FeedView: View {
             }
             .navigationDestination(for: Person.ID.self) { ProfileView(uid: $0) }
             .navigationDestination(for: FollowList.self) { FollowListView(list: $0) }
+            .titlePages()
             .noticeBar()
         }
         .sheet(isPresented: $isPicking) { UsernameView(current: nil) }
@@ -90,6 +91,7 @@ private struct FeedList: View {
     let theme: Theme
     let find: () -> Void
     @Environment(Social.self) private var social
+    @State private var opened: TitleRef?
 
     var body: some View {
         List {
@@ -98,8 +100,11 @@ private struct FeedList: View {
                     .listRowBackground(theme.background)
             }
             NewConnections(theme: theme)
-            ForEach(social.posts ?? []) { PostRow(post: $0, theme: theme).listRowBackground(theme.surface) }
+            ForEach(social.posts ?? []) { post in
+                PostRow(post: post, theme: theme) { opened = $0 }.listRowBackground(theme.surface)
+            }
         }
+        .navigationDestination(item: $opened) { TitlePage(ref: $0) }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .refreshable { await social.loadFeed(force: true) }
@@ -129,6 +134,7 @@ private struct FeedList: View {
 private struct PostRow: View {
     let post: Post
     let theme: Theme
+    let open: (TitleRef) -> Void
     @Environment(Social.self) private var social
 
     var body: some View {
@@ -147,7 +153,10 @@ private struct PostRow: View {
             .navigationLinkIndicatorVisibility(.hidden)
             .accessibilityHint("Shows \(name)'s rankings")
             if case .ranked(let title, _) = post.event {
-                Poster(title: title, size: "w154").frame(width: 34)
+                // A button rather than a second link: a link in a list row takes over the whole row.
+                Button { open(TitleRef(title: title, kind: post.isTV ? .tv : .movies, isWhole: false)) } label: { Poster(title: title, size: "w154").frame(width: 34) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(title.title)
                 if post.uid != social.uid { TitleMenu(title: title, kind: post.isTV ? .tv : .movies, isWhole: false, theme: theme) }
             }
         }

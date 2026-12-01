@@ -163,12 +163,16 @@ struct ProfileView: View {
         ForEach(Array(titles.enumerated()), id: \.offset) { index, title in
             let value = score(index: index, total: titles.count)
             HStack(spacing: 12) {
-                HStack(spacing: 12) {
-                    Text("\(index + 1)").font(.headline.monospacedDigit()).foregroundStyle(theme.muted).frame(minWidth: 28)
-                    TitleRow(title: title, theme: theme)
-                    Text(value, format: .number.precision(.fractionLength(1))).font(.headline.monospacedDigit()).foregroundStyle(theme.score(value))
+                NavigationLink(value: TitleRef(title: title, kind: kind)) {
+                    HStack(spacing: 12) {
+                        Text("\(index + 1)").font(.headline.monospacedDigit()).foregroundStyle(theme.muted).frame(minWidth: 28)
+                        TitleRow(title: title, theme: theme)
+                        Text(value, format: .number.precision(.fractionLength(1))).font(.headline.monospacedDigit()).foregroundStyle(theme.score(value))
+                    }
                 }
+                .navigationLinkIndicatorVisibility(.hidden)
                 .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isButton)
                 .accessibilityLabel("Number \(index + 1), \(title.title), score \(value.formatted(.number.precision(.fractionLength(1))))")
                 if !isMe { TitleMenu(title: title, kind: kind, theme: theme) }
             }

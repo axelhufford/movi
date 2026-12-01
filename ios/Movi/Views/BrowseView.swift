@@ -23,6 +23,7 @@ struct BrowseView: View {
             .searchable(text: $query, isPresented: $isSearching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search for a \(model.kind.noun) to rank")
             .autocorrectionDisabled()
             .navigationDestination(for: BrowseList.self) { BrowseGrid(list: $0, model: model) }
+            .titlePages()
             .noticeBar()
         }
         .task(id: BrowseList.favorites(ranked)) { await model.load(ranked: ranked) }
@@ -108,7 +109,8 @@ private struct BrowseGrid: View {
     }
 }
 
-/// A poster to tap to rank, with a bookmark for the watchlist.
+/// A poster that opens the title's page, with a bookmark for the watchlist and a
+/// button to rank it at once.
 private struct PosterCard: View {
     let title: Title
     let kind: MediaKind
@@ -118,29 +120,39 @@ private struct PosterCard: View {
     var body: some View {
         let theme = Theme.of(kind)
         let isOnWatchlist = store.watchlist(kind).contains { $0.id == title.id }
-        Button { ranker.start(title) } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Poster(title: title)
-                // Room for two lines, so titles in a row line up, with the year right below.
-                ZStack(alignment: .topLeading) {
-                    VStack(alignment: .leading, spacing: 4) { name("0\n0"); year("0") }.hidden()
-                    VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 0) {
+            NavigationLink(value: TitleRef(title: title, kind: kind)) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Poster(title: title)
+                    // Room for two lines, so titles in a row line up.
+                    ZStack(alignment: .topLeading) {
+                        name("0\n0").hidden()
                         name(title.title).lineLimit(2).multilineTextAlignment(.leading)
-                        year(title.year).foregroundStyle(theme.muted)
                     }
                 }
             }
-            // Or a row as tall as its first card squeezes the posters of the others.
-            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("\(title.title), \(title.year)\(isOnWatchlist ? ", on your watchlist" : "")")
+            .accessibilityAction(named: "Rank") { ranker.start(title, in: kind) }
+            .accessibilityAction(named: isOnWatchlist ? "Remove from watchlist" : "Add to watchlist") { ranker.toggleWatchlist(title, in: kind) }
+            HStack(spacing: 4) {
+                Text(title.year).font(.caption2).foregroundStyle(theme.muted)
+                Spacer(minLength: 0)
+                Button { ranker.start(title, in: kind) } label: {
+                    Text("Rank").font(.caption.bold()).foregroundStyle(theme.accentText).fixedSize()
+                        .padding(.horizontal, 10).padding(.vertical, 4).background(theme.accent.opacity(0.14), in: .capsule)
+                        .padding(.vertical, 6).contentShape(.rect)
+                }
+                .accessibilityHidden(true) // the poster's own action does this
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
+        // Or a row as tall as its first card squeezes the posters of the others.
+        .fixedSize(horizontal: false, vertical: true)
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("Rank \(title.title), \(title.year)\(isOnWatchlist ? ", on your watchlist" : "")")
-        .accessibilityAction { ranker.start(title) }
-        .accessibilityAction(named: isOnWatchlist ? "Remove from watchlist" : "Add to watchlist") { ranker.toggleWatchlist(title) }
         .overlay(alignment: .topTrailing) {
-            Button { ranker.toggleWatchlist(title) } label: {
+            Button { ranker.toggleWatchlist(title, in: kind) } label: {
                 Image(systemName: isOnWatchlist ? "bookmark.fill" : "bookmark")
                     .font(.footnote.bold()).foregroundStyle(isOnWatchlist ? .yellow : .white)
                     .frame(width: 28, height: 28).background(.black.opacity(0.55), in: .circle)
@@ -149,10 +161,9 @@ private struct PosterCard: View {
             }
             .buttonStyle(.plain)
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-            .accessibilityHidden(true) // the card's own action does this
+            .accessibilityHidden(true) // the poster's own action does this
         }
     }
 
     private func name(_ text: String) -> Text { Text(text).font(.system(.caption, design: .serif, weight: .semibold)) }
-    private func year(_ text: String) -> Text { Text(text).font(.caption2) }
 }

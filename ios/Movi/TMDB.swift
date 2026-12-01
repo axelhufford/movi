@@ -4,7 +4,7 @@ import MoviCore
 /// Where the browsing lists come from; tests supply their own.
 nonisolated protocol TitleSource: Sendable {
     func page(_ endpoint: TMDBEndpoint, _ page: Int, isTV: Bool) async throws -> TMDBPage
-    func details(_ id: Int, isTV: Bool) async throws -> Title
+    func details(_ id: Int, isTV: Bool) async throws -> TitleInfo
 }
 
 /// TMDB, asked for the same lists as the website. Nothing about the person using
@@ -22,8 +22,8 @@ nonisolated struct TMDB: TitleSource {
         try TMDBPage(await data(endpoint.url(key: Self.key, page: page)), isTV: isTV)
     }
 
-    func details(_ id: Int, isTV: Bool) async throws -> Title {
-        try TMDBPage.details(await data(TMDBEndpoint.details(id, isTV: isTV).url(key: Self.key)), isTV: isTV)
+    func details(_ id: Int, isTV: Bool) async throws -> TitleInfo {
+        try TitleInfo(await data(TMDBEndpoint.details(id, isTV: isTV).url(key: Self.key)), isTV: isTV)
     }
 
     private func data(_ url: URL) async throws -> Data {

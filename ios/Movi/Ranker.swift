@@ -13,7 +13,10 @@ final class Ranker {
 
     var kind = MediaKind.movies
     var matchup: Matchup?
-    var notice: String?
+    var notice: String? { didSet { shareable = nil } }
+    /// What the notice offers to share. Gone as soon as anything else is said.
+    private(set) var shareable: ShareItem?
+    var sharing: ShareItem?
     /// Counts finished rankings, so a search can close after one.
     private(set) var finished = 0
     private let store: LibraryStore
@@ -42,6 +45,12 @@ final class Ranker {
         finished += 1
         let value = score(index: index, total: store.ranked(kind).count)
         withAnimation { notice = "\(title.title) ranked #\(index + 1) (\(value.formatted(.number.precision(.fractionLength(1)))))" }
+        shareable = ShareItem(title.id, in: store.ranked(kind), isTV: kind == .tv)
+    }
+
+    /// Opens the share card of a ranked title.
+    func share(_ title: Title, in kind: MediaKind) {
+        sharing = ShareItem(title.id, in: store.ranked(kind), isTV: kind == .tv)
     }
 
     // MARK: Watchlist
