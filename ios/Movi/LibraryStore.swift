@@ -6,78 +6,147 @@ nonisolated enum MediaKind: String, CaseIterable, Identifiable {
     case movies = "Movies", tv = "TV Shows"
     var id: Self { self }
     var noun: String { self == .movies ? "movie" : "TV show" }
+    var ranked: ListName { self == .movies ? .movies : .tvShows }
+    var watchlist: ListName { self == .movies ? .watchlist : .tvWatchlist }
 }
 
-/// The lists on this phone. Saved to one file after every change.
+/// The lists on this phone, saved to one file with what syncing needs after every
+/// change. Works the same signed out, offline or syncing.
 @Observable
 final class LibraryStore {
-    private(set) var library: Library
+    private(set) var library = Library()
+    private(set) var status = SyncStatus.signedOut
     /// Set when the saved file exists but can't be read. Nothing is saved over it.
     private(set) var loadError: String?
     private(set) var saveError: String?
-    private let file: URL
 
-    init(file: URL = URL.applicationSupportDirectory.appending(path: "library.json")) {
-        self.file = file
-        library = Library()
-        guard FileManager.default.fileExists(atPath: file.path) else { return }
-        do {
-            library = try JSONDecoder().decode(Library.self, from: Data(contentsOf: file))
-        } catch {
-            loadError = "Your saved rankings couldn't be read. They are still on this phone and won't be changed."
-        }
+    @ObservationIgnored private let file: URL
+    @ObservationIgnored private let engine: SyncEngine
+
+    /// Lists and sync state are one file so they can never disagree after a crash.
+    private nonisolated struct SavedFile: Codable {
+        var library: Library
+        var sync: SyncEngine.State
     }
 
-    func ranked(_ kind: MediaKind) -> [Title] { kind == .movies ? library.movies : library.tvShows }
+    init(file: URL = URL.applicationSupportDirectory.appending(path: "library.json"),
+         backend: any SyncBackend = NoCloud(), clock: any SyncClock = SystemClock(),
+         onSaved: @escaping (SyncEngine.Saved) -> Void = { _ in }) {
+        self.file = file
+        var saved = SavedFile(library: Library(), sync: SyncEngine.State())
+        var problem: String?
+        if FileManager.default.fileExists(atPath: file.path) {
+            do {
+                saved = try Self.read(Data(contentsOf: file))
+            } catch {
+                problem = "Your saved rankings couldn't be read. They are still on this phone and won't be changed."
+            }
+        }
+        engine = SyncEngine(backend: backend, clock: clock, library: saved.library, state: saved.sync)
+        library = engine.library
+        loadError = problem
+        engine.onChange = { [weak self] in self?.store() }
+        engine.onStatus = { [weak self] in self?.status = $0 }
+        engine.onSaved = onSaved
+    }
+
+    /// The first version's file was the bare lists.
+    private static func read(_ data: Data) throws -> SavedFile {
+        struct Shape: Decodable { let library: Library? }
+        let decoder = JSONDecoder()
+        if try decoder.decode(Shape.self, from: data).library != nil { return try decoder.decode(SavedFile.self, from: data) }
+        var old = try decoder.decode(Library.self, from: data)
+        var sync = SyncEngine.State()
+        sync.removed = old.removed
+        old.removed = Library.Removals()
+        return SavedFile(library: old, sync: sync)
+    }
+
+    func ranked(_ kind: MediaKind) -> [Title] { library[keyPath: kind.ranked.titles] }
+
+    // MARK: Edits
 
     /// Puts a title at a position, whether it is new or being re-ranked.
     func place(_ title: Title, at index: Int, in kind: MediaKind) {
-        change(kind) { list, removed in
+        edit { next in
+            let list = kind.ranked.titles
             // Keep what is already stored if the title was ranked before.
-            let existing = list.first { $0.id == title.id }
-            list.removeAll { $0.id == title.id }
-            list.insert(existing ?? title, at: min(max(index, 0), list.count))
-            removed.removeAll { $0 == title.id }
+            let existing = next[keyPath: list].first { $0.id == title.id }
+            next[keyPath: list].removeAll { $0.id == title.id }
+            next[keyPath: list].insert(existing ?? title, at: min(max(index, 0), next[keyPath: list].count))
+            // Ranking a title takes it off the watchlist.
+            if next[keyPath: kind.watchlist.titles].contains(where: { $0.id == title.id }) {
+                engine.recordRemoved([title.id], from: kind.watchlist)
+                next[keyPath: kind.watchlist.titles].removeAll { $0.id == title.id }
+            }
         }
     }
 
     /// The only way a title leaves a list. Recorded so a sync can tell it from a loss.
     func remove(_ id: TitleID, from kind: MediaKind) {
-        change(kind) { list, removed in
-            guard list.contains(where: { $0.id == id }) else { return }
-            list.removeAll { $0.id == id }
-            if !removed.contains(id) { removed.append(id) }
+        guard ranked(kind).contains(where: { $0.id == id }) else { return }
+        edit { next in
+            engine.recordRemoved([id], from: kind.ranked)
+            next[keyPath: kind.ranked.titles].removeAll { $0.id == id }
         }
     }
 
     func move(from source: IndexSet, to destination: Int, in kind: MediaKind) {
-        change(kind) { list, _ in
+        edit { next in
+            var list = next[keyPath: kind.ranked.titles]
             let moving = source.map { list[$0] }
             let target = destination - source.filter { $0 < destination }.count
             for index in source.sorted(by: >) { list.remove(at: index) }
             list.insert(contentsOf: moving, at: target)
+            next[keyPath: kind.ranked.titles] = list
         }
     }
 
-    private func change(_ kind: MediaKind, _ edit: (inout [Title], inout [TitleID]) -> Void) {
+    private func edit(_ change: (inout Library) -> Void) {
         guard loadError == nil else { return }
-        var edited = library
-        switch kind {
-        case .movies: edit(&edited.movies, &edited.removed.movies)
-        case .tv: edit(&edited.tvShows, &edited.removed.tvShows)
-        }
-        guard edited != library else { return }
-        library = edited
-        save()
+        var next = engine.library
+        change(&next)
+        engine.update(next)
     }
 
-    private func save() {
+    // MARK: Syncing
+
+    func signIn(_ uid: String) {
+        guard loadError == nil else { return }
+        engine.signIn(uid)
+    }
+
+    func signOut() { engine.signOut() }
+    func flush() async { await engine.flush() }
+    var isPending: Bool { engine.isPending }
+
+    private func store() {
+        guard loadError == nil else { return }
+        if library != engine.library { library = engine.library }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(library).write(to: file, options: .atomic)
+            try JSONEncoder().encode(SavedFile(library: engine.library, sync: engine.state)).write(to: file, options: .atomic)
             saveError = nil
         } catch {
             saveError = "Couldn't save your latest change. Check that this phone has free space."
         }
+    }
+}
+
+/// For when Firebase isn't set up: everything stays on the phone.
+final class NoCloud: SyncBackend {
+    private struct Unavailable: Error {}
+    func watch(_ uid: String, onProfile: @escaping @MainActor (CloudProfile?) -> Void, onError: @escaping @MainActor (any Error) -> Void) -> @MainActor () -> Void { {} }
+    func transact(_ uid: String, decide: @escaping @Sendable (CloudProfile?) -> SyncOutcome) async throws -> SyncOutcome { throw Unavailable() }
+    func backup(_ uid: String, library: Library, label: String) async throws { throw Unavailable() }
+}
+
+final class SystemClock: SyncClock {
+    func after(_ seconds: Double, _ action: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+        let task = Task { @MainActor in
+            guard (try? await Task.sleep(for: .seconds(seconds))) != nil, !Task.isCancelled else { return }
+            action()
+        }
+        return { task.cancel() }
     }
 }

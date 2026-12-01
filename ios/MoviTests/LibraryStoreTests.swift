@@ -19,17 +19,37 @@ struct LibraryStoreTests {
         #expect(reopened.ranked(.tv).map(\.id) == [3])
     }
 
-    @Test func onlyRemovingRecordsARemoval() {
+    private func savedRemovals() throws -> [String] {
+        struct File: Decodable { struct Sync: Decodable { let removed: Library.Removals }; let sync: Sync }
+        return try JSONDecoder().decode(File.self, from: Data(contentsOf: file)).sync.removed.movies.map(\.description)
+    }
+
+    @Test func theFirstVersionsFileStillOpens() throws {
+        try Data(#"{"movies":[{"id":5,"title":"A","year":"1999","genre":"Drama"}],"tvShows":[],"watchlist":[],"tvWatchlist":[],"isPrivate":false,"removed":{"movies":[7],"tvShows":[],"watchlist":[],"tvWatchlist":[]}}"#.utf8).write(to: file)
+        let store = LibraryStore(file: file)
+        #expect(store.loadError == nil)
+        #expect(store.ranked(.movies).map(\.id) == [5])
+        store.place(title(6), at: 0, in: .movies)
+        #expect(LibraryStore(file: file).ranked(.movies).map(\.id) == [6, 5])
+        #expect(try savedRemovals() == ["7"])
+    }
+
+    @Test func rankingTakesATitleOffTheWatchlist() throws {
+        try Data(#"{"library":{"movies":[],"watchlist":[{"id":5,"title":"A"},{"id":6,"title":"B"}]},"sync":{}}"#.utf8).write(to: file)
+        let store = LibraryStore(file: file)
+        store.place(title(5), at: 0, in: .movies)
+        #expect(store.library.watchlist.map(\.id) == [6])
+    }
+
+    @Test func onlyRemovingRecordsARemoval() throws {
         let store = LibraryStore(file: file)
         for id in 1...3 { store.place(title(id), at: 0, in: .movies) }
         store.place(title(1), at: 0, in: .movies) // re-rank
         store.move(from: [0], to: 3, in: .movies)
-        #expect(store.library.removed.movies.isEmpty)
+        #expect(try savedRemovals().isEmpty)
         #expect(store.ranked(.movies).map(\.id) == [3, 2, 1])
         store.remove(2, from: .movies)
-        #expect(store.library.removed.movies == [2])
-        store.place(title(2), at: 0, in: .movies)
-        #expect(store.library.removed.movies.isEmpty)
+        #expect(try savedRemovals() == ["2"])
     }
 
     @Test func aDamagedFileIsNeverOverwritten() throws {

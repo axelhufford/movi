@@ -1,3 +1,5 @@
 Movi.xcodeproj/
 build/
 .DS_Store
+Movi/GoogleService-Info.plist
+Support/Local.xcconfig

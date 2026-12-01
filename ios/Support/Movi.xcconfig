@@ -1,0 +1,3 @@
+// Filled in by setup-firebase.sh. Without it the app builds and works, signed out.
+GOOGLE_URL_SCHEME = com.movirank.movi.no-google
+#include? "Local.xcconfig"
