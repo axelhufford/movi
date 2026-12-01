@@ -11,6 +11,12 @@ header { display: flex; align-items: center; justify-content: space-between; fle
 .strip b { border: 2px solid var(--accent); background: var(--surface); color: var(--accent); font-weight: 800; transform: scale(1.14); }
 nav a { margin-left: 18px; color: var(--muted); text-decoration: none; }
 nav a[aria-current] { color: var(--text); font-weight: 600; }
+@media (max-width: 480px) {
+  header { gap: 8px; }
+  .logo { font-size: 22px; gap: 8px; letter-spacing: -0.7px; }
+  nav a { margin-left: 12px; font-size: 0.95rem; }
+  nav a:first-child { margin-left: 0; }
+}
 h1, h2, h3 { font-family: Fraunces, Georgia, serif; line-height: 1.2; text-wrap: balance; }
 h1 { font-size: 40px; font-weight: 800; margin: 28px 0 4px; }
 h2 { font-size: 25px; font-weight: 700; margin: 40px 0 8px; }

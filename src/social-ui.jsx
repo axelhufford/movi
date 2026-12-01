@@ -281,7 +281,7 @@ export function InviteModal({ card, onClose, onToast }) {
   const n = rows.length + 8;
   const path = rows.map((row, r) => row.map((dark, c) => (dark ? `M${c + 4} ${r + 4}h1v1h-1z` : "")).join("")).join("");
   const share = () => {
-    if (navigator.share) navigator.share({ title: "Movi", text: `Follow me on Movi: @${card.username}`, url: link }).catch(() => {});
+    if (navigator.share) navigator.share({ title: "Movirank", text: `Follow me on Movirank: @${card.username}`, url: link }).catch(() => {});
     else copy();
   };
   const copy = () => navigator.clipboard ? navigator.clipboard.writeText(link).then(() => onToast("Link copied."), () => onToast(link)) : onToast(link);
@@ -298,7 +298,7 @@ export function InviteModal({ card, onClose, onToast }) {
   );
 }
 
-// For an Apple Account that is new to Movi. onJoin throws an Error whose message is
+// For an Apple Account that is new to Movirank. onJoin throws an Error whose message is
 // shown, empty when they only closed the window; true once Apple can be added.
 export function NewcomerModal({ onStartNew, onJoin, onJoined, onCancel }) {
   const [view, setView] = useState("ask");
@@ -312,8 +312,8 @@ export function NewcomerModal({ onStartNew, onJoin, onJoined, onCancel }) {
     try { if (await onJoin(...how)) onJoined(); } catch (e) { setError(e.message); setPassword(""); setBusy(false); }
   }
   return (
-    <Modal title="Have you used Movi before?" onClose={busy ? null : onCancel} closeLabel="Cancel">
-      <p>This Apple Account is new to Movi. If you have an account here or in the app, sign in to it so your rankings stay together.</p>
+    <Modal title="Have you used Movirank before?" onClose={busy ? null : onCancel} closeLabel="Cancel">
+      <p>This Apple Account is new to Movirank. If you have an account here or in the app, sign in to it so your rankings stay together.</p>
       {view === "ask" ? <>
         <button className="import-btn import-btn-primary social-wide" onClick={() => setView("join")}>I already have an account</button>
         <button className="import-btn import-btn-secondary social-wide" onClick={onStartNew}>I'm new here</button>
@@ -461,7 +461,7 @@ function FeedPost({ ev, person, ctx, onMovieClick, timeAgo }) {
   const text = ev.type === "ranked" && ev.movie ? <>{name} ranked <strong>{ev.movie.title}</strong> at #{ev.rank}{ev.isTV ? " (TV)" : ""}</>
     : ev.type === "top10" ? <>{name}’s top 10 {ev.isTV ? "TV shows" : "movies"} changed</>
     : ev.type === "milestone" ? <>🎉 {name} ranked their {ev.count}{ending(ev.count)} {label}!</>
-    : ev.type === "joined" ? <>{name} joined Movi!</> : null;
+    : ev.type === "joined" ? <>{name} joined Movirank!</> : null;
   if (!text) return null;
   const open = ev.type === "ranked" && ev.movie ? () => onMovieClick(ev.movie, !!ev.isTV) : () => ctx.onViewProfile(ev.uid);
   return (

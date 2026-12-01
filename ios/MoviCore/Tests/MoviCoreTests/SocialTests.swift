@@ -63,3 +63,13 @@ struct SocialTests {
         #expect(throws: (any Error).self) { try TitleInfo(Data(#"{"success":false}"#.utf8), isTV: false) }
     }
 }
+
+@Test func typedInTitlesAreFilteredForOthers() {
+    let rude = Title(id: "custom_1", title: "Sh1t show", year: "2020", poster: "/p")
+    #expect(shownToOthers(rude) == Title(id: "custom_1", title: "Hidden title"))
+    let home = Title(id: "custom_2", title: "Our wedding video", year: "2020")
+    #expect(shownToOthers(home) == home)
+    // Real titles are TMDB's to name.
+    let real = Title(id: 500, title: "Shit Year")
+    #expect(shownToOthers(real) == real)
+}

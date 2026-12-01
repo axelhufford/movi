@@ -163,7 +163,12 @@ final class FirestoreSocial: SocialBackend {
     nonisolated func rankings(_ uid: String) async throws -> Rankings? {
         do {
             let found = try await Self.db.collection("profiles").document(uid).getDocument(source: .server)
-            return try FirestoreBackend.read(found).map { Rankings($0.library) }
+            return try FirestoreBackend.read(found).map { profile in
+                var rankings = Rankings(profile.library)
+                rankings.movies = rankings.movies.map(shownToOthers)
+                rankings.tvShows = rankings.tvShows.map(shownToOthers)
+                return rankings
+            }
         } catch where Self.isRefusal(error) {
             return nil
         }

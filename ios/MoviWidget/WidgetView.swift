@@ -36,13 +36,13 @@ struct WidgetView: View {
         HStack(spacing: 8) {
             Text(heading).font(.system(.subheadline, design: .serif, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 0)
-            if family != .systemSmall { Logo(kind: entry.kind, size: 17) }
+            if family != .systemSmall { Logo(kind: entry.kind, size: 14) }
         }
     }
 
     private var empty: some View {
         VStack(spacing: 8) {
-            Logo(kind: entry.kind, size: 20)
+            Logo(kind: entry.kind, size: 15)
             Text(entry.list == .ranked ? "Rank a \(entry.kind.noun) to see it here." : "Add a \(entry.kind.noun) to your watchlist to see it here.")
                 .font(.caption).multilineTextAlignment(.center).foregroundStyle(theme.muted)
         }

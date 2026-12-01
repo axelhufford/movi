@@ -1,6 +1,6 @@
 // A movie or show's page: /movie/<TMDB id> and /tv/<TMDB id> (Cloudflare Pages Functions).
 //
-// It answers with the normal Movi page, with the title's own name, description, poster and
+// It answers with the normal Movirank page, with the title's own name, description, poster and
 // structured data filled in, so a shared link has a real preview and loads without the 404
 // bounce. The app itself is unchanged: it already reads the id from the address.
 //
@@ -11,7 +11,7 @@
 const SITE = "https://movirank.com";
 const IMG = "https://image.tmdb.org/t/p/w500";
 const TMDB = "https://api.themoviedb.org/3";
-// The key Movi's own code already ships (firebase-config.js); set TMDB_API_KEY to override it.
+// The key Movirank's own code already ships (firebase-config.js); set TMDB_API_KEY to override it.
 const PUBLIC_KEY = "39a17d2f20e6ebc19af8eadbf015f5ab";
 const DAY = 86400;
 
@@ -64,7 +64,7 @@ const heading = (t) => t.name + (t.year ? ` (${t.year})` : "");
 
 export function describe(t) {
   const what = t.kind === "tv" ? "show" : "movie";
-  return shorten(t.overview || `${heading(t)}, a ${what} you can rank on Movi.`, 200);
+  return shorten(t.overview || `${heading(t)}, a ${what} you can rank on Movirank.`, 200);
 }
 
 export function jsonLd(t) {
@@ -96,7 +96,7 @@ function summaryHtml(t) {
     `<h1>${escapeHtml(heading(t))}</h1>`,
     ...facts.map((f) => `<p>${escapeHtml(f)}.</p>`),
     t.overview ? `<p>${escapeHtml(t.overview)}</p>` : "",
-    `<p><a href="/">Movi</a> ranks every movie and TV show you’ve seen, one matchup at a time. It needs JavaScript to run.</p>`,
+    `<p><a href="/">Movirank</a> ranks every movie and TV show you’ve seen, one matchup at a time. It needs JavaScript to run.</p>`,
     `<p>Details from <a href="https://www.themoviedb.org/${t.kind}/${t.id}">TMDB</a>; this product uses the TMDB API but is not endorsed or certified by TMDB.</p>`,
     "</main>",
   ].join("\n");
@@ -114,9 +114,9 @@ export function renderTitlePage(html, t, path) {
   out = meta(out, "property", "og:url", url);
   if (!t) return out;
 
-  const title = `${heading(t)} · Movi`;
+  const title = `${heading(t)} · Movirank`;
   const description = describe(t);
-  const homeTitle = (html.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "Movi";
+  const homeTitle = (html.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "Movirank";
   out = set(out, /<title>[\s\S]*?<\/title>/, `<title>${escapeHtml(title)}</title>`);
   out = meta(out, "name", "description", description);
   out = meta(out, "property", "og:title", heading(t));

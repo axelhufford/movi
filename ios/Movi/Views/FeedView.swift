@@ -165,7 +165,7 @@ private struct PostRow: View {
     private func text(_ name: String) -> Text {
         let who = Text(name).bold()
         return switch post.event {
-        case .joined: Text("\(who) joined Movi!")
+        case .joined: Text("\(who) joined Movirank!")
         case .milestone(let count): Text("🎉 \(who) ranked their \(ordinal(count)) \(post.isTV ? "TV show" : "movie")!")
         case .topTen: Text("\(who)’s top 10 \(post.isTV ? "TV shows" : "movies") changed")
         case .ranked(let title, let rank): Text("\(who) ranked \(Text(title.title).bold()) at #\(rank)\(post.isTV ? " (TV)" : "")")

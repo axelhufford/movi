@@ -27,7 +27,7 @@ struct DeleteAccountView: View {
                     Text("Copies on your other devices stay there until you clear them, but can't be uploaded again.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section {
-                    ShareLink("Save a copy of my rankings first", item: RankingsCopy(store.library), preview: SharePreview("Movi rankings"))
+                    ShareLink("Save a copy of my rankings first", item: RankingsCopy(store.library), preview: SharePreview("Movirank rankings"))
                 }
                 Section {
                     // Not the phrase itself: that looks as if it were already typed.

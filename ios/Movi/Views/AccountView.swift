@@ -32,7 +32,7 @@ struct AccountView: View {
                 } else {
                     signedOut
                 }
-                Section { NavigationLink("About Movi") { AboutView() } }
+                Section { NavigationLink("About Movirank") { AboutView() } }
             }
             .navigationTitle("Account")
             .navigationBarTitleDisplayMode(.inline)
@@ -153,8 +153,8 @@ struct AccountView: View {
     @ViewBuilder private var undecided: some View {
         Section {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Have you used Movi before?").font(.headline)
-                Text("This Apple Account is new to Movi. If you have an account here or on movirank.com, sign in to it so your rankings stay together.").font(.subheadline).foregroundStyle(.secondary)
+                Text("Have you used Movirank before?").font(.headline)
+                Text("This Apple Account is new to Movirank. If you have an account here or on movirank.com, sign in to it so your rankings stay together.").font(.subheadline).foregroundStyle(.secondary)
             }
             Button("I'm new here") { account.startNew() }
             Button("I already have an account") { withAnimation { hasAccount = true } }
@@ -217,9 +217,9 @@ struct AccountView: View {
         switch error {
         case is AppleSignIn.Cancelled: return nil
         case is AppleSignIn.Failed: return "Couldn't sign in with Apple. Please try again."
-        case Account.JoinProblem.notFound: return "That account isn't on Movi yet. Choose another, or start new."
-        case Account.JoinProblem.inUse: return "This Apple Account has been used on Movi since, so you're signed in with it."
-        case Account.AddProblem.taken: return "That already belongs to another Movi account, so it can't be added to this one."
+        case Account.JoinProblem.notFound: return "That account isn't on Movirank yet. Choose another, or start new."
+        case Account.JoinProblem.inUse: return "This Apple Account has been used on Movirank since, so you're signed in with it."
+        case Account.AddProblem.taken: return "That already belongs to another Movirank account, so it can't be added to this one."
         default: break
         }
         let error = error as NSError
@@ -229,7 +229,7 @@ struct AccountView: View {
         case .wrongPassword, .invalidCredential, .userNotFound: return "Incorrect email or password."
         case .invalidEmail: return "Please enter a valid email address."
         case .tooManyRequests: return "Too many attempts. Please try again later."
-        case .accountExistsWithDifferentCredential: return "You already have a Movi account with that email. Sign in the way you did before, then add Apple under Sign-in methods."
+        case .accountExistsWithDifferentCredential: return "You already have a Movirank account with that email. Sign in the way you did before, then add Apple under Sign-in methods."
         case .networkError: return "Couldn't connect. Check your connection and try again."
         default: return "Something went wrong. Please try again."
         }

@@ -82,7 +82,7 @@ public struct StoredPost: Decodable, Sendable {
         case "top10": event = .topTen
         case "ranked":
             guard let movie, let rank else { return nil }
-            event = .ranked(movie, rank: rank)
+            event = .ranked(shownToOthers(movie), rank: rank)
         default: return nil
         }
         return Post(id: id, uid: uid, displayName: displayName ?? "Someone", photo: safePhoto(photoURL), event: event, isTV: isTV ?? false, date: timestamp ?? .distantPast)

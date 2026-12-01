@@ -137,7 +137,7 @@ nonisolated struct ShareCard {
     private func header(_ context: CGContext) {
         let middle = layout.size.width / 2
         strip(context)
-        write("Movi", serif(layout.wordmarkSize, .heavy), colors.text, x: middle, baseline: layout.wordmarkY, .center, tracking: layout.wordmarkTracking)
+        write("Movirank", serif(layout.wordmarkSize, .heavy), colors.text, x: middle, baseline: layout.wordmarkY, .center, tracking: layout.wordmarkTracking)
         let font = serif(layout.bylineSize, .medium, italic: true)
         write(fit(byline, font, layout.size.width - layout.pad * 2), font, colors.muted, x: middle, baseline: layout.bylineY, .center)
     }

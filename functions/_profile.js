@@ -1,6 +1,6 @@
 // Someone's profile: /u/<username> (Cloudflare Pages Functions).
 //
-// It answers with the normal Movi page, named for the profile so a shared link has a preview.
+// It answers with the normal Movirank page, named for the profile so a shared link has a preview.
 // It doesn't look the account up: whether there is one, and who may see it, is for the app and
 // the database rules. Profiles stay out of search results. Without this function, 404.html
 // forwards the same addresses.
@@ -18,7 +18,7 @@ export function renderProfilePage(html, name) {
   const set = (source, pattern, text) => source.replace(pattern, () => text);
   const meta = (source, attr, key, value) =>
     set(source, new RegExp(`<meta ${attr}="${key}" content="[^"]*"\\s*/?>`), `<meta ${attr}="${key}" content="${escapeHtml(value)}" />`);
-  const url = `${SITE}/u/${name}`, title = `@${name} on Movi`, text = `See what @${name} is ranking, and follow along.`;
+  const url = `${SITE}/u/${name}`, title = `@${name} on Movirank`, text = `See what @${name} is ranking, and follow along.`;
   let out = set(html, /<link rel="canonical" href="[^"]*"\s*\/?>/, `<link rel="canonical" href="${url}" />`);
   out = meta(out, "property", "og:url", url);
   for (const [attr, key] of [["property", "og:title"], ["name", "twitter:title"]]) out = meta(out, attr, key, title);

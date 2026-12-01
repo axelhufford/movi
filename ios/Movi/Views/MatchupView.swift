@@ -21,7 +21,7 @@ struct MatchupView: View {
     var body: some View {
         VStack(spacing: 20) {
             ZStack {
-                Logo(kind: kind, size: 26)
+                Logo(kind: kind, size: 22)
                 HStack {
                     Button("Cancel") {
                         settling?.cancel()
