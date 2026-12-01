@@ -68,6 +68,11 @@ struct Random {
         watchers.filter { $0.uid == uid }.forEach(deliver)
     }
 
+    func remove(_ uid: String) {
+        docs[uid] = nil
+        watchers.filter { $0.uid == uid }.forEach(deliver)
+    }
+
     // Each listener sees versions in order, some of them late.
     func deliver(_ w: Watcher) {
         let version = docs[w.uid]
@@ -283,6 +288,65 @@ func cloud(_ ids: [Int], rev: Int = 0) -> CloudProfile { CloudProfile(library: l
         await w.run(20)
         #expect(d.movies == [3, 1, 2])
         #expect(cloudMovies(w, "ann") == [3, 1, 2])
+    }
+
+    @Test func aDeletedAccountsListsGoAndOnlyThose() async {
+        let w = World()
+        w.docs["ann"] = cloud([1, 2])
+        w.docs["bob"] = cloud([7])
+        let d = Device(w, "ann")
+        d.boot()
+        await w.run(5)
+        d.close()
+        d.engine.signIn("bob")
+        await w.run(20)
+        // Ann's are put away; forgetting them leaves Bob's alone.
+        #expect(d.storedState.put["ann"] != nil)
+        #expect(!d.engine.forget("ann"))
+        #expect(d.storedState.put["ann"] == nil)
+        #expect(!d.engine.forget("someone else"))
+        #expect(d.movies == [7])
+        // Bob's own, while signed in.
+        let writes = w.writes
+        #expect(d.engine.forget("bob"))
+        #expect(d.storedLibrary == Library())
+        #expect(d.storedState == SyncEngine.State())
+        await w.run(60)
+        #expect(w.writes == writes) // and nothing was saved over the cloud
+        #expect(cloudMovies(w, "bob") == [7])
+        // Nothing returns after a restart, and the next account starts clean.
+        d.uid = nil
+        d.boot()
+        #expect(d.movies.isEmpty)
+        d.add(5)
+        d.engine.signIn("cat")
+        await w.run(20)
+        #expect(cloudMovies(w, "cat") == [5])
+    }
+
+    @Test func listsThatBelongToNobodyAreNeverForgotten() async {
+        let w = World(), d = Device(w, nil)
+        d.boot()
+        d.add(1)
+        #expect(!d.engine.forget("ann"))
+        #expect(d.movies == [1])
+    }
+
+    @Test func aSecondDeviceCantBringADeletedAccountBackAndKeepsItsCopy() async {
+        let w = World()
+        w.docs["ann"] = cloud([1, 2], rev: 3)
+        let d = Device(w, "ann")
+        d.boot()
+        await w.run(5)
+        // Gone, and the rules refuse to make it again.
+        d.refuse = .max
+        w.remove("ann")
+        await w.run(120)
+        d.add(3)
+        await w.run(120)
+        #expect(w.docs["ann"] == nil)
+        #expect(d.movies == [3, 1, 2])
+        #expect(d.statuses.contains(.waiting))
     }
 
     @Test func savesOnlyWhenThereIsSomethingToSave() async {

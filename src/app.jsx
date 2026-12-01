@@ -7,7 +7,9 @@
     import { createCloud } from "./cloud.mjs";
     import { createSocial } from "./social.mjs";
     import { TROPHY_DESCRIPTIONS, computePersonalBadges, computeTrophies } from "./core/awards.mjs";
-    import { AccountModal, AdminPanel, FeedTab, InviteModal, ProfileHeader, UsernameModal, profileLink, useSocial } from "./social-ui.jsx";
+    import { createEraser, rankingsCopy } from "./account.mjs";
+    import { deleteAccount, finishDeletion } from "./core/deletion.mjs";
+    import { AccountModal, AdminPanel, DeleteAccountModal, FeedTab, InviteModal, ProfileHeader, UsernameModal, profileLink, useSocial } from "./social-ui.jsx";
 
     const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -2270,7 +2272,7 @@
     // ─── Auth Bar ───────────────────────────────────────────────
     function AuthBar({ user, card, syncStatus, onAccount, onRestore, onSignIn, onSignOut, authLoading, authMode, setAuthMode,
       authEmail, setAuthEmail, authPassword, setAuthPassword, authDisplayName, setAuthDisplayName,
-      authError, onEmailSignIn, onEmailSignUp }) {
+      authError, onEmailSignIn, onEmailSignUp, onForgotPassword }) {
       if (!FIREBASE_READY) return null;
 
       if (authLoading) {
@@ -2293,6 +2295,9 @@
               onChange={e => setAuthPassword(e.target.value)}
               onKeyDown={e => e.key === "Enter" && onEmailSignIn()} />
             <button className="auth-form-submit" onClick={onEmailSignIn}>Sign In</button>
+            <div className="auth-form-footer">
+              <button className="auth-link" onClick={onForgotPassword}>Forgot password?</button>
+            </div>
             <div className="auth-form-footer">
               Don't have an account?{" "}
               <button className="auth-link" onClick={() => setAuthMode("signup")}>Sign up</button>
@@ -2357,7 +2362,7 @@
     }
 
     // ─── Backups ───────────────────────────────────────────────
-    function Backups({ uid, onRestore, onClose }) {
+    function Backups({ uid, onRestore, onDelete, onClose }) {
       const [items, setItems] = useState(null);
       const [failed, setFailed] = useState(false);
       useEffect(() => {
@@ -2380,6 +2385,7 @@
               </div>
             ))}
             <button className="import-btn import-btn-secondary" onClick={onClose}>Close</button>
+            {onDelete && <div className="social-links"><button className="social-danger" onClick={onDelete}>Delete account</button></div>}
           </div>
         </div>
       );
@@ -3067,6 +3073,7 @@
       const [detailMovie, setDetailMovie] = useState(null);
       const [showImport, setShowImport] = useState(false);
       const [showBackups, setShowBackups] = useState(false);
+      const [showDelete, setShowDelete] = useState(false);
       const [user, setUser] = useState(null);
       const [authLoading, setAuthLoading] = useState(FIREBASE_READY);
       const [authMode, setAuthMode] = useState(null); // null, "signin", "signup"
@@ -3092,7 +3099,7 @@
       // Local lists and the cloud profile, kept in step (src/core/sync.mjs).
       const [sync] = useState(() => db && createSync({
         backend: cloud,
-        storage: { get: k => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v) },
+        storage: { get: k => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v), remove: k => localStorage.removeItem(k) },
         library: { movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist, isPrivate },
         // `seen` is what the engine last knew. An edit React has queued since
         // then is kept, moved onto the new list. `replace` is a different
@@ -3260,6 +3267,7 @@
         setSyncStatus(state);
         if (state === "waiting") {
           console.error("Sync is waiting:", error);
+          stopIfDeleted();
           if (syncStatus !== "waiting") showToast("Can't reach the cloud. Your changes are safe on this device and will sync when it connects.", 5000);
         }
         if (state === "blocked") showToast("This browser's storage is full, so syncing is off.", 5000);
@@ -3279,6 +3287,7 @@
           setAuthLoading(false);
           if (firebaseUser) {
             sync.signIn(firebaseUser.uid);
+            finishDeleting(firebaseUser);
           } else {
             sync.signOut();
             backfilledFor.current = null;
@@ -3478,6 +3487,109 @@
         if (sync) await Promise.race([sync.flush(), new Promise(r => setTimeout(r, 3000))]);
         await auth.signOut();
         showToast("Signed out.");
+      }
+
+      // ─── Deleting an account ────────────────────────────────────
+      // `here`: the account is being deleted on this device just now.
+      function deletionSteps(target, reauthenticate, here) {
+        const uid = target.uid, eraser = createEraser({ db, firebase, uid });
+        return {
+          ...eraser,
+          reauthenticate,
+          pause: () => sync.signOut(),
+          resume: () => { if (auth.currentUser && auth.currentUser.uid === uid) sync.signIn(uid); },
+          removeLogin: () => target.delete().catch(e => {
+            // Another device finished it first.
+            if (!here || !["auth/user-not-found", "auth/user-token-expired", "auth/invalid-user-token"].includes(e.code)) throw e;
+          }),
+          forget: () => {
+            // Only this account's: lists of anyone else who uses this browser stay.
+            if (sync.forget(uid)) ["movi-import-backup", "movi-import-backup-time"].forEach(k => localStorage.removeItem(k));
+            localStorage.removeItem("movi-seen-follows-" + uid);
+          },
+        };
+      }
+
+      const deletingRef = useRef(false);
+      async function afterDeletion(outcome, here) {
+        setShowDelete(false);
+        if (outcome === "deleted") return showToast(here ? "Your account has been deleted." : "This account has been deleted. Any rankings still on this device are yours to keep or clear.", 8000);
+        await auth.signOut().catch(() => {});
+        showToast(here ? "Your account's rankings have been deleted. Sign in once more to finish."
+          : "This account has been deleted. The rankings on this device are still here. If you were deleting it, sign in once more to finish.", 12000);
+      }
+
+      // Throws an Error whose message is shown, when the account is still there.
+      async function handleDeleteAccount(password) {
+        const target = auth.currentUser;
+        deletingRef.current = true;
+        const reauthenticate = async () => {
+          try {
+            if (password) await target.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(target.email, password));
+            else await target.reauthenticateWithPopup(new firebase.auth.GoogleAuthProvider());
+          } catch (e) {
+            const why = {
+              "auth/wrong-password": "That password isn't right.", "auth/invalid-credential": "That password isn't right.", "auth/invalid-login-credentials": "That password isn't right.",
+              "auth/user-mismatch": "That's a different Google account. Choose the one you use here.",
+              "auth/popup-closed-by-user": "Sign in with Google to continue. Nothing was deleted.", "auth/cancelled-popup-request": "Sign in with Google to continue. Nothing was deleted.",
+              "auth/popup-blocked": "Your browser blocked the Google window. Allow popups for this site and try again.",
+              "auth/too-many-requests": "Too many attempts. Please try again later.",
+            }[e.code];
+            throw new Error(why || "Couldn't confirm it's you. Check your connection and try again. Nothing was deleted.");
+          }
+        };
+        let checked = false;
+        const steps = deletionSteps(target, async () => { await reauthenticate(); checked = true; }, true);
+        try {
+          await afterDeletion(await deleteAccount(steps), true);
+        } catch (e) {
+          if (!checked) throw e;
+          console.error("Deleting stopped:", e);
+          throw new Error("Couldn't finish. Your rankings are still here. Check your connection and try again.");
+        } finally {
+          deletingRef.current = false;
+        }
+      }
+
+      // A deletion that lost its connection is finished on the next sign-in. Nothing
+      // is touched for an ordinary account, or when there's no telling.
+      async function finishDeleting(target) {
+        let outcome;
+        try { outcome = await finishDeletion(deletionSteps(target)); } catch { return; }
+        if (outcome !== "active") afterDeletion(outcome, false);
+      }
+
+      // A device that can't save may hold an account deleted on another. It is signed
+      // out and told; its lists stay.
+      async function stopIfDeleted() {
+        const target = auth.currentUser;
+        if (!target || deletingRef.current) return;
+        try { if (!await createEraser({ db, firebase, uid: target.uid }).isErased()) return; } catch { return; }
+        if (deletingRef.current || auth.currentUser !== target) return;
+        sync.signOut();
+        afterDeletion("unfinished", false);
+      }
+
+      function handleSaveCopy() {
+        const copy = rankingsCopy({ movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist });
+        const url = URL.createObjectURL(new Blob([copy], { type: "application/json" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "movi-rankings.json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      }
+
+      async function handleForgotPassword() {
+        setAuthError("");
+        if (!authEmail.trim()) return setAuthError("Enter your email above first.");
+        try {
+          await auth.sendPasswordResetEmail(authEmail.trim());
+        } catch (e) {
+          // Never says whether an account exists.
+          if (e.code !== "auth/user-not-found") return setAuthError(getAuthErrorMessage(e.code));
+        }
+        showToast("If that email has an account, a link to reset the password is on its way.", 6000);
       }
 
       function getAuthErrorMessage(code) {
@@ -3821,7 +3933,13 @@
           <AccountModal ctx={ctx} user={user} card={account.card} isPrivate={isPrivate} onTogglePrivate={handleTogglePrivate}
             onInvite={() => { setShowAccount(false); setShowInvite(true); }}
             onBackups={() => { setShowAccount(false); setShowBackups(true); }}
+            onDelete={() => { setShowAccount(false); setShowDelete(true); }}
             onCard={account.reloadCard} onToast={showToast} onClose={() => setShowAccount(false)} />
+        )}
+        {showDelete && (
+          <DeleteAccountModal username={account.card ? account.card.username : null} providers={user.providerData.map(p => p.providerId)}
+            counts={{ ranked: rankedList.length + tvRankedList.length }}
+            onSaveCopy={handleSaveCopy} onConfirm={handleDeleteAccount} onClose={() => setShowDelete(false)} />
         )}
         {showInvite && account.card && <InviteModal card={account.card} onToast={showToast} onClose={() => setShowInvite(false)} />}
       </>;
@@ -3850,7 +3968,7 @@
                 authEmail={authEmail} setAuthEmail={setAuthEmail}
                 authPassword={authPassword} setAuthPassword={setAuthPassword}
                 authDisplayName={authDisplayName} setAuthDisplayName={setAuthDisplayName}
-                authError={authError} onEmailSignIn={handleEmailSignIn} onEmailSignUp={handleEmailSignUp} />
+                authError={authError} onEmailSignIn={handleEmailSignIn} onEmailSignUp={handleEmailSignUp} onForgotPassword={handleForgotPassword} />
               <ProfileView uid={viewingUid} onBack={handleBackFromProfile} onAddMovie={handleSelectMovie}
                 onBookmark={handleAddToWatchlist}
                 rankedIds={rankedIds} tvRankedIds={tvRankedIds}
@@ -3917,7 +4035,7 @@
                 authEmail={authEmail} setAuthEmail={setAuthEmail}
                 authPassword={authPassword} setAuthPassword={setAuthPassword}
                 authDisplayName={authDisplayName} setAuthDisplayName={setAuthDisplayName}
-                authError={authError} onEmailSignIn={handleEmailSignIn} onEmailSignUp={handleEmailSignUp} />
+                authError={authError} onEmailSignIn={handleEmailSignIn} onEmailSignUp={handleEmailSignUp} onForgotPassword={handleForgotPassword} />
 
           {titleRoute && (
             <TitlePage id={titleRoute.id} isTV={titleRoute.isTV} rankedList={activeList}
@@ -4053,7 +4171,9 @@
             onMakePublic={isPrivate ? handleTogglePrivate : null} />
           {socialModals}
           {showBackups && user && (
-            <Backups uid={user.uid} onRestore={handleRestore} onClose={() => setShowBackups(false)} />
+            <Backups uid={user.uid} onRestore={handleRestore} onClose={() => setShowBackups(false)}
+              // With a username, this is in Account instead.
+              onDelete={account.card === null ? () => { setShowBackups(false); setShowDelete(true); } : null} />
           )}
           {showImport && (
             <LetterboxdImport

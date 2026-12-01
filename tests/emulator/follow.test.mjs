@@ -200,6 +200,68 @@ test("reports go in and only the admin reads them", async () => {
   assert.equal(await query(ADMIN, "reports", []), 1);
 });
 
+// ─── Deleting an account ────────────────────────────────────
+const leave = (uid, by = uid, name = uid + "_name") => commit(by,
+  [`deleted/${uid}`, { at: NOW }], [`profiles/${uid}`], [`users/${uid}`], [`usernames/${name}`]);
+
+test("an account goes in one commit, and only its owner's", async () => {
+  await no(leave("ann", "bob"), "someone else's");
+  await no(leave("ann", ADMIN), "by the admin");
+  await yes(leave("ann"));
+  for (const path of ["profiles/ann", "users/ann", "usernames/ann_name"]) assert.equal(await status("owner", path), 404, path);
+  for (const path of ["profiles/bob", "users/bob", "usernames/bob_name"]) assert.equal(await status("owner", path), 200, path);
+});
+
+test("no part of it can be taken by itself", async () => {
+  await no(commit("ann", ["profiles/ann"]), "a profile");
+  await no(commit("ann", ["deleted/ann", { at: NOW }]), "a mark on an account with rankings");
+  await no(commit("ann", ["deleted/ann", { at: NOW }], ["profiles/ann"]), "leaving the card");
+  await no(commit("ann", ["deleted/ann", { at: NOW }], ["users/ann"], ["usernames/ann_name"]), "leaving the profile");
+  await no(commit("ann", ["deleted/ann", { at: NOW }], ["profiles/ann"], ["users/ann"], ["usernames/ann_name"], ["profiles/bob"]), "someone else's profile on the way");
+  await no(commit("ann", ["deleted/ann", { at: NOW }], ["profiles/ann"], ["users/ann"], ["usernames/bob_name"]), "someone else's username");
+  await no(commit("bob", ["deleted/ann", { at: NOW }]), "marking someone else");
+  await no(commit("ann", ["deleted/ann", { at: NOW, why: "x" }], ["profiles/ann"], ["users/ann"], ["usernames/ann_name"]), "anything but the time");
+  assert.equal(await status("owner", "profiles/ann"), 200);
+});
+
+test("another device can't bring a deleted account back", async () => {
+  await leave("ann");
+  await no(commit("ann", ["profiles/ann", { movies: ["1", "2"], rev: 1, isPrivate: false }]), "the profile");
+  await no(join("ann", "ann_name"), "the card and username");
+  await no(commit("ann", ["profiles/ann/backups/2026-12-01", { movies: ["1"] }]), "a backup");
+  await no(commit("ann", ["activity/again", { uid: "ann", type: "joined", visibility: "followers", timestamp: NOW }]), "a post");
+  await no(follow("ann", "bob"), "a follow");
+  await no(follow("bob", "ann"), "being followed");
+  await no(commit(ADMIN, ["profiles/ann", { movies: [], rev: 1 }]), "by the admin");
+  // Its owner's devices can tell; nobody else can.
+  assert.equal(await status("ann", "deleted/ann"), 200);
+  assert.equal(await status("bob", "deleted/ann"), 403);
+  assert.equal(await status("bob", "deleted/bob"), 404);
+  await no(commit("ann", ["deleted/ann"]), "lifting the mark");
+  await no(commit("ann", ["deleted/ann", { at: NOW }]), "changing the mark");
+});
+
+test("what was left behind can still be cleared, and the name is free", async () => {
+  await follow("ann", "bob");
+  await commit("ann", ["blocks/ann_cat", { blocker: "ann", blocked: "cat", createdAt: NOW }]);
+  await commit("ann", ["profiles/ann/backups/2026-12-01", { movies: ["1"] }]);
+  await leave("ann");
+  for (const path of ["activity/of_ann", "follows/ann_bob", "blocks/ann_cat", "profiles/ann/backups/2026-12-01"]) await yes(commit("ann", [path]), path);
+  await yes(join("new", "ann_name"), "someone else taking the name");
+});
+
+test("an account without a username can go too", async () => {
+  await commit("owner", ["profiles/nat", { movies: ["1"], rev: 1, isPrivate: false }]);
+  await yes(commit("nat", ["deleted/nat", { at: NOW }], ["profiles/nat"], ["users/nat"]));
+  // Or one that never saved anything.
+  await yes(commit("never", ["deleted/never", { at: NOW }], ["profiles/never"], ["users/never"]));
+});
+
+test("the admin can still remove a profile, and that isn't a mark", async () => {
+  await yes(commit(ADMIN, ["profiles/ann"]));
+  await yes(commit("ann", ["profiles/ann", { movies: ["1"], rev: 1, isPrivate: false }]), "its owner's device putting it back");
+});
+
 // ─── The rollout, step by step ──────────────────────────────
 const oldSite = async () => {
   await yes(query(null, "profiles", [], { limit: 50 }), "today's Community page");
@@ -229,7 +291,18 @@ test("step 4: today's site works, following works, the admin can't act for other
   await yes(follow("ann", "bob"));
 });
 
-test("step 5: today's site can still save, but not read everyone", async () => {
+test("step 5: today's site can still save, but not read everyone, and nobody can delete an account", async () => {
+  await reset("rollout/5-follow-private.rules");
+  for (const uid of ["ann", "bob"]) await person(uid);
+  await no(leave("ann"));
   await no(query(null, "profiles", [], { limit: 50 }));
   await yes(commit("ann", [`profiles/ann`, { movies: ["2"], rev: 2, isPrivate: false }, "merge"]));
+});
+
+test("step 6: today's site works as before", async () => {
+  await no(query(null, "profiles", [], { limit: 50 }));
+  await yes(commit("ann", [`profiles/ann`, { movies: ["2"], rev: 2, isPrivate: false }, "merge"]));
+  await yes(join("new", "newbie"), "joining");
+  await yes(commit("ann", ["profiles/ann/backups/2026-12-01", { movies: ["1"] }]), "a backup");
+  await yes(commit("ann", ["activity/today", { uid: "ann", type: "ranked", visibility: "public", timestamp: NOW }]), "a post");
 });

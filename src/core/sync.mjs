@@ -288,6 +288,23 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     },
 
     signOut: stop,
+
+    // For an account that has been deleted: its lists go from this device. Lists
+    // belonging to any other account, or to nobody, are left alone.
+    forget(goneUid) {
+      if (uid === goneUid) stop();
+      const key = KEY + "-" + goneUid;
+      try { if (storage.remove) storage.remove(key); else storage.set(key, "null"); } catch { /* blocked: nothing was kept either */ }
+      if (saved.owner !== goneUid) return false;
+      saved = { owner: null, base: null, removed: noRemovals(), backupDay: null };
+      edits = noEdits();
+      const seen = local;
+      local = emptyLibrary();
+      persist();
+      onLibrary(local, seen, true);
+      return true;
+    },
+
     library: () => local,
     pending: () => !!timer || saving,
 

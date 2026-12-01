@@ -116,6 +116,12 @@ final class Social {
         state = .signedOut
     }
 
+    /// After this account has been deleted.
+    func forget(_ uid: String) {
+        if self.uid == uid { signOut() }
+        defaults.removeObject(forKey: seenKey(uid))
+    }
+
     /// Starts over after a failure, or to see whether a username has been picked.
     func retry() {
         guard let uid, state == .failed || state == .needsUsername else { return }

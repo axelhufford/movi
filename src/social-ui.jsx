@@ -1,5 +1,6 @@
 // Feed, following, finding people, and account settings.
 import { cleanUsername, displayNameProblem, suggestUsernames, usernameProblem } from "./core/people.mjs";
+import { confirmsDeletion, deletionPhrase } from "./core/deletion.mjs";
 import { qr } from "./core/qr.mjs";
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
@@ -208,7 +209,7 @@ export function UsernameModal({ ctx, user, library, isPrivate, onDone, onLater, 
 }
 
 // ─── Account settings ───────────────────────────────────────
-export function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onInvite, onBackups, onClose, onToast, onCard }) {
+export function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onInvite, onBackups, onDelete, onClose, onToast, onCard }) {
   const { social } = ctx;
   const [view, setView] = useState("main");
   const [name, setName] = useState(card.username);
@@ -248,6 +249,7 @@ export function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onIn
         <button onClick={onInvite}>Invite friends</button>
         <button onClick={() => setView("blocked")}>Blocked people{ctx.connections.blocked.size ? ` (${ctx.connections.blocked.size})` : ""}</button>
         <button onClick={onBackups}>Backups</button>
+        <button className="social-danger" onClick={onDelete}>Delete account</button>
       </div>
     </Modal>
   );
@@ -283,6 +285,48 @@ export function InviteModal({ card, onClose, onToast }) {
         <button className="import-btn import-btn-primary" onClick={share}>Share</button>
         <button className="import-btn import-btn-secondary" onClick={copy}>Copy link</button>
       </div>
+    </Modal>
+  );
+}
+
+// `providers` are how this account signs in; one with a password proves itself by it,
+// and any other by its Google popup. onConfirm(password) throws when the account is
+// still there.
+export function DeleteAccountModal({ username, providers, counts, onSaveCopy, onConfirm, onClose }) {
+  const [typed, setTyped] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const hasPassword = providers.includes("password");
+  const ready = confirmsDeletion(typed, username) && (!hasPassword || password);
+  async function go(e) {
+    e.preventDefault();
+    if (!ready || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await onConfirm(hasPassword ? password : null);
+    } catch (err) {
+      console.error("Couldn't delete the account:", err);
+      setError(err.message);
+      setPassword("");
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title="Delete your account?" onClose={busy ? null : onClose} closeLabel="Cancel">
+      <p><b>This can't be undone.</b> It removes your {counts.ranked} ranked {counts.ranked === 1 ? "title" : "titles"}, your watchlists, backups, posts, followers and who you follow{username ? <>, and frees <b>@{username}</b></> : null}. They go from this device too.</p>
+      <p>Copies on your other devices stay there until you clear them, but can't be uploaded again.</p>
+      <button className="import-btn import-btn-secondary social-wide" onClick={onSaveCopy} disabled={busy}>Save a copy of my rankings first</button>
+      <form onSubmit={go}>
+        <label className="social-field"><span>Type <b>{deletionPhrase(username)}</b> to confirm</span>
+          <input className="auth-input" value={typed} onChange={e => setTyped(e.target.value)} autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} disabled={busy} /></label>
+        {hasPassword
+          ? <label className="social-field"><span>Your password</span><input className="auth-input" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} disabled={busy} /></label>
+          : <p><small>You'll be asked to sign in with Google once more.</small></p>}
+        {error && <div className="auth-error" role="alert">{error}</div>}
+        <button type="submit" className="import-btn social-wide social-delete" disabled={!ready || busy}>{busy ? "Deleting…" : "Delete my account"}</button>
+      </form>
     </Modal>
   );
 }

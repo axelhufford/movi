@@ -217,6 +217,25 @@ public struct SyncEdits: Equatable, Sendable {
         status = .signedOut
     }
 
+    /// For an account that has been deleted: its lists go from this phone. Lists
+    /// belonging to any other account, or to nobody, are left alone.
+    @discardableResult
+    public func forget(_ goneUID: String) -> Bool {
+        if uid == goneUID { signOut() }
+        state.put[goneUID] = nil
+        let isCurrent = state.owner == goneUID
+        if isCurrent {
+            state.owner = nil
+            state.base = nil
+            state.removed = Library.Removals()
+            state.backupDay = nil
+            edits = SyncEdits()
+            library = Library()
+        }
+        onChange?()
+        return isCurrent
+    }
+
     /// Saves what is waiting now, e.g. when back online or leaving the app.
     public func flush() async {
         guard let cancelSave else { return }

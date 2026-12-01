@@ -523,6 +523,25 @@
         watch(nextUid, 0);
       },
       signOut: stop,
+      // For an account that has been deleted: its lists go from this device. Lists
+      // belonging to any other account, or to nobody, are left alone.
+      forget(goneUid) {
+        if (uid === goneUid) stop();
+        const key = KEY + "-" + goneUid;
+        try {
+          if (storage.remove) storage.remove(key);
+          else storage.set(key, "null");
+        } catch {
+        }
+        if (saved.owner !== goneUid) return false;
+        saved = { owner: null, base: null, removed: noRemovals(), backupDay: null };
+        edits = noEdits();
+        const seen2 = local;
+        local = emptyLibrary();
+        persist();
+        onLibrary(local, seen2, true);
+        return true;
+      },
       library: () => local,
       pending: () => !!timer || saving,
       // Save what is waiting now, e.g. when back online or leaving the page.
@@ -1648,6 +1667,94 @@
     return result;
   }
 
+  // src/account.mjs
+  var BATCH = 200;
+  function createEraser({ db: db2, firebase: firebase2, uid }) {
+    const doc = (collection, id) => db2.collection(collection).doc(id);
+    return {
+      async isErased() {
+        return (await doc("deleted", uid).get({ source: "server" })).exists;
+      },
+      async sweep() {
+        const mine = [
+          db2.collection("activity").where("uid", "==", uid),
+          db2.collection("follows").where("follower", "==", uid),
+          db2.collection("follows").where("followee", "==", uid),
+          db2.collection("blocks").where("blocker", "==", uid),
+          doc("profiles", uid).collection("backups")
+        ];
+        for (const query of mine) {
+          const found = await query.get({ source: "server" });
+          for (const part of chunks(found.docs, BATCH)) {
+            await db2.runTransaction(async (tx) => {
+              part.forEach((d) => tx.delete(d.ref));
+            });
+          }
+        }
+      },
+      // In one commit, so there is never a mark beside rankings, or neither.
+      async erase() {
+        await db2.runTransaction(async (tx) => {
+          const mark = await tx.get(doc("deleted", uid)), card = await tx.get(doc("users", uid));
+          if (mark.exists) return;
+          const name = card.exists ? card.data().username : null;
+          const held = name ? await tx.get(doc("usernames", name)) : null;
+          tx.set(doc("deleted", uid), { at: firebase2.firestore.FieldValue.serverTimestamp() });
+          tx.delete(doc("profiles", uid));
+          tx.delete(doc("users", uid));
+          if (held && held.exists && held.data().uid === uid) tx.delete(held.ref);
+        });
+      }
+    };
+  }
+  function rankingsCopy(library, now = /* @__PURE__ */ new Date()) {
+    const lists = {};
+    ["movies", "tvShows", "watchlist", "tvWatchlist"].forEach((name) => {
+      lists[name] = (library[name] || []).map((m) => ({ id: m.id, title: m.title, year: m.year || "", genre: m.genre || "" }));
+    });
+    return JSON.stringify({ app: "Movi", savedAt: now.toISOString(), ...lists }, null, 2);
+  }
+
+  // src/core/deletion.mjs
+  async function deleteAccount(steps) {
+    await steps.reauthenticate();
+    steps.pause();
+    try {
+      await steps.erase();
+    } catch (error) {
+      let gone = false;
+      try {
+        gone = await steps.isErased();
+      } catch {
+      }
+      if (!gone) {
+        steps.resume();
+        throw error;
+      }
+    }
+    steps.forget();
+    return finish(steps);
+  }
+  async function finishDeletion(steps) {
+    if (!await steps.isErased()) return "active";
+    steps.pause();
+    return finish(steps);
+  }
+  async function finish(steps) {
+    try {
+      await steps.sweep();
+      await steps.removeLogin();
+    } catch {
+      return "unfinished";
+    }
+    return "deleted";
+  }
+  var deletionPhrase = (username) => username || "DELETE";
+  function confirmsDeletion(typed, username) {
+    const text = String(typed).trim().replace(/^@/, "");
+    return username ? text.toLowerCase() === username : text === "DELETE";
+  }
+
   // src/core/qr.mjs
   var VERSIONS = [null, [16, 1, 10, 0], [28, 1, 16, 18], [44, 1, 26, 22], [32, 2, 18, 26], [43, 2, 24, 30], [27, 4, 16, 34]];
   var EXP = new Uint8Array(512);
@@ -1982,7 +2089,7 @@
     }
     return /* @__PURE__ */ React.createElement(Modal, { title: "Pick your username", onClose: onLater, closeLabel: "Later" }, /* @__PURE__ */ React.createElement("p", null, reason || "It's how friends find and follow you. You can change it later."), /* @__PURE__ */ React.createElement(UsernameField, { value: name, onChange: setName, social: social2, uid: user.uid, onState: setOk }), /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Name"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", value: shown, maxLength: 50, onChange: (e) => setShown(e.target.value) })), /* @__PURE__ */ React.createElement("fieldset", { className: "social-choice" }, /* @__PURE__ */ React.createElement("legend", null, "Who can see your rankings?"), /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "radio", name: "privacy", checked: !hidden, onChange: () => setChoice(false) }), /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, "Everyone"), /* @__PURE__ */ React.createElement("small", null, "Anyone can follow you and see your lists and activity."))), /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "radio", name: "privacy", checked: hidden, onChange: () => setChoice(true) }), /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, "Followers you approve"), /* @__PURE__ */ React.createElement("small", null, "Your name and photo are visible; your lists and activity aren't.")))), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", disabled: !ok || busy, onClick: save }, busy ? "Saving\u2026" : "Continue"));
   }
-  function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onInvite, onBackups, onClose, onToast, onCard }) {
+  function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onInvite, onBackups, onDelete, onClose, onToast, onCard }) {
     const { social: social2 } = ctx;
     const [view, setView] = useState("main");
     const [name, setName] = useState(card.username);
@@ -2008,7 +2115,7 @@
       setBusy(false);
     }
     if (view === "blocked") return /* @__PURE__ */ React.createElement(BlockedModal, { ctx, onClose: () => setView("main") });
-    return /* @__PURE__ */ React.createElement(Modal, { title: "Account", onClose }, /* @__PURE__ */ React.createElement(UsernameField, { value: name, onChange: setName, social: social2, uid: user.uid, current: card.username, onState: setOk }), /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Name"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", value: shown, maxLength: 50, onChange: (e) => setShown(e.target.value) })), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", disabled: !changed || !ok || busy, onClick: save }, busy ? "Saving\u2026" : "Save"), /* @__PURE__ */ React.createElement("label", { className: "social-switch" }, /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, "Private account"), /* @__PURE__ */ React.createElement("small", null, isPrivate ? "Only followers you approve see your lists and activity." : "Anyone can follow you and see your lists and activity.")), /* @__PURE__ */ React.createElement("input", { type: "checkbox", role: "switch", checked: isPrivate, onChange: onTogglePrivate })), /* @__PURE__ */ React.createElement("div", { className: "social-links" }, /* @__PURE__ */ React.createElement("button", { onClick: onInvite }, "Invite friends"), /* @__PURE__ */ React.createElement("button", { onClick: () => setView("blocked") }, "Blocked people", ctx.connections.blocked.size ? ` (${ctx.connections.blocked.size})` : ""), /* @__PURE__ */ React.createElement("button", { onClick: onBackups }, "Backups")));
+    return /* @__PURE__ */ React.createElement(Modal, { title: "Account", onClose }, /* @__PURE__ */ React.createElement(UsernameField, { value: name, onChange: setName, social: social2, uid: user.uid, current: card.username, onState: setOk }), /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Name"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", value: shown, maxLength: 50, onChange: (e) => setShown(e.target.value) })), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", disabled: !changed || !ok || busy, onClick: save }, busy ? "Saving\u2026" : "Save"), /* @__PURE__ */ React.createElement("label", { className: "social-switch" }, /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, "Private account"), /* @__PURE__ */ React.createElement("small", null, isPrivate ? "Only followers you approve see your lists and activity." : "Anyone can follow you and see your lists and activity.")), /* @__PURE__ */ React.createElement("input", { type: "checkbox", role: "switch", checked: isPrivate, onChange: onTogglePrivate })), /* @__PURE__ */ React.createElement("div", { className: "social-links" }, /* @__PURE__ */ React.createElement("button", { onClick: onInvite }, "Invite friends"), /* @__PURE__ */ React.createElement("button", { onClick: () => setView("blocked") }, "Blocked people", ctx.connections.blocked.size ? ` (${ctx.connections.blocked.size})` : ""), /* @__PURE__ */ React.createElement("button", { onClick: onBackups }, "Backups"), /* @__PURE__ */ React.createElement("button", { className: "social-danger", onClick: onDelete }, "Delete account")));
   }
   function BlockedModal({ ctx, onClose }) {
     const people = usePeople(ctx, [...ctx.connections.blocked]);
@@ -2027,6 +2134,29 @@
     };
     const copy = () => navigator.clipboard ? navigator.clipboard.writeText(link).then(() => onToast("Link copied."), () => onToast(link)) : onToast(link);
     return /* @__PURE__ */ React.createElement(Modal, { title: "Invite friends", onClose }, /* @__PURE__ */ React.createElement("p", null, "They'll see your profile with a Follow button."), /* @__PURE__ */ React.createElement("svg", { className: "invite-qr", viewBox: `0 0 ${n} ${n}`, role: "img", "aria-label": `QR code for ${link}`, shapeRendering: "crispEdges" }, /* @__PURE__ */ React.createElement("rect", { width: n, height: n, fill: "#fff" }), /* @__PURE__ */ React.createElement("path", { d: path, fill: "#000" })), /* @__PURE__ */ React.createElement("div", { className: "invite-link" }, link.replace("https://", "")), /* @__PURE__ */ React.createElement("div", { className: "import-btns" }, /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: share }, "Share"), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: copy }, "Copy link")));
+  }
+  function DeleteAccountModal({ username, providers, counts, onSaveCopy, onConfirm, onClose }) {
+    const [typed, setTyped] = useState("");
+    const [password, setPassword] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    const hasPassword = providers.includes("password");
+    const ready = confirmsDeletion(typed, username) && (!hasPassword || password);
+    async function go(e) {
+      e.preventDefault();
+      if (!ready || busy) return;
+      setBusy(true);
+      setError("");
+      try {
+        await onConfirm(hasPassword ? password : null);
+      } catch (err) {
+        console.error("Couldn't delete the account:", err);
+        setError(err.message);
+        setPassword("");
+        setBusy(false);
+      }
+    }
+    return /* @__PURE__ */ React.createElement(Modal, { title: "Delete your account?", onClose: busy ? null : onClose, closeLabel: "Cancel" }, /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("b", null, "This can't be undone."), " It removes your ", counts.ranked, " ranked ", counts.ranked === 1 ? "title" : "titles", ", your watchlists, backups, posts, followers and who you follow", username ? /* @__PURE__ */ React.createElement(React.Fragment, null, ", and frees ", /* @__PURE__ */ React.createElement("b", null, "@", username)) : null, ". They go from this device too."), /* @__PURE__ */ React.createElement("p", null, "Copies on your other devices stay there until you clear them, but can't be uploaded again."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary social-wide", onClick: onSaveCopy, disabled: busy }, "Save a copy of my rankings first"), /* @__PURE__ */ React.createElement("form", { onSubmit: go }, /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Type ", /* @__PURE__ */ React.createElement("b", null, deletionPhrase(username)), " to confirm"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", value: typed, onChange: (e) => setTyped(e.target.value), autoCapitalize: "none", autoCorrect: "off", autoComplete: "off", spellCheck: false, disabled: busy })), hasPassword ? /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Your password"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "password", autoComplete: "current-password", value: password, onChange: (e) => setPassword(e.target.value), disabled: busy })) : /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("small", null, "You'll be asked to sign in with Google once more.")), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "import-btn social-wide social-delete", disabled: !ready || busy }, busy ? "Deleting\u2026" : "Delete my account")));
   }
   var REASONS = [["name", "Their name or username"], ["photo", "Their photo"], ["titles", "Titles they added"], ["harassment", "Harassment"], ["other", "Something else"]];
   function ReportModal({ person, ctx, onClose, onToast }) {
@@ -4262,7 +4392,8 @@
     setAuthDisplayName,
     authError,
     onEmailSignIn,
-    onEmailSignUp
+    onEmailSignUp,
+    onForgotPassword
   }) {
     if (!FIREBASE_READY) return null;
     if (authLoading) {
@@ -4288,7 +4419,7 @@
           onChange: (e) => setAuthPassword(e.target.value),
           onKeyDown: (e) => e.key === "Enter" && onEmailSignIn()
         }
-      ), /* @__PURE__ */ React.createElement("button", { className: "auth-form-submit", onClick: onEmailSignIn }, "Sign In"), /* @__PURE__ */ React.createElement("div", { className: "auth-form-footer" }, "Don't have an account?", " ", /* @__PURE__ */ React.createElement("button", { className: "auth-link", onClick: () => setAuthMode("signup") }, "Sign up")));
+      ), /* @__PURE__ */ React.createElement("button", { className: "auth-form-submit", onClick: onEmailSignIn }, "Sign In"), /* @__PURE__ */ React.createElement("div", { className: "auth-form-footer" }, /* @__PURE__ */ React.createElement("button", { className: "auth-link", onClick: onForgotPassword }, "Forgot password?")), /* @__PURE__ */ React.createElement("div", { className: "auth-form-footer" }, "Don't have an account?", " ", /* @__PURE__ */ React.createElement("button", { className: "auth-link", onClick: () => setAuthMode("signup") }, "Sign up")));
     }
     if (!user && authMode === "signup") {
       return /* @__PURE__ */ React.createElement("div", { className: "auth-form" }, /* @__PURE__ */ React.createElement("button", { className: "auth-back", onClick: () => setAuthMode(null) }, "\u2190 Back"), /* @__PURE__ */ React.createElement("h3", null, "Create Account"), authError && /* @__PURE__ */ React.createElement("div", { className: "auth-error" }, authError), /* @__PURE__ */ React.createElement(
@@ -4326,7 +4457,7 @@
     }
     return /* @__PURE__ */ React.createElement("div", { className: "auth-bar" }, /* @__PURE__ */ React.createElement("div", { className: "auth-sync" }, /* @__PURE__ */ React.createElement("span", { className: "auth-sync-dot" + (syncStatus === "synced" ? "" : " pending") }), " ", { synced: "Synced", saving: "Saving\u2026", loading: "Syncing\u2026", blocked: "Sync off" }[syncStatus] || "Waiting to sync"), /* @__PURE__ */ React.createElement("div", { className: "auth-user" }, user.photoURL ? /* @__PURE__ */ React.createElement("img", { src: user.photoURL, alt: "", className: "auth-avatar", referrerPolicy: "no-referrer" }) : /* @__PURE__ */ React.createElement("div", { className: "auth-avatar-placeholder" }, (user.displayName || "?")[0]), /* @__PURE__ */ React.createElement("span", { className: "auth-name" }, card ? card.displayName : user.displayName, card && /* @__PURE__ */ React.createElement("small", { className: "person-username" }, " @", card.username))), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signout", onClick: card ? onAccount : onRestore }, card ? "Account" : "Backups"), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signout", onClick: onSignOut }, "Sign Out"));
   }
-  function Backups({ uid, onRestore, onClose }) {
+  function Backups({ uid, onRestore, onDelete, onClose }) {
     const [items, setItems] = useState2(null);
     const [failed, setFailed] = useState2(false);
     useEffect2(() => {
@@ -4335,7 +4466,7 @@
         setFailed(true);
       });
     }, [uid]);
-    return /* @__PURE__ */ React.createElement("div", { className: "import-overlay", onClick: onClose }, /* @__PURE__ */ React.createElement("div", { className: "import-modal", onClick: (e) => e.stopPropagation() }, /* @__PURE__ */ React.createElement("h3", null, "Backups"), /* @__PURE__ */ React.createElement("p", null, "A copy of your rankings is kept each day you use Movi, and before a big removal such as Clear All. Restoring brings back missing titles and that copy's order. Anything you've ranked since stays."), failed && /* @__PURE__ */ React.createElement("p", null, "Backups couldn't be loaded."), !failed && !items && /* @__PURE__ */ React.createElement("div", { className: "spinner" }), items && items.length === 0 && /* @__PURE__ */ React.createElement("p", null, "No backups yet."), items && items.map(({ label, data }) => /* @__PURE__ */ React.createElement("div", { key: label, className: "backup-row" }, /* @__PURE__ */ React.createElement("span", null, (/* @__PURE__ */ new Date(label.slice(0, 10) + "T12:00:00")).toLocaleDateString(void 0, { month: "long", day: "numeric", year: "numeric" }), label.length > 10 ? ", before a big removal" : "", /* @__PURE__ */ React.createElement("small", null, (data.movies || []).length, " movies, ", (data.tvShows || []).length, " shows")), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: () => onRestore(data) }, "Restore"))), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: onClose }, "Close")));
+    return /* @__PURE__ */ React.createElement("div", { className: "import-overlay", onClick: onClose }, /* @__PURE__ */ React.createElement("div", { className: "import-modal", onClick: (e) => e.stopPropagation() }, /* @__PURE__ */ React.createElement("h3", null, "Backups"), /* @__PURE__ */ React.createElement("p", null, "A copy of your rankings is kept each day you use Movi, and before a big removal such as Clear All. Restoring brings back missing titles and that copy's order. Anything you've ranked since stays."), failed && /* @__PURE__ */ React.createElement("p", null, "Backups couldn't be loaded."), !failed && !items && /* @__PURE__ */ React.createElement("div", { className: "spinner" }), items && items.length === 0 && /* @__PURE__ */ React.createElement("p", null, "No backups yet."), items && items.map(({ label, data }) => /* @__PURE__ */ React.createElement("div", { key: label, className: "backup-row" }, /* @__PURE__ */ React.createElement("span", null, (/* @__PURE__ */ new Date(label.slice(0, 10) + "T12:00:00")).toLocaleDateString(void 0, { month: "long", day: "numeric", year: "numeric" }), label.length > 10 ? ", before a big removal" : "", /* @__PURE__ */ React.createElement("small", null, (data.movies || []).length, " movies, ", (data.tvShows || []).length, " shows")), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: () => onRestore(data) }, "Restore"))), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: onClose }, "Close"), onDelete && /* @__PURE__ */ React.createElement("div", { className: "social-links" }, /* @__PURE__ */ React.createElement("button", { className: "social-danger", onClick: onDelete }, "Delete account"))));
   }
   function StatsView({ rankedList, watchlist, isTV }) {
     const itemLabel = isTV ? "shows" : "movies";
@@ -4800,6 +4931,7 @@
     const [detailMovie, setDetailMovie] = useState2(null);
     const [showImport, setShowImport] = useState2(false);
     const [showBackups, setShowBackups] = useState2(false);
+    const [showDelete, setShowDelete] = useState2(false);
     const [user, setUser] = useState2(null);
     const [authLoading, setAuthLoading] = useState2(FIREBASE_READY);
     const [authMode, setAuthMode] = useState2(null);
@@ -4823,7 +4955,7 @@
     const syncHandlers = useRef2({});
     const [sync] = useState2(() => db && createSync({
       backend: cloud,
-      storage: { get: (k) => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v) },
+      storage: { get: (k) => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v), remove: (k) => localStorage.removeItem(k) },
       library: { movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist, isPrivate },
       // `seen` is what the engine last knew. An edit React has queued since
       // then is kept, moved onto the new list. `replace` is a different
@@ -4987,6 +5119,7 @@
       setSyncStatus(state);
       if (state === "waiting") {
         console.error("Sync is waiting:", error);
+        stopIfDeleted();
         if (syncStatus !== "waiting") showToast("Can't reach the cloud. Your changes are safe on this device and will sync when it connects.", 5e3);
       }
       if (state === "blocked") showToast("This browser's storage is full, so syncing is off.", 5e3);
@@ -5005,6 +5138,7 @@
         setAuthLoading(false);
         if (firebaseUser) {
           sync.signIn(firebaseUser.uid);
+          finishDeleting(firebaseUser);
         } else {
           sync.signOut();
           backfilledFor.current = null;
@@ -5195,6 +5329,108 @@
       if (sync) await Promise.race([sync.flush(), new Promise((r) => setTimeout(r, 3e3))]);
       await auth.signOut();
       showToast("Signed out.");
+    }
+    function deletionSteps(target, reauthenticate, here) {
+      const uid = target.uid, eraser = createEraser({ db, firebase, uid });
+      return {
+        ...eraser,
+        reauthenticate,
+        pause: () => sync.signOut(),
+        resume: () => {
+          if (auth.currentUser && auth.currentUser.uid === uid) sync.signIn(uid);
+        },
+        removeLogin: () => target.delete().catch((e) => {
+          if (!here || !["auth/user-not-found", "auth/user-token-expired", "auth/invalid-user-token"].includes(e.code)) throw e;
+        }),
+        forget: () => {
+          if (sync.forget(uid)) ["movi-import-backup", "movi-import-backup-time"].forEach((k) => localStorage.removeItem(k));
+          localStorage.removeItem("movi-seen-follows-" + uid);
+        }
+      };
+    }
+    const deletingRef = useRef2(false);
+    async function afterDeletion(outcome, here) {
+      setShowDelete(false);
+      if (outcome === "deleted") return showToast(here ? "Your account has been deleted." : "This account has been deleted. Any rankings still on this device are yours to keep or clear.", 8e3);
+      await auth.signOut().catch(() => {
+      });
+      showToast(here ? "Your account's rankings have been deleted. Sign in once more to finish." : "This account has been deleted. The rankings on this device are still here. If you were deleting it, sign in once more to finish.", 12e3);
+    }
+    async function handleDeleteAccount(password) {
+      const target = auth.currentUser;
+      deletingRef.current = true;
+      const reauthenticate = async () => {
+        try {
+          if (password) await target.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(target.email, password));
+          else await target.reauthenticateWithPopup(new firebase.auth.GoogleAuthProvider());
+        } catch (e) {
+          const why = {
+            "auth/wrong-password": "That password isn't right.",
+            "auth/invalid-credential": "That password isn't right.",
+            "auth/invalid-login-credentials": "That password isn't right.",
+            "auth/user-mismatch": "That's a different Google account. Choose the one you use here.",
+            "auth/popup-closed-by-user": "Sign in with Google to continue. Nothing was deleted.",
+            "auth/cancelled-popup-request": "Sign in with Google to continue. Nothing was deleted.",
+            "auth/popup-blocked": "Your browser blocked the Google window. Allow popups for this site and try again.",
+            "auth/too-many-requests": "Too many attempts. Please try again later."
+          }[e.code];
+          throw new Error(why || "Couldn't confirm it's you. Check your connection and try again. Nothing was deleted.");
+        }
+      };
+      let checked = false;
+      const steps = deletionSteps(target, async () => {
+        await reauthenticate();
+        checked = true;
+      }, true);
+      try {
+        await afterDeletion(await deleteAccount(steps), true);
+      } catch (e) {
+        if (!checked) throw e;
+        console.error("Deleting stopped:", e);
+        throw new Error("Couldn't finish. Your rankings are still here. Check your connection and try again.");
+      } finally {
+        deletingRef.current = false;
+      }
+    }
+    async function finishDeleting(target) {
+      let outcome;
+      try {
+        outcome = await finishDeletion(deletionSteps(target));
+      } catch {
+        return;
+      }
+      if (outcome !== "active") afterDeletion(outcome, false);
+    }
+    async function stopIfDeleted() {
+      const target = auth.currentUser;
+      if (!target || deletingRef.current) return;
+      try {
+        if (!await createEraser({ db, firebase, uid: target.uid }).isErased()) return;
+      } catch {
+        return;
+      }
+      if (deletingRef.current || auth.currentUser !== target) return;
+      sync.signOut();
+      afterDeletion("unfinished", false);
+    }
+    function handleSaveCopy() {
+      const copy = rankingsCopy({ movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist });
+      const url = URL.createObjectURL(new Blob([copy], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "movi-rankings.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1e4);
+    }
+    async function handleForgotPassword() {
+      setAuthError("");
+      if (!authEmail.trim()) return setAuthError("Enter your email above first.");
+      try {
+        await auth.sendPasswordResetEmail(authEmail.trim());
+      } catch (e) {
+        if (e.code !== "auth/user-not-found") return setAuthError(getAuthErrorMessage(e.code));
+      }
+      showToast("If that email has an account, a link to reset the password is on its way.", 6e3);
     }
     function getAuthErrorMessage(code) {
       const msgs = {
@@ -5518,9 +5754,23 @@
           setShowAccount(false);
           setShowBackups(true);
         },
+        onDelete: () => {
+          setShowAccount(false);
+          setShowDelete(true);
+        },
         onCard: account.reloadCard,
         onToast: showToast,
         onClose: () => setShowAccount(false)
+      }
+    ), showDelete && /* @__PURE__ */ React.createElement(
+      DeleteAccountModal,
+      {
+        username: account.card ? account.card.username : null,
+        providers: user.providerData.map((p) => p.providerId),
+        counts: { ranked: rankedList.length + tvRankedList.length },
+        onSaveCopy: handleSaveCopy,
+        onConfirm: handleDeleteAccount,
+        onClose: () => setShowDelete(false)
       }
     ), showInvite && account.card && /* @__PURE__ */ React.createElement(InviteModal, { card: account.card, onToast: showToast, onClose: () => setShowInvite(false) }));
     if (viewingUid && FIREBASE_READY) {
@@ -5548,7 +5798,8 @@
             setAuthDisplayName,
             authError,
             onEmailSignIn: handleEmailSignIn,
-            onEmailSignUp: handleEmailSignUp
+            onEmailSignUp: handleEmailSignUp,
+            onForgotPassword: handleForgotPassword
           }
         ), /* @__PURE__ */ React.createElement(
           ProfileView,
@@ -5633,7 +5884,8 @@
         setAuthDisplayName,
         authError,
         onEmailSignIn: handleEmailSignIn,
-        onEmailSignUp: handleEmailSignUp
+        onEmailSignUp: handleEmailSignUp,
+        onForgotPassword: handleForgotPassword
       }
     ), titleRoute && /* @__PURE__ */ React.createElement(
       TitlePage,
@@ -5771,7 +6023,18 @@
         onToast: showToast,
         onMakePublic: isPrivate ? handleTogglePrivate : null
       }
-    ), socialModals, showBackups && user && /* @__PURE__ */ React.createElement(Backups, { uid: user.uid, onRestore: handleRestore, onClose: () => setShowBackups(false) }), showImport && /* @__PURE__ */ React.createElement(
+    ), socialModals, showBackups && user && /* @__PURE__ */ React.createElement(
+      Backups,
+      {
+        uid: user.uid,
+        onRestore: handleRestore,
+        onClose: () => setShowBackups(false),
+        onDelete: account.card === null ? () => {
+          setShowBackups(false);
+          setShowDelete(true);
+        } : null
+      }
+    ), showImport && /* @__PURE__ */ React.createElement(
       LetterboxdImport,
       {
         onImport: handleLetterboxdImport,
