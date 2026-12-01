@@ -17,6 +17,7 @@ final class Account {
     private(set) var name = ""
     private(set) var username: String?
     let store: LibraryStore
+    let social: Social
 
     @ObservationIgnored private let backend: FirestoreBackend?
     @ObservationIgnored private let monitor = NWPathMonitor()
@@ -29,6 +30,7 @@ final class Account {
         guard isAvailable else {
             backend = nil
             store = LibraryStore()
+            social = Social(backend: nil)
             return
         }
         let backend = FirestoreBackend()
@@ -36,13 +38,17 @@ final class Account {
         final class Link { weak var account: Account? }
         let link = Link()
         store = LibraryStore(backend: backend) { link.account?.announce($0) }
+        social = Social(backend: FirestoreSocial())
         link.account = self
         _ = Auth.auth().addStateDidChangeListener { [weak self] _, user in
             MainActor.assumeIsolated { self?.changed(to: user) }
         }
         monitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
-            Task { @MainActor in await self?.store.flush() }
+            Task { @MainActor in
+                await self?.store.flush()
+                if self?.social.state == .failed { self?.social.retry() }
+            }
         }
         monitor.start(queue: .main)
     }
@@ -53,8 +59,12 @@ final class Account {
         name = user?.displayName ?? user?.email ?? ""
         username = nil
         backend?.identity = .init(displayName: user?.displayName ?? "Anonymous", photoURL: user?.photoURL?.absoluteString)
-        guard let user else { return store.signOut() }
+        guard let user else {
+            social.signOut()
+            return store.signOut()
+        }
         store.signIn(user.uid)
+        social.signIn(user.uid)
         Task { await loadCard(user.uid) }
     }
 

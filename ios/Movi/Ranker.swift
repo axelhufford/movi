@@ -20,8 +20,10 @@ final class Ranker {
 
     init(store: LibraryStore) { self.store = store }
 
-    func start(_ title: Title) {
+    /// Ranks it among movies or shows: the ones showing, unless told otherwise.
+    func start(_ title: Title, in kind: MediaKind? = nil) {
         guard store.loadError == nil else { return }
+        let kind = kind ?? self.kind
         let ranked = store.ranked(kind)
         // The list without this title, so re-ranking compares it with the rest.
         // Nothing is stored until the last choice, so cancelling changes nothing.
@@ -44,11 +46,12 @@ final class Ranker {
 
     // MARK: Watchlist
 
-    func isOnWatchlist(_ title: Title) -> Bool { store.watchlist(kind).contains { $0.id == title.id } }
-    func isRanked(_ title: Title) -> Bool { store.ranked(kind).contains { $0.id == title.id } }
+    func isOnWatchlist(_ id: TitleID, in kind: MediaKind) -> Bool { store.watchlist(kind).contains { $0.id == id } }
+    func isRanked(_ id: TitleID, in kind: MediaKind) -> Bool { store.ranked(kind).contains { $0.id == id } }
 
-    func toggleWatchlist(_ title: Title) {
-        if isOnWatchlist(title) {
+    func toggleWatchlist(_ title: Title, in kind: MediaKind? = nil) {
+        let kind = kind ?? self.kind
+        if isOnWatchlist(title.id, in: kind) {
             store.remove(title.id, from: kind.watchlist)
             withAnimation { notice = "\(title.title) removed from your watchlist" }
         } else {

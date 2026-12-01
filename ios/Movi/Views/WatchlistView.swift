@@ -13,7 +13,8 @@ struct WatchlistView: View {
 
     private var kind: MediaKind { model.kind }
     private var theme: Theme { .of(kind) }
-    private var titles: [Title] { store.watchlist(kind) }
+    /// Newest first, so a title just added is in view. Stored oldest first, as on the website.
+    private var titles: [Title] { store.watchlist(kind).reversed() }
 
     var body: some View {
         NavigationStack {
@@ -31,17 +32,31 @@ struct WatchlistView: View {
     private var list: some View {
         List {
             ProblemLabel().listRowBackground(theme.surface)
+            if !titles.isEmpty {
+                Text("\(kind.rawValue) you want to see. Once you've seen one, rank it.")
+                    .font(.footnote).foregroundStyle(theme.muted)
+                    .listRowBackground(theme.background).listRowSeparator(.hidden)
+            }
             ForEach(titles) { title in
                 let row = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 12))
                 row {
                     TitleRow(title: title, theme: theme)
-                    Button("Watched") { ranker.start(title) }
-                        .buttonStyle(.bordered).font(.subheadline.bold())
-                        .accessibilityLabel("Watched \(title.title), rank it")
+                    HStack(spacing: 12) {
+                        // An action, not "Watched": that reads as having seen it.
+                        Button { ranker.start(title) } label: { Text("Rank it").foregroundStyle(.white) }
+                            .buttonStyle(.borderedProminent).font(.subheadline.bold())
+                            .accessibilityLabel("Rank \(title.title)")
+                        Menu {
+                            Button("Remove from Watchlist", systemImage: "bookmark.slash", role: .destructive) { remove(title) }
+                        } label: {
+                            Image(systemName: "ellipsis").foregroundStyle(theme.muted).frame(width: 28, height: 44).contentShape(.rect)
+                        }
+                        .accessibilityLabel("More for \(title.title)")
+                    }
                 }
                 .listRowBackground(theme.surface)
                 .swipeActions(allowsFullSwipe: false) {
-                    Button("Remove", systemImage: "trash") { ranker.toggleWatchlist(title) }.tint(.red)
+                    Button("Remove", systemImage: "trash") { remove(title) }.tint(.red)
                 }
             }
         }
@@ -49,6 +64,8 @@ struct WatchlistView: View {
         .scrollContentBackground(.hidden)
         .overlay { if titles.isEmpty && store.loadError == nil && !isSearching { empty } }
     }
+
+    private func remove(_ title: Title) { withAnimation { ranker.toggleWatchlist(title, in: kind) } }
 
     private var empty: some View {
         ContentUnavailableView {
