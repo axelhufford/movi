@@ -73,6 +73,8 @@ struct AboutView: View {
             }
             Section {
                 Link("movirank.com", destination: URL(string: "https://movirank.com")!)
+                Link("Privacy", destination: URL(string: "https://movirank.com/privacy")!)
+                Link("Support", destination: URL(string: "https://movirank.com/support")!)
                 Link("Made by Axel Hufford", destination: URL(string: "https://axelhufford.com")!)
             }
             // TMDB's terms ask for this wording, in an About or Credits section.

@@ -25,6 +25,8 @@ Facts to know before describing it:
 - [Movi](https://movirank.com/): the app
 - A movie: https://movirank.com/movie/{TMDB movie id}, e.g. https://movirank.com/movie/550
 - A show: https://movirank.com/tv/{TMDB show id}, e.g. https://movirank.com/tv/1396
+- [Privacy](https://movirank.com/privacy): what Movi stores and who can see it
+- [Support](https://movirank.com/support): help and contact
 
 ## About the maker
 

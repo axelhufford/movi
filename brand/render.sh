@@ -3,6 +3,8 @@
 # they use the same web fonts as the site:
 #   brand/og-image.html          -> og-image.png          (1200x630)
 #   brand/apple-touch-icon.html  -> apple-touch-icon.png  (180x180)
+#   brand/app-icon.html          -> the iPhone app's icon (1024x1024), three looks
+# Name one ("app-icon", say) to render only that.
 #
 # Headless Chrome often stays alive after writing the screenshot, so each
 # render runs in the background and is killed once the PNG has landed.
@@ -38,5 +40,14 @@ render() {
   echo "Rendered $out ($(sips -g pixelWidth -g pixelHeight "$out" | awk '/pixel/ {printf "%s ", $2}'))"
 }
 
-render brand/og-image.html og-image.png 1200,630
-render brand/apple-touch-icon.html apple-touch-icon.png 180,180
+only="${1:-}"
+wants() { [ -z "$only" ] || [ "$only" = "$1" ]; }
+
+if wants og-image; then render brand/og-image.html og-image.png 1200,630; fi
+if wants apple-touch-icon; then render brand/apple-touch-icon.html apple-touch-icon.png 180,180; fi
+if wants app-icon; then
+  icons=ios/Movi/Assets.xcassets/AppIcon.appiconset
+  render brand/app-icon.html $icons/light.png 1024,1024
+  render "brand/app-icon.html?dark" $icons/dark.png 1024,1024
+  render "brand/app-icon.html?tinted" $icons/tinted.png 1024,1024
+fi
