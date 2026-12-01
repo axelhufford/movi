@@ -29,7 +29,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.movirank.movi
-        CODE_SIGN_ENTITLEMENTS: Support/Shared.entitlements
+        CODE_SIGN_ENTITLEMENTS: Support/Movi.entitlements
         GENERATE_INFOPLIST_FILE: YES
         OTHER_LDFLAGS: -ObjC
         INFOPLIST_FILE: Support/Info.plist

@@ -16,6 +16,11 @@ final class Account {
     private(set) var uid: String?
     private(set) var name = ""
     private(set) var username: String?
+    /// The ways this account signs in: "google.com", "apple.com", "password".
+    private(set) var providers: [String] = []
+    /// Signed in with Apple to an account that didn't exist, and not yet asked whether
+    /// they have another. Nothing is synced until then.
+    private(set) var isUndecided = false
     let store: LibraryStore
     let social: Social
     /// Something to tell someone who has just been signed out by a deletion.
@@ -25,6 +30,14 @@ final class Account {
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private var lastPost = Date.distantPast
     @ObservationIgnored private var isDeleting = false
+    /// Signing in takes several steps, which aren't to be acted on one by one.
+    @ObservationIgnored private var isHolding = false
+    @ObservationIgnored private let defaults = UserDefaults.standard
+    /// The account waiting for an answer. Kept, so quitting doesn't answer for them.
+    private var undecided: String? {
+        get { defaults.string(forKey: "undecided-account") }
+        set { defaults.set(newValue, forKey: "undecided-account") }
+    }
     @ObservationIgnored private var loadingCard: Task<Void, Never>?
     @ObservationIgnored private var posting: Task<Void, Never>?
 
@@ -58,10 +71,14 @@ final class Account {
         monitor.start(queue: .main)
     }
 
-    private func changed(to user: User?) {
+    private func changed(to signedIn: User?) {
+        guard !isHolding else { return }
+        isUndecided = signedIn != nil && signedIn?.uid == undecided
+        let user = isUndecided ? nil : signedIn
+        providers = user?.providerData.map(\.providerID) ?? []
         guard uid != user?.uid else { return }
         uid = user?.uid
-        name = user?.displayName ?? user?.email ?? ""
+        name = user?.displayName ?? (isRelayAddress(user?.email) ? "Signed in with Apple" : user?.email) ?? ""
         username = nil
         loadingCard = nil
         backend?.identity = .init(displayName: user?.displayName ?? "Anonymous", photoURL: user?.photoURL?.absoluteString)
@@ -161,6 +178,112 @@ final class Account {
         try await Auth.auth().signIn(with: credential)
     }
 
+    /// For an Apple Account Movi hasn't seen, asks before anything is made of it.
+    func signInWithApple() async throws {
+        let apple = try await AppleSignIn.ask()
+        notice = nil
+        try await holding {
+            let result = try await Auth.auth().signIn(with: apple.credential)
+            if result.additionalUserInfo?.isNewUser == true { self.undecided = result.user.uid }
+        }
+    }
+
+    /// They're new to Movi.
+    func startNew() {
+        guard isUndecided else { return }
+        undecided = nil
+        changed(to: Auth.auth().currentUser)
+    }
+
+    enum Existing { case google, email(String, password: String) }
+
+    enum JoinProblem: Error { case notFound, inUse }
+
+    /// They have an account: signs in to that, and adds Apple to it. Throws
+    /// `JoinProblem`, or another error when they didn't sign in. Then nothing changed.
+    func join(_ existing: Existing) async throws {
+        guard isUndecided, let new = Auth.auth().currentUser, new.uid == undecided else { return }
+        var outcome = JoinExisting.Outcome.notFound
+        try await holding {
+            outcome = try await JoinExisting(
+                isEmpty: { try await !Firestore.firestore().collection("profiles").document(new.uid).getDocument(source: .server).exists },
+                signIn: {
+                    let credential: AuthCredential
+                    switch existing {
+                    case .google:
+                        guard let found = try await self.googleCredential() else { throw AppleSignIn.Cancelled() }
+                        credential = found
+                    case .email(let email, let password): credential = EmailAuthProvider.credential(withEmail: email, password: password)
+                    }
+                    return try await Auth.auth().signIn(with: credential).additionalUserInfo?.isNewUser != true
+                },
+                undo: {
+                    try? await Auth.auth().currentUser?.delete()
+                    GIDSignIn.sharedInstance.signOut()
+                    try? await Self.wait { Auth.auth().updateCurrentUser(new, completion: $0) }
+                },
+                removeEmpty: { try await Self.wait { new.delete(completion: $0) } }).run()
+            // Either way it isn't waiting any more.
+            if outcome != .notFound { self.undecided = nil }
+        }
+        switch outcome {
+        case .notFound: throw JoinProblem.notFound
+        case .inUse: throw JoinProblem.inUse
+        case .joined(let cleared):
+            // Apple's answer is good for one use, so this asks once more. They're signed in
+            // whatever comes of it.
+            guard cleared else { return notice = Self.addLater }
+            do { try await addApple() } catch { notice = Self.addLater }
+        }
+    }
+
+    private static let addLater = "You're signed in. You can add Apple under Sign-in methods."
+
+    /// Back to being signed out. The question is asked again next time.
+    func leaveUndecided() {
+        guard isUndecided else { return }
+        try? Auth.auth().signOut()
+    }
+
+    /// A user isn't safe to hand to another thread, as the async forms of these would.
+    private static func wait(_ start: (@escaping ((any Error)?) -> Void) -> Void) async throws {
+        try await withCheckedThrowingContinuation { (answer: CheckedContinuation<Void, any Error>) in
+            start { error in if let error { answer.resume(throwing: error) } else { answer.resume() } }
+        }
+    }
+
+    private func holding(_ steps: () async throws -> Void) async throws {
+        isHolding = true
+        defer {
+            isHolding = false
+            changed(to: Auth.auth().currentUser)
+        }
+        try await steps()
+    }
+
+    // MARK: Ways to sign in
+
+    enum AddProblem: Error { case taken }
+
+    /// Throws `AddProblem.taken` when that Apple Account is another account's.
+    func addApple() async throws { try await add(AppleSignIn.ask(for: [.email]).credential) }
+
+    func addGoogle() async throws {
+        guard let credential = try await googleCredential() else { return }
+        try await add(credential)
+    }
+
+    private func add(_ credential: AuthCredential) async throws {
+        guard let user = Auth.auth().currentUser, user.uid == uid else { throw URLError(.userAuthenticationRequired) }
+        do {
+            try await user.link(with: credential)
+        } catch let error as NSError where error.domain == AuthErrorDomain
+            && [AuthErrorCode.credentialAlreadyInUse.rawValue, AuthErrorCode.emailAlreadyInUse.rawValue].contains(error.code) {
+            throw AddProblem.taken
+        }
+        providers = user.providerData.map(\.providerID)
+    }
+
     private func googleCredential() async throws -> AuthCredential? {
         guard let clientID = FirebaseApp.app()?.options.clientID,
               let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
@@ -190,8 +313,7 @@ final class Account {
 
     // MARK: Deleting the account
 
-    /// Proves itself with a password; any other account with Google.
-    var hasPassword: Bool { Auth.auth().currentUser?.providerData.contains { $0.providerID == "password" } ?? false }
+    var proof: AccountProof { AccountProof(providers: providers) }
 
     enum NotConfirmed: Error { case cancelled, wrongPassword, wrongAccount, tooManyTries, noConnection }
 
@@ -201,7 +323,9 @@ final class Account {
         guard let uid else { throw URLError(.userAuthenticationRequired) }
         isDeleting = true
         defer { isDeleting = false }
+        appleCode = nil
         let outcome = try await deletion(of: uid, here: true) { [weak self] in try await self?.reauthenticate(password) }.run()
+        appleCode = nil
         after(outcome, here: true)
     }
 
@@ -243,8 +367,11 @@ final class Account {
             sweep: { try await eraser.sweep() },
             erase: { try await eraser.erase() },
             isErased: { try await eraser.isErased() },
-            removeLogin: {
+            removeLogin: { [weak self] in
                 guard let user = Auth.auth().currentUser, user.uid == uid else { throw URLError(.userAuthenticationRequired) }
+                // Ends Apple's side. If Apple can't be reached the account still goes, and
+                // Movi can still be taken off the list in Apple Account settings.
+                if here, let code = self?.appleCode { try? await Auth.auth().revokeToken(withAuthorizationCode: code) }
                 do {
                     try await user.delete()
                 } catch let error as NSError where here && [AuthErrorCode.userNotFound.rawValue, AuthErrorCode.userTokenExpired.rawValue, AuthErrorCode.invalidUserToken.rawValue].contains(error.code) {
@@ -262,10 +389,16 @@ final class Account {
             })
     }
 
+    @ObservationIgnored private var appleCode: String?
+
     private func reauthenticate(_ password: String?) async throws {
         guard let user = Auth.auth().currentUser else { throw NotConfirmed.noConnection }
         do {
-            if let password {
+            if proof == .apple {
+                let apple = try await AppleSignIn.ask(for: [])
+                try await user.reauthenticate(with: apple.credential)
+                appleCode = apple.code
+            } else if let password {
                 try await user.reauthenticate(with: EmailAuthProvider.credential(withEmail: user.email ?? "", password: password))
             } else {
                 guard let credential = try await googleCredential() else { throw NotConfirmed.cancelled }
@@ -273,6 +406,8 @@ final class Account {
             }
         } catch let error as NotConfirmed {
             throw error
+        } catch is AppleSignIn.Cancelled {
+            throw NotConfirmed.cancelled
         } catch let error as NSError {
             if error.domain == "com.google.GIDSignIn" { throw error.code == -5 ? NotConfirmed.cancelled : .noConnection }
             switch AuthErrorCode(rawValue: error.code) {

@@ -15,7 +15,7 @@ struct DeleteAccountView: View {
     @State private var problem: String?
     @State private var isBusy = false
 
-    private var isReady: Bool { confirmsDeletion(typed, username) && (!account.hasPassword || !password.isEmpty) }
+    private var isReady: Bool { confirmsDeletion(typed, username) && (account.proof != .password || !password.isEmpty) }
 
     var body: some View {
         let count = store.library.movies.count + store.library.tvShows.count
@@ -34,11 +34,11 @@ struct DeleteAccountView: View {
                     TextField("Type it here", text: $typed)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .accessibilityLabel("Type \(deletionPhrase(username)) to confirm")
-                    if account.hasPassword { SecureField("Your password", text: $password).textContentType(.password) }
+                    if account.proof == .password { SecureField("Your password", text: $password).textContentType(.password) }
                 } header: {
                     Text("Type \(deletionPhrase(username)) to confirm").textCase(nil)
                 } footer: {
-                    if !account.hasPassword { Text("You'll be asked to sign in with Google once more.") }
+                    if account.proof != .password { Text("You'll be asked to sign in with \(account.proof == .apple ? "Apple" : "Google") once more.") }
                 }
                 if let problem { Section { Text(problem).foregroundStyle(.red) } }
                 Section {
@@ -66,13 +66,14 @@ struct DeleteAccountView: View {
         problem = nil
         Task {
             do {
-                try await account.delete(password: account.hasPassword ? password : nil)
+                try await account.delete(password: account.proof == .password ? password : nil)
                 dismiss()
             } catch let error as Account.NotConfirmed {
+                let provider = account.proof == .apple ? "Apple" : "Google"
                 problem = switch error {
-                case .cancelled: "Sign in with Google to continue. Nothing was deleted."
+                case .cancelled: "Sign in with \(provider) to continue. Nothing was deleted."
                 case .wrongPassword: "That password isn't right."
-                case .wrongAccount: "That's a different Google account. Choose the one you use here."
+                case .wrongAccount: "That's a different \(provider) account. Choose the one you use here."
                 case .tooManyTries: "Too many attempts. Please try again later."
                 case .noConnection: "Couldn't confirm it's you. Check your connection and try again. Nothing was deleted."
                 }

@@ -1770,6 +1770,22 @@
     return username ? text.toLowerCase() === username : text === "DELETE";
   }
 
+  // src/core/joining.mjs
+  async function joinExisting(steps) {
+    if (!await steps.isEmpty()) return "in-use";
+    if (!await steps.signIn()) {
+      await steps.undo();
+      return "not-found";
+    }
+    try {
+      await steps.removeEmpty();
+    } catch {
+      return "leftover";
+    }
+    return "joined";
+  }
+  var accountProof = (providers) => providers.includes("apple.com") ? "apple" : providers.includes("password") ? "password" : "google";
+
   // src/core/qr.mjs
   var VERSIONS = [null, [16, 1, 10, 0], [28, 1, 16, 18], [44, 1, 26, 22], [32, 2, 18, 26], [43, 2, 24, 30], [27, 4, 16, 34]];
   var EXP = new Uint8Array(512);
@@ -2104,7 +2120,7 @@
     }
     return /* @__PURE__ */ React.createElement(Modal, { title: "Pick your username", onClose: onLater, closeLabel: "Later" }, /* @__PURE__ */ React.createElement("p", null, reason || "It's how friends find and follow you. You can change it later."), /* @__PURE__ */ React.createElement(UsernameField, { value: name, onChange: setName, social: social2, uid: user.uid, onState: setOk }), /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Name"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", value: shown, maxLength: 50, onChange: (e) => setShown(e.target.value) })), /* @__PURE__ */ React.createElement("fieldset", { className: "social-choice" }, /* @__PURE__ */ React.createElement("legend", null, "Who can see your rankings?"), /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "radio", name: "privacy", checked: !hidden, onChange: () => setChoice(false) }), /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, "Everyone"), /* @__PURE__ */ React.createElement("small", null, "Anyone can follow you and see your lists and activity."))), /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "radio", name: "privacy", checked: hidden, onChange: () => setChoice(true) }), /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, "Followers you approve"), /* @__PURE__ */ React.createElement("small", null, "Your name and photo are visible; your lists and activity aren't.")))), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", disabled: !ok || busy, onClick: save }, busy ? "Saving\u2026" : "Continue"));
   }
-  function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onInvite, onBackups, onDelete, onClose, onToast, onCard }) {
+  function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onInvite, onBackups, onDelete, onAddMethod, onClose, onToast, onCard }) {
     const { social: social2 } = ctx;
     const [view, setView] = useState("main");
     const [name, setName] = useState(card.username);
@@ -2129,8 +2145,18 @@
       }
       setBusy(false);
     }
+    const [, setAdded] = useState(0);
+    const methods = user.providerData.map((p) => p.providerId);
+    async function add(kind) {
+      setError("");
+      try {
+        if (await onAddMethod(kind)) setAdded((n) => n + 1);
+      } catch (e) {
+        setError(e.message);
+      }
+    }
     if (view === "blocked") return /* @__PURE__ */ React.createElement(BlockedModal, { ctx, onClose: () => setView("main") });
-    return /* @__PURE__ */ React.createElement(Modal, { title: "Account", onClose }, /* @__PURE__ */ React.createElement(UsernameField, { value: name, onChange: setName, social: social2, uid: user.uid, current: card.username, onState: setOk }), /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Name"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", value: shown, maxLength: 50, onChange: (e) => setShown(e.target.value) })), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", disabled: !changed || !ok || busy, onClick: save }, busy ? "Saving\u2026" : "Save"), /* @__PURE__ */ React.createElement("label", { className: "social-switch" }, /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, "Private account"), /* @__PURE__ */ React.createElement("small", null, isPrivate ? "Only followers you approve see your lists and activity." : "Anyone can follow you and see your lists and activity.")), /* @__PURE__ */ React.createElement("input", { type: "checkbox", role: "switch", checked: isPrivate, onChange: onTogglePrivate })), /* @__PURE__ */ React.createElement("div", { className: "social-links" }, /* @__PURE__ */ React.createElement("button", { onClick: onInvite }, "Invite friends"), /* @__PURE__ */ React.createElement("button", { onClick: () => setView("blocked") }, "Blocked people", ctx.connections.blocked.size ? ` (${ctx.connections.blocked.size})` : ""), /* @__PURE__ */ React.createElement("button", { onClick: onBackups }, "Backups"), /* @__PURE__ */ React.createElement("button", { className: "social-danger", onClick: onDelete }, "Delete account")));
+    return /* @__PURE__ */ React.createElement(Modal, { title: "Account", onClose }, /* @__PURE__ */ React.createElement(UsernameField, { value: name, onChange: setName, social: social2, uid: user.uid, current: card.username, onState: setOk }), /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Name"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", value: shown, maxLength: 50, onChange: (e) => setShown(e.target.value) })), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", disabled: !changed || !ok || busy, onClick: save }, busy ? "Saving\u2026" : "Save"), /* @__PURE__ */ React.createElement("label", { className: "social-switch" }, /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, "Private account"), /* @__PURE__ */ React.createElement("small", null, isPrivate ? "Only followers you approve see your lists and activity." : "Anyone can follow you and see your lists and activity.")), /* @__PURE__ */ React.createElement("input", { type: "checkbox", role: "switch", checked: isPrivate, onChange: onTogglePrivate })), /* @__PURE__ */ React.createElement("div", { className: "social-links" }, /* @__PURE__ */ React.createElement("button", { onClick: onInvite }, "Invite friends"), !methods.includes("apple.com") && /* @__PURE__ */ React.createElement("button", { onClick: () => add("apple") }, "Add Sign in with Apple"), !methods.includes("google.com") && /* @__PURE__ */ React.createElement("button", { onClick: () => add("google") }, "Add Google sign-in"), /* @__PURE__ */ React.createElement("button", { onClick: () => setView("blocked") }, "Blocked people", ctx.connections.blocked.size ? ` (${ctx.connections.blocked.size})` : ""), /* @__PURE__ */ React.createElement("button", { onClick: onBackups }, "Backups"), /* @__PURE__ */ React.createElement("button", { className: "social-danger", onClick: onDelete }, "Delete account")));
   }
   function BlockedModal({ ctx, onClose }) {
     const people = usePeople(ctx, [...ctx.connections.blocked]);
@@ -2150,12 +2176,46 @@
     const copy = () => navigator.clipboard ? navigator.clipboard.writeText(link).then(() => onToast("Link copied."), () => onToast(link)) : onToast(link);
     return /* @__PURE__ */ React.createElement(Modal, { title: "Invite friends", onClose }, /* @__PURE__ */ React.createElement("p", null, "They'll see your profile with a Follow button."), /* @__PURE__ */ React.createElement("svg", { className: "invite-qr", viewBox: `0 0 ${n} ${n}`, role: "img", "aria-label": `QR code for ${link}`, shapeRendering: "crispEdges" }, /* @__PURE__ */ React.createElement("rect", { width: n, height: n, fill: "#fff" }), /* @__PURE__ */ React.createElement("path", { d: path, fill: "#000" })), /* @__PURE__ */ React.createElement("div", { className: "invite-link" }, link.replace("https://", "")), /* @__PURE__ */ React.createElement("div", { className: "import-btns" }, /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: share }, "Share"), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: copy }, "Copy link")));
   }
+  function NewcomerModal({ onStartNew, onJoin, onJoined, onCancel }) {
+    const [view, setView] = useState("ask");
+    const [email, setEmail] = useState("");
+    const [password, setPassword] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    async function join(...how) {
+      setBusy(true);
+      setError("");
+      try {
+        if (await onJoin(...how)) onJoined();
+      } catch (e) {
+        setError(e.message);
+        setPassword("");
+        setBusy(false);
+      }
+    }
+    return /* @__PURE__ */ React.createElement(Modal, { title: "Have you used Movi before?", onClose: busy ? null : onCancel, closeLabel: "Cancel" }, /* @__PURE__ */ React.createElement("p", null, "This Apple Account is new to Movi. If you have an account here or in the app, sign in to it so your rankings stay together."), view === "ask" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", onClick: () => setView("join") }, "I already have an account"), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary social-wide", onClick: onStartNew }, "I'm new here")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", disabled: busy, onClick: () => join() }, "Sign in with Google"), /* @__PURE__ */ React.createElement("form", { onSubmit: (e) => {
+      e.preventDefault();
+      if (email && password && !busy) join(email, password);
+    } }, /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Email"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "email", autoComplete: "username", value: email, onChange: (e) => setEmail(e.target.value), disabled: busy })), /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Password"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "password", autoComplete: "current-password", value: password, onChange: (e) => setPassword(e.target.value), disabled: busy })), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "import-btn import-btn-secondary social-wide", disabled: busy || !email || !password }, "Sign in with email")), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error)));
+  }
+  function AddAppleModal({ onAdd, onClose }) {
+    const [error, setError] = useState("");
+    async function add() {
+      setError("");
+      try {
+        if (await onAdd()) onClose();
+      } catch (e) {
+        setError(e.message);
+      }
+    }
+    return /* @__PURE__ */ React.createElement(Modal, { title: "You're signed in", onClose, closeLabel: "Not now" }, /* @__PURE__ */ React.createElement("p", null, "Add Apple to your account to sign in with it from now on."), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", onClick: add }, "Add Sign in with Apple"));
+  }
   function DeleteAccountModal({ username, providers, counts, onSaveCopy, onConfirm, onClose }) {
     const [typed, setTyped] = useState("");
     const [password, setPassword] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
-    const hasPassword = providers.includes("password");
+    const proof = accountProof(providers), hasPassword = proof === "password";
     const ready = confirmsDeletion(typed, username) && (!hasPassword || password);
     async function go(e) {
       e.preventDefault();
@@ -2171,7 +2231,7 @@
         setBusy(false);
       }
     }
-    return /* @__PURE__ */ React.createElement(Modal, { title: "Delete your account?", onClose: busy ? null : onClose, closeLabel: "Cancel" }, /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("b", null, "This can't be undone."), " It removes your ", counts.ranked, " ranked ", counts.ranked === 1 ? "title" : "titles", ", your watchlists, backups, posts, followers and who you follow", username ? /* @__PURE__ */ React.createElement(React.Fragment, null, ", and frees ", /* @__PURE__ */ React.createElement("b", null, "@", username)) : null, ". They go from this device too."), /* @__PURE__ */ React.createElement("p", null, "Copies on your other devices stay there until you clear them, but can't be uploaded again."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary social-wide", onClick: onSaveCopy, disabled: busy }, "Save a copy of my rankings first"), /* @__PURE__ */ React.createElement("form", { onSubmit: go }, /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Type ", /* @__PURE__ */ React.createElement("b", null, deletionPhrase(username)), " to confirm"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", value: typed, onChange: (e) => setTyped(e.target.value), autoCapitalize: "none", autoCorrect: "off", autoComplete: "off", spellCheck: false, disabled: busy })), hasPassword ? /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Your password"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "password", autoComplete: "current-password", value: password, onChange: (e) => setPassword(e.target.value), disabled: busy })) : /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("small", null, "You'll be asked to sign in with Google once more.")), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "import-btn social-wide social-delete", disabled: !ready || busy }, busy ? "Deleting\u2026" : "Delete my account")));
+    return /* @__PURE__ */ React.createElement(Modal, { title: "Delete your account?", onClose: busy ? null : onClose, closeLabel: "Cancel" }, /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("b", null, "This can't be undone."), " It removes your ", counts.ranked, " ranked ", counts.ranked === 1 ? "title" : "titles", ", your watchlists, backups, posts, followers and who you follow", username ? /* @__PURE__ */ React.createElement(React.Fragment, null, ", and frees ", /* @__PURE__ */ React.createElement("b", null, "@", username)) : null, ". They go from this device too."), /* @__PURE__ */ React.createElement("p", null, "Copies on your other devices stay there until you clear them, but can't be uploaded again."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary social-wide", onClick: onSaveCopy, disabled: busy }, "Save a copy of my rankings first"), /* @__PURE__ */ React.createElement("form", { onSubmit: go }, /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Type ", /* @__PURE__ */ React.createElement("b", null, deletionPhrase(username)), " to confirm"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", value: typed, onChange: (e) => setTyped(e.target.value), autoCapitalize: "none", autoCorrect: "off", autoComplete: "off", spellCheck: false, disabled: busy })), hasPassword ? /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Your password"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "password", autoComplete: "current-password", value: password, onChange: (e) => setPassword(e.target.value), disabled: busy })) : /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("small", null, "You'll be asked to sign in with ", proof === "apple" ? "Apple" : "Google", " once more.")), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "import-btn social-wide social-delete", disabled: !ready || busy }, busy ? "Deleting\u2026" : "Delete my account")));
   }
   var REASONS = [["name", "Their name or username"], ["photo", "Their photo"], ["titles", "Titles they added"], ["harassment", "Harassment"], ["other", "Something else"]];
   function ReportModal({ person, ctx, onClose, onToast }) {
@@ -4394,8 +4454,12 @@
       }
     ));
   }
+  function AppleButton({ onClick }) {
+    return /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-apple", onClick }, /* @__PURE__ */ React.createElement("svg", { viewBox: "0 0 24 24", width: "17", height: "17", "aria-hidden": "true" }, /* @__PURE__ */ React.createElement("path", { fill: "currentColor", d: "M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701" })), "Sign in with Apple");
+  }
   function AuthBar({
     user,
+    onAppleSignIn,
     card,
     syncStatus,
     onAccount,
@@ -4474,7 +4538,7 @@
       ), /* @__PURE__ */ React.createElement("button", { className: "auth-form-submit", onClick: onEmailSignUp }, "Create Account"), /* @__PURE__ */ React.createElement("div", { className: "auth-form-footer" }, "Already have an account?", " ", /* @__PURE__ */ React.createElement("button", { className: "auth-link", onClick: () => setAuthMode("signin") }, "Sign in")));
     }
     if (!user) {
-      return /* @__PURE__ */ React.createElement("div", { className: "auth-bar", style: { flexDirection: "column", alignItems: "stretch", gap: "8px" } }, /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signin", onClick: onSignIn }, "Sign in with Google"), /* @__PURE__ */ React.createElement("div", { className: "auth-divider" }, "or"), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-email", onClick: () => setAuthMode("signin") }, "Sign in with Email"));
+      return /* @__PURE__ */ React.createElement("div", { className: "auth-bar", style: { flexDirection: "column", alignItems: "stretch", gap: "8px" } }, /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signin", onClick: onSignIn }, "Sign in with Google"), /* @__PURE__ */ React.createElement(AppleButton, { onClick: onAppleSignIn }), /* @__PURE__ */ React.createElement("div", { className: "auth-divider" }, "or"), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-email", onClick: () => setAuthMode("signin") }, "Sign in with Email"));
     }
     return /* @__PURE__ */ React.createElement("div", { className: "auth-bar" }, /* @__PURE__ */ React.createElement("div", { className: "auth-sync" }, /* @__PURE__ */ React.createElement("span", { className: "auth-sync-dot" + (syncStatus === "synced" ? "" : " pending") }), " ", { synced: "Synced", saving: "Saving\u2026", loading: "Syncing\u2026", blocked: "Sync off" }[syncStatus] || "Waiting to sync"), /* @__PURE__ */ React.createElement("div", { className: "auth-user" }, user.photoURL ? /* @__PURE__ */ React.createElement("img", { src: user.photoURL, alt: "", className: "auth-avatar", referrerPolicy: "no-referrer" }) : /* @__PURE__ */ React.createElement("div", { className: "auth-avatar-placeholder" }, (user.displayName || "?")[0]), /* @__PURE__ */ React.createElement("span", { className: "auth-name" }, card ? card.displayName : user.displayName, card && /* @__PURE__ */ React.createElement("small", { className: "person-username" }, " @", card.username))), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signout", onClick: card ? onAccount : onRestore }, card ? "Account" : "Backups"), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signout", onClick: onSignOut }, "Sign Out"));
   }
@@ -4953,6 +5017,7 @@
     const [showImport, setShowImport] = useState2(false);
     const [showBackups, setShowBackups] = useState2(false);
     const [showDelete, setShowDelete] = useState2(false);
+    const [addApple, setAddApple] = useState2(false);
     const [user, setUser] = useState2(null);
     const [authLoading, setAuthLoading] = useState2(FIREBASE_READY);
     const [authMode, setAuthMode] = useState2(null);
@@ -5154,21 +5219,47 @@
     };
     useEffect2(() => {
       if (!auth) return;
-      return auth.onAuthStateChanged((firebaseUser) => {
-        setUser(firebaseUser);
-        setAuthLoading(false);
-        if (firebaseUser) {
-          sync.signIn(firebaseUser.uid);
-          finishDeleting(firebaseUser);
-        } else {
-          sync.signOut();
-          backfilledFor.current = null;
-          const library = sync.library();
-          backfillRatings(library.movies, setRankedList, "movie");
-          backfillRatings(library.tvShows, setTvRankedList, "tv");
-        }
-      });
+      return auth.onAuthStateChanged(authChanged);
     }, []);
+    const holdRef = useRef2((() => {
+      try {
+        return sessionStorage.getItem("movi-apple-redirect") === "1";
+      } catch {
+        return false;
+      }
+    })());
+    const [undecided, setUndecided] = useState2(null);
+    const lastUid = useRef2(void 0);
+    function authChanged(signedIn) {
+      if (holdRef.current) return;
+      const waits = !!signedIn && signedIn.uid === localStorage.getItem("movi-undecided-account");
+      setUndecided(waits ? signedIn : null);
+      const firebaseUser = waits ? null : signedIn;
+      setAuthLoading(false);
+      const uid = firebaseUser ? firebaseUser.uid : null;
+      if (lastUid.current === uid) return;
+      lastUid.current = uid;
+      setUser(firebaseUser);
+      if (firebaseUser) {
+        sync.signIn(firebaseUser.uid);
+        finishDeleting(firebaseUser);
+      } else {
+        sync.signOut();
+        backfilledFor.current = null;
+        const library = sync.library();
+        backfillRatings(library.movies, setRankedList, "movie");
+        backfillRatings(library.tvShows, setTvRankedList, "tv");
+      }
+    }
+    async function holding(steps) {
+      holdRef.current = true;
+      try {
+        return await steps();
+      } finally {
+        holdRef.current = false;
+        authChanged(auth.currentUser);
+      }
+    }
     React.useLayoutEffect(() => {
       if (sync) sync.update({ movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist, isPrivate });
     }, [rankedList, tvRankedList, watchlist, tvWatchlist, isPrivate]);
@@ -5188,9 +5279,18 @@
       if (!auth) return;
       auth.getRedirectResult().then((result) => {
         if (result && result.user) {
-          showToast("Signed in! Your rankings will sync to the cloud.");
+          if (holdRef.current) noteNewcomer(result);
+          else showToast("Signed in! Your rankings will sync to the cloud.");
         }
-      }).catch((e) => console.error("Redirect sign-in error:", e));
+      }).catch((e) => {
+        console.error("Redirect sign-in error:", e);
+        if (holdRef.current) showToast(appleProblem(e), 8e3);
+      }).finally(() => {
+        if (!holdRef.current) return;
+        sessionStorage.removeItem("movi-apple-redirect");
+        holdRef.current = false;
+        authChanged(auth.currentUser);
+      });
     }, []);
     useEffect2(() => {
       localStorage.setItem("movi-ranked-list", JSON.stringify(rankedList));
@@ -5345,11 +5445,102 @@
         console.error("Sign-in error:", e);
       }
     }
+    function appleProvider() {
+      const provider = new firebase.auth.OAuthProvider("apple.com");
+      provider.addScope("email");
+      provider.addScope("name");
+      return provider;
+    }
+    function noteNewcomer(result) {
+      if (result.additionalUserInfo && result.additionalUserInfo.isNewUser) localStorage.setItem("movi-undecided-account", result.user.uid);
+    }
+    const appleProblem = (e) => e.code === "auth/account-exists-with-different-credential" ? "You already have a Movi account with that email. Sign in the way you did before, then add Apple under Account." : "Couldn't sign in with Apple. Please try again.";
+    async function handleAppleSignIn() {
+      if (!auth) return;
+      let redirecting = false;
+      try {
+        await holding(async () => {
+          try {
+            noteNewcomer(await auth.signInWithPopup(appleProvider()));
+          } catch (e) {
+            if (e.code !== "auth/popup-blocked") throw e;
+            sessionStorage.setItem("movi-apple-redirect", "1");
+            redirecting = true;
+            await auth.signInWithRedirect(appleProvider());
+          }
+        });
+      } catch (e) {
+        if (redirecting) sessionStorage.removeItem("movi-apple-redirect");
+        if (["auth/popup-closed-by-user", "auth/cancelled-popup-request", "auth/user-cancelled"].includes(e.code)) return;
+        console.error("Apple sign-in error:", e);
+        showToast(appleProblem(e), 8e3);
+      }
+    }
+    function handleStartNew() {
+      localStorage.removeItem("movi-undecided-account");
+      authChanged(auth.currentUser);
+    }
+    async function handleJoin(email, password) {
+      const fresh = auth.currentUser;
+      let outcome;
+      try {
+        await holding(async () => {
+          outcome = await joinExisting({
+            isEmpty: async () => !(await db.collection("profiles").doc(fresh.uid).get({ source: "server" })).exists,
+            signIn: async () => {
+              const result = email ? await auth.signInWithEmailAndPassword(email, password) : await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
+              return !(result.additionalUserInfo && result.additionalUserInfo.isNewUser);
+            },
+            undo: async () => {
+              await auth.currentUser.delete().catch(() => {
+              });
+              await auth.updateCurrentUser(fresh).catch(() => {
+              });
+            },
+            // Deleting any user signs out, so go back to theirs.
+            removeEmpty: async () => {
+              const theirs = auth.currentUser;
+              try {
+                await fresh.delete();
+              } finally {
+                await auth.updateCurrentUser(theirs);
+              }
+            }
+          });
+          if (outcome !== "not-found") localStorage.removeItem("movi-undecided-account");
+        });
+      } catch (e) {
+        if (["auth/popup-closed-by-user", "auth/cancelled-popup-request"].includes(e.code)) throw new Error("");
+        throw new Error(e.code === "auth/popup-blocked" ? "Your browser blocked the Google window. Allow popups for this site and try again." : getAuthErrorMessage(e.code));
+      }
+      if (outcome === "not-found") throw new Error("That account isn't on Movi yet. Choose another, or start new.");
+      if (outcome === "in-use") showToast("This Apple Account has been used on Movi since, so you're signed in with it.", 8e3);
+      return outcome === "joined";
+    }
+    async function handleAddMethod(kind) {
+      try {
+        await auth.currentUser.linkWithPopup(kind === "apple" ? appleProvider() : new firebase.auth.GoogleAuthProvider());
+        showToast(`You can now sign in with ${kind === "apple" ? "Apple" : "Google"}.`);
+        return true;
+      } catch (e) {
+        if (["auth/popup-closed-by-user", "auth/cancelled-popup-request", "auth/user-cancelled"].includes(e.code)) return false;
+        console.error("Couldn't add a way to sign in:", e);
+        throw new Error(["auth/credential-already-in-use", "auth/email-already-in-use"].includes(e.code) ? "That already belongs to another Movi account, so it can't be added to this one." : e.code === "auth/popup-blocked" ? "Your browser blocked the window. Allow popups for this site and try again." : "Couldn't add it. Please try again.");
+      }
+    }
     async function handleSignOut() {
       if (!auth) return;
       if (sync) await Promise.race([sync.flush(), new Promise((r) => setTimeout(r, 3e3))]);
       await auth.signOut();
       showToast("Signed out.");
+    }
+    async function revokeApple(target, token) {
+      const response = await fetch(`https://identitytoolkit.googleapis.com/v2/accounts:revokeToken?key=${FIREBASE_CONFIG.apiKey}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ providerId: "apple.com", tokenType: "ACCESS_TOKEN", token, idToken: await target.getIdToken() })
+      });
+      if (!response.ok) throw new Error("Revoking answered " + response.status);
     }
     function deletionSteps(target, reauthenticate, here) {
       const uid = target.uid, eraser = createEraser({ db, firebase, uid });
@@ -5360,9 +5551,12 @@
         resume: () => {
           if (auth.currentUser && auth.currentUser.uid === uid) sync.signIn(uid);
         },
-        removeLogin: () => target.delete().catch((e) => {
-          if (!here || !["auth/user-not-found", "auth/user-token-expired", "auth/invalid-user-token"].includes(e.code)) throw e;
-        }),
+        removeLogin: async () => {
+          if (here && here.appleToken) await revokeApple(target, here.appleToken).catch((e) => console.error("Couldn't end Apple's side:", e));
+          await target.delete().catch((e) => {
+            if (!here || !["auth/user-not-found", "auth/user-token-expired", "auth/invalid-user-token"].includes(e.code)) throw e;
+          });
+        },
         forget: () => {
           if (sync.forget(uid)) ["movi-import-backup", "movi-import-backup-time"].forEach((k) => localStorage.removeItem(k));
           localStorage.removeItem("movi-seen-follows-" + uid);
@@ -5379,20 +5573,23 @@
     }
     async function handleDeleteAccount(password) {
       const target = auth.currentUser;
+      const proof = accountProof(target.providerData.map((p) => p.providerId)), provider = proof === "apple" ? "Apple" : "Google", here = {};
       deletingRef.current = true;
       const reauthenticate = async () => {
         try {
-          if (password) await target.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(target.email, password));
+          if (proof === "apple") here.appleToken = ((await target.reauthenticateWithPopup(appleProvider())).credential || {}).accessToken;
+          else if (password) await target.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(target.email, password));
           else await target.reauthenticateWithPopup(new firebase.auth.GoogleAuthProvider());
         } catch (e) {
           const why = {
             "auth/wrong-password": "That password isn't right.",
             "auth/invalid-credential": "That password isn't right.",
             "auth/invalid-login-credentials": "That password isn't right.",
-            "auth/user-mismatch": "That's a different Google account. Choose the one you use here.",
-            "auth/popup-closed-by-user": "Sign in with Google to continue. Nothing was deleted.",
-            "auth/cancelled-popup-request": "Sign in with Google to continue. Nothing was deleted.",
-            "auth/popup-blocked": "Your browser blocked the Google window. Allow popups for this site and try again.",
+            "auth/user-mismatch": `That's a different ${provider} account. Choose the one you use here.`,
+            "auth/popup-closed-by-user": `Sign in with ${provider} to continue. Nothing was deleted.`,
+            "auth/cancelled-popup-request": `Sign in with ${provider} to continue. Nothing was deleted.`,
+            "auth/user-cancelled": `Sign in with ${provider} to continue. Nothing was deleted.`,
+            "auth/popup-blocked": `Your browser blocked the ${provider} window. Allow popups for this site and try again.`,
             "auth/too-many-requests": "Too many attempts. Please try again later."
           }[e.code];
           throw new Error(why || "Couldn't confirm it's you. Check your connection and try again. Nothing was deleted.");
@@ -5402,7 +5599,7 @@
       const steps = deletionSteps(target, async () => {
         await reauthenticate();
         checked = true;
-      }, true);
+      }, here);
       try {
         await afterDeletion(await deleteAccount(steps), true);
       } catch (e) {
@@ -5735,6 +5932,7 @@
       } catch {
       }
     }
+    const newcomerModal = undecided && /* @__PURE__ */ React.createElement(NewcomerModal, { onStartNew: handleStartNew, onJoin: handleJoin, onCancel: () => auth.signOut(), onJoined: () => setAddApple(true) });
     const socialModals = user && /* @__PURE__ */ React.createElement(React.Fragment, null, pickUsername !== null && account.card === null && /* @__PURE__ */ React.createElement(
       UsernameModal,
       {
@@ -5779,11 +5977,12 @@
           setShowAccount(false);
           setShowDelete(true);
         },
+        onAddMethod: handleAddMethod,
         onCard: account.reloadCard,
         onToast: showToast,
         onClose: () => setShowAccount(false)
       }
-    ), showDelete && /* @__PURE__ */ React.createElement(
+    ), addApple && user && /* @__PURE__ */ React.createElement(AddAppleModal, { onAdd: () => handleAddMethod("apple"), onClose: () => setAddApple(false) }), showDelete && /* @__PURE__ */ React.createElement(
       DeleteAccountModal,
       {
         username: account.card ? account.card.username : null,
@@ -5820,6 +6019,7 @@
             authError,
             onEmailSignIn: handleEmailSignIn,
             onEmailSignUp: handleEmailSignUp,
+            onAppleSignIn: handleAppleSignIn,
             onForgotPassword: handleForgotPassword
           }
         ), /* @__PURE__ */ React.createElement(
@@ -5842,7 +6042,7 @@
             myTv: tvRankedList,
             onToast: showToast
           }
-        ), socialModals, /* @__PURE__ */ React.createElement(
+        ), newcomerModal, socialModals, /* @__PURE__ */ React.createElement(
           ComparisonView,
           {
             session: activeSession,
@@ -5906,6 +6106,7 @@
         authError,
         onEmailSignIn: handleEmailSignIn,
         onEmailSignUp: handleEmailSignUp,
+        onAppleSignIn: handleAppleSignIn,
         onForgotPassword: handleForgotPassword
       }
     ), titleRoute && /* @__PURE__ */ React.createElement(
@@ -5922,7 +6123,7 @@
         onToast: showToast,
         onHome: handleGoHome
       }
-    ), !titleRoute && /* @__PURE__ */ React.createElement(React.Fragment, null, FIREBASE_READY && !user && !authLoading && !authMode && activeList.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "signin-prompt" }, /* @__PURE__ */ React.createElement("p", null, "Sign in to save your rankings to the cloud and share them with friends."), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signin", onClick: handleSignIn }, "Sign in with Google"), /* @__PURE__ */ React.createElement("div", { className: "auth-divider", style: { margin: "8px 0" } }, "or"), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-email", onClick: () => setAuthMode("signin") }, "Sign in with Email")), /* @__PURE__ */ React.createElement("div", { className: "nav-tabs" }, /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "rank" ? "active" : ""}`, onClick: () => setTab("rank") }, "My Rankings"), /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "watchlist" ? "active" : ""}`, onClick: () => setTab("watchlist") }, "Watchlist ", activeWatchlist.length > 0 ? `(${activeWatchlist.length})` : ""), FIREBASE_READY && /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "community" ? "active" : ""}`, onClick: openFeed }, "Feed", feedCount > 0 && /* @__PURE__ */ React.createElement("span", { className: "nav-count", "aria-label": `${feedCount} new` }, feedCount))), tab === "rank" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+    ), !titleRoute && /* @__PURE__ */ React.createElement(React.Fragment, null, FIREBASE_READY && !user && !authLoading && !authMode && activeList.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "signin-prompt" }, /* @__PURE__ */ React.createElement("p", null, "Sign in to save your rankings to the cloud and share them with friends."), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signin", onClick: handleSignIn }, "Sign in with Google"), /* @__PURE__ */ React.createElement("div", { style: { height: 8 } }), /* @__PURE__ */ React.createElement(AppleButton, { onClick: handleAppleSignIn }), /* @__PURE__ */ React.createElement("div", { className: "auth-divider", style: { margin: "8px 0" } }, "or"), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-email", onClick: () => setAuthMode("signin") }, "Sign in with Email")), /* @__PURE__ */ React.createElement("div", { className: "nav-tabs" }, /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "rank" ? "active" : ""}`, onClick: () => setTab("rank") }, "My Rankings"), /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "watchlist" ? "active" : ""}`, onClick: () => setTab("watchlist") }, "Watchlist ", activeWatchlist.length > 0 ? `(${activeWatchlist.length})` : ""), FIREBASE_READY && /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "community" ? "active" : ""}`, onClick: openFeed }, "Feed", feedCount > 0 && /* @__PURE__ */ React.createElement("span", { className: "nav-count", "aria-label": `${feedCount} new` }, feedCount))), tab === "rank" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
       SearchBar,
       {
         onSelect: handleSelectMovie,
@@ -6044,7 +6245,7 @@
         onToast: showToast,
         onMakePublic: isPrivate ? handleTogglePrivate : null
       }
-    ), socialModals, showBackups && user && /* @__PURE__ */ React.createElement(
+    ), newcomerModal, socialModals, showBackups && user && /* @__PURE__ */ React.createElement(
       Backups,
       {
         uid: user.uid,

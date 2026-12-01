@@ -1,5 +1,5 @@
 {
   "version": 1,
-  "include": ["/movie/*", "/tv/*", "/u/*"],
+  "include": ["/movie/*", "/tv/*", "/u/*", "/__/auth/handler"],
   "exclude": []
 }
