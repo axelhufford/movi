@@ -470,7 +470,7 @@
       var digits = "#0123456789./";
       try {
         await Promise.all([
-          document.fonts.load('800 60px "Fraunces"', "Movi1" + digits),
+          document.fonts.load('800 60px "Fraunces"', "Movirank1" + digits),
           document.fonts.load('700 56px "Fraunces"', glyphs + digits + "movirank.com"),
           document.fonts.load('600 36px "Fraunces"', "32"),
           document.fonts.load('italic 700 44px "Fraunces"', digits),
@@ -526,7 +526,7 @@
       drawLogoStrip(ctx, L.w / 2, L.logoY, L.logoScale, theme);
       ctx.font = "800 " + L.wordmarkSize + "px " + SERIF;
       ctx.fillStyle = theme.text;
-      drawTracked(ctx, "Movi", L.w / 2, L.wordmarkY, L.wordmarkTrack, "center");
+      drawTracked(ctx, "Movirank", L.w / 2, L.wordmarkY, L.wordmarkTrack, "center");
 
       // byline
       var who = (opts.displayName || "").trim();
@@ -2389,7 +2389,7 @@
         <div className="import-overlay" onClick={onClose}>
           <div className="import-modal" onClick={e => e.stopPropagation()}>
             <h3>Backups</h3>
-            <p>A copy of your rankings is kept each day you use Movi, and before a big removal such as Clear All. Restoring brings back missing titles and that copy's order. Anything you've ranked since stays.</p>
+            <p>A copy of your rankings is kept each day you use Movirank, and before a big removal such as Clear All. Restoring brings back missing titles and that copy's order. Anything you've ranked since stays.</p>
             {failed && <p>Backups couldn't be loaded.</p>}
             {!failed && !items && <div className="spinner"></div>}
             {items && items.length === 0 && <p>No backups yet.</p>}
@@ -2843,7 +2843,7 @@
         movie = { id: id, title: detail.title, year: detail.year, genre: detail.genre, poster: detail.poster, rating: detail.tmdbRating };
       }
 
-      var pageTitle = movie ? movie.title + (movie.year ? " (" + movie.year + ")" : "") + " · Movi" : null;
+      var pageTitle = movie ? movie.title + (movie.year ? " (" + movie.year + ")" : "") + " · Movirank" : null;
       useEffect(function() {
         if (!pageTitle) return;
         var previous = document.title;
@@ -2854,7 +2854,7 @@
       if (!movie) {
         return (
           <main className="title-page">
-            <button className="title-page-back" onClick={onHome}>&larr; Back to Movi</button>
+            <button className="title-page-back" onClick={onHome}>&larr; Back to Movirank</button>
             <div className="title-page-status">
               {tmdb.loading ? "Loading…" : "We couldn’t find that title."}
             </div>
@@ -2867,7 +2867,7 @@
       var onWatchlistAlready = watchlistIds.has(id);
       return (
         <main className="title-page">
-          <button className="title-page-back" onClick={onHome}>&larr; Back to Movi</button>
+          <button className="title-page-back" onClick={onHome}>&larr; Back to Movirank</button>
           <article className="title-page-card">
             <Poster poster={movie.poster} title={movie.title} size="xl" className="title-page-poster" />
             <div className="title-page-info">
@@ -3273,7 +3273,7 @@
         if (sharedName && FIREBASE_READY) {
           social.uidFor(sharedName).then(uid => {
             if (uid) setViewingUid(uid);
-            else { showToast(`There's no @${sharedName} on Movi.`, 4000); handleGoHome(); }
+            else { showToast(`There's no @${sharedName} on Movirank.`, 4000); handleGoHome(); }
           }, tellFailed);
         }
         if (params.get("type") === "tv") setMode("tv");
@@ -3541,7 +3541,7 @@
       }
 
       const appleProblem = e => e.code === "auth/account-exists-with-different-credential"
-        ? "You already have a Movi account with that email. Sign in the way you did before, then add Apple under Account."
+        ? "You already have a Movirank account with that email. Sign in the way you did before, then add Apple under Account."
         : "Couldn't sign in with Apple. Please try again.";
 
       async function handleAppleSignIn() {
@@ -3600,8 +3600,8 @@
           if (["auth/popup-closed-by-user", "auth/cancelled-popup-request"].includes(e.code)) throw new Error("");
           throw new Error(e.code === "auth/popup-blocked" ? "Your browser blocked the Google window. Allow popups for this site and try again." : getAuthErrorMessage(e.code));
         }
-        if (outcome === "not-found") throw new Error("That account isn't on Movi yet. Choose another, or start new.");
-        if (outcome === "in-use") showToast("This Apple Account has been used on Movi since, so you're signed in with it.", 8000);
+        if (outcome === "not-found") throw new Error("That account isn't on Movirank yet. Choose another, or start new.");
+        if (outcome === "in-use") showToast("This Apple Account has been used on Movirank since, so you're signed in with it.", 8000);
         return outcome === "joined";
       }
 
@@ -3615,7 +3615,7 @@
           if (["auth/popup-closed-by-user", "auth/cancelled-popup-request", "auth/user-cancelled"].includes(e.code)) return false;
           console.error("Couldn't add a way to sign in:", e);
           throw new Error(["auth/credential-already-in-use", "auth/email-already-in-use"].includes(e.code)
-            ? "That already belongs to another Movi account, so it can't be added to this one."
+            ? "That already belongs to another Movirank account, so it can't be added to this one."
             : e.code === "auth/popup-blocked" ? "Your browser blocked the window. Allow popups for this site and try again." : "Couldn't add it. Please try again.");
         }
       }
@@ -3649,7 +3649,7 @@
           pause: () => sync.signOut(),
           resume: () => { if (auth.currentUser && auth.currentUser.uid === uid) sync.signIn(uid); },
           removeLogin: async () => {
-            // Ends Apple's side. If Apple can't be reached the account still goes, and Movi
+            // Ends Apple's side. If Apple can't be reached the account still goes, and Movirank
             // can still be taken off the list in Apple Account settings.
             if (here && here.appleToken) await revokeApple(target, here.appleToken).catch(e => console.error("Couldn't end Apple's side:", e));
             await target.delete().catch(e => {
@@ -4118,7 +4118,7 @@
                   <div className="logo-frame active"><span className="sprocket sprocket-top"></span><span className="frame-num">1</span><span className="sprocket sprocket-bot"></span></div>
                   <div className="logo-frame"><span className="sprocket sprocket-top"></span><span className="frame-num">2</span><span className="sprocket sprocket-bot"></span></div>
                 </div>
-                <div className="logo-wordmark">Movi</div>
+                <div className="logo-wordmark">Movirank</div>
                 <div className="logo-tv-sub">Television</div>
                 <p>{isTV ? "TV show" : "Movie"} rankings</p>
               </div>
@@ -4173,7 +4173,7 @@
                   <div className="logo-frame"><span className="sprocket sprocket-top"></span><span className="frame-num">2</span><span className="sprocket sprocket-bot"></span></div>
                 </div>
                 {/* A title page has its own heading, the title. */}
-                {titleRoute ? <div className="logo-wordmark">Movi</div> : <h1 className="logo-wordmark">Movi</h1>}
+                {titleRoute ? <div className="logo-wordmark">Movirank</div> : <h1 className="logo-wordmark">Movirank</h1>}
                 <div className="logo-tv-sub">Television</div>
             <p>Every {isTV ? "TV show" : "movie"} ranked, one matchup at a time.</p>
           </div>

@@ -2169,7 +2169,7 @@
     const n = rows.length + 8;
     const path = rows.map((row, r) => row.map((dark, c) => dark ? `M${c + 4} ${r + 4}h1v1h-1z` : "").join("")).join("");
     const share = () => {
-      if (navigator.share) navigator.share({ title: "Movi", text: `Follow me on Movi: @${card.username}`, url: link }).catch(() => {
+      if (navigator.share) navigator.share({ title: "Movirank", text: `Follow me on Movirank: @${card.username}`, url: link }).catch(() => {
       });
       else copy();
     };
@@ -2193,7 +2193,7 @@
         setBusy(false);
       }
     }
-    return /* @__PURE__ */ React.createElement(Modal, { title: "Have you used Movi before?", onClose: busy ? null : onCancel, closeLabel: "Cancel" }, /* @__PURE__ */ React.createElement("p", null, "This Apple Account is new to Movi. If you have an account here or in the app, sign in to it so your rankings stay together."), view === "ask" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", onClick: () => setView("join") }, "I already have an account"), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary social-wide", onClick: onStartNew }, "I'm new here")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", disabled: busy, onClick: () => join() }, "Sign in with Google"), /* @__PURE__ */ React.createElement("form", { onSubmit: (e) => {
+    return /* @__PURE__ */ React.createElement(Modal, { title: "Have you used Movirank before?", onClose: busy ? null : onCancel, closeLabel: "Cancel" }, /* @__PURE__ */ React.createElement("p", null, "This Apple Account is new to Movirank. If you have an account here or in the app, sign in to it so your rankings stay together."), view === "ask" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", onClick: () => setView("join") }, "I already have an account"), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary social-wide", onClick: onStartNew }, "I'm new here")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", disabled: busy, onClick: () => join() }, "Sign in with Google"), /* @__PURE__ */ React.createElement("form", { onSubmit: (e) => {
       e.preventDefault();
       if (email && password && !busy) join(email, password);
     } }, /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Email"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "email", autoComplete: "username", value: email, onChange: (e) => setEmail(e.target.value), disabled: busy })), /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Password"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "password", autoComplete: "current-password", value: password, onChange: (e) => setPassword(e.target.value), disabled: busy })), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "import-btn import-btn-secondary social-wide", disabled: busy || !email || !password }, "Sign in with email")), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error)));
@@ -2292,7 +2292,7 @@
     const label = ev.isTV ? "TV show" : "movie";
     const name = /* @__PURE__ */ React.createElement("strong", null, person ? person.displayName : ev.displayName);
     const ending = (n) => n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th";
-    const text = ev.type === "ranked" && ev.movie ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " ranked ", /* @__PURE__ */ React.createElement("strong", null, ev.movie.title), " at #", ev.rank, ev.isTV ? " (TV)" : "") : ev.type === "top10" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, "\u2019s top 10 ", ev.isTV ? "TV shows" : "movies", " changed") : ev.type === "milestone" ? /* @__PURE__ */ React.createElement(React.Fragment, null, "\u{1F389} ", name, " ranked their ", ev.count, ending(ev.count), " ", label, "!") : ev.type === "joined" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " joined Movi!") : null;
+    const text = ev.type === "ranked" && ev.movie ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " ranked ", /* @__PURE__ */ React.createElement("strong", null, ev.movie.title), " at #", ev.rank, ev.isTV ? " (TV)" : "") : ev.type === "top10" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, "\u2019s top 10 ", ev.isTV ? "TV shows" : "movies", " changed") : ev.type === "milestone" ? /* @__PURE__ */ React.createElement(React.Fragment, null, "\u{1F389} ", name, " ranked their ", ev.count, ending(ev.count), " ", label, "!") : ev.type === "joined" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " joined Movirank!") : null;
     if (!text) return null;
     const open = ev.type === "ranked" && ev.movie ? () => onMovieClick(ev.movie, !!ev.isTV) : () => ctx.onViewProfile(ev.uid);
     return /* @__PURE__ */ React.createElement("div", { className: "activity-item clickable", role: "button", tabIndex: 0, onClick: open, onKeyDown: (e) => {
@@ -2924,7 +2924,7 @@
     var digits = "#0123456789./";
     try {
       await Promise.all([
-        document.fonts.load('800 60px "Fraunces"', "Movi1" + digits),
+        document.fonts.load('800 60px "Fraunces"', "Movirank1" + digits),
         document.fonts.load('700 56px "Fraunces"', glyphs + digits + "movirank.com"),
         document.fonts.load('600 36px "Fraunces"', "32"),
         document.fonts.load('italic 700 44px "Fraunces"', digits),
@@ -2976,7 +2976,7 @@
     drawLogoStrip(ctx, L.w / 2, L.logoY, L.logoScale, theme);
     ctx.font = "800 " + L.wordmarkSize + "px " + SERIF;
     ctx.fillStyle = theme.text;
-    drawTracked(ctx, "Movi", L.w / 2, L.wordmarkY, L.wordmarkTrack, "center");
+    drawTracked(ctx, "Movirank", L.w / 2, L.wordmarkY, L.wordmarkTrack, "center");
     var who = (opts.displayName || "").trim();
     var first = who ? who.split(/\s+/)[0] : "";
     var byline;
@@ -4551,7 +4551,7 @@
         setFailed(true);
       });
     }, [uid]);
-    return /* @__PURE__ */ React.createElement("div", { className: "import-overlay", onClick: onClose }, /* @__PURE__ */ React.createElement("div", { className: "import-modal", onClick: (e) => e.stopPropagation() }, /* @__PURE__ */ React.createElement("h3", null, "Backups"), /* @__PURE__ */ React.createElement("p", null, "A copy of your rankings is kept each day you use Movi, and before a big removal such as Clear All. Restoring brings back missing titles and that copy's order. Anything you've ranked since stays."), failed && /* @__PURE__ */ React.createElement("p", null, "Backups couldn't be loaded."), !failed && !items && /* @__PURE__ */ React.createElement("div", { className: "spinner" }), items && items.length === 0 && /* @__PURE__ */ React.createElement("p", null, "No backups yet."), items && items.map(({ label, data }) => /* @__PURE__ */ React.createElement("div", { key: label, className: "backup-row" }, /* @__PURE__ */ React.createElement("span", null, (/* @__PURE__ */ new Date(label.slice(0, 10) + "T12:00:00")).toLocaleDateString(void 0, { month: "long", day: "numeric", year: "numeric" }), label.length > 10 ? ", before a big removal" : "", /* @__PURE__ */ React.createElement("small", null, (data.movies || []).length, " movies, ", (data.tvShows || []).length, " shows")), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: () => onRestore(data) }, "Restore"))), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: onClose }, "Close"), onDelete && /* @__PURE__ */ React.createElement("div", { className: "social-links" }, /* @__PURE__ */ React.createElement("button", { className: "social-danger", onClick: onDelete }, "Delete account"))));
+    return /* @__PURE__ */ React.createElement("div", { className: "import-overlay", onClick: onClose }, /* @__PURE__ */ React.createElement("div", { className: "import-modal", onClick: (e) => e.stopPropagation() }, /* @__PURE__ */ React.createElement("h3", null, "Backups"), /* @__PURE__ */ React.createElement("p", null, "A copy of your rankings is kept each day you use Movirank, and before a big removal such as Clear All. Restoring brings back missing titles and that copy's order. Anything you've ranked since stays."), failed && /* @__PURE__ */ React.createElement("p", null, "Backups couldn't be loaded."), !failed && !items && /* @__PURE__ */ React.createElement("div", { className: "spinner" }), items && items.length === 0 && /* @__PURE__ */ React.createElement("p", null, "No backups yet."), items && items.map(({ label, data }) => /* @__PURE__ */ React.createElement("div", { key: label, className: "backup-row" }, /* @__PURE__ */ React.createElement("span", null, (/* @__PURE__ */ new Date(label.slice(0, 10) + "T12:00:00")).toLocaleDateString(void 0, { month: "long", day: "numeric", year: "numeric" }), label.length > 10 ? ", before a big removal" : "", /* @__PURE__ */ React.createElement("small", null, (data.movies || []).length, " movies, ", (data.tvShows || []).length, " shows")), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: () => onRestore(data) }, "Restore"))), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: onClose }, "Close"), onDelete && /* @__PURE__ */ React.createElement("div", { className: "social-links" }, /* @__PURE__ */ React.createElement("button", { className: "social-danger", onClick: onDelete }, "Delete account"))));
   }
   function StatsView({ rankedList, watchlist, isTV }) {
     const itemLabel = isTV ? "shows" : "movies";
@@ -4889,7 +4889,7 @@
     if (!movie && detail && detail.title) {
       movie = { id, title: detail.title, year: detail.year, genre: detail.genre, poster: detail.poster, rating: detail.tmdbRating };
     }
-    var pageTitle = movie ? movie.title + (movie.year ? " (" + movie.year + ")" : "") + " \xB7 Movi" : null;
+    var pageTitle = movie ? movie.title + (movie.year ? " (" + movie.year + ")" : "") + " \xB7 Movirank" : null;
     useEffect2(function() {
       if (!pageTitle) return;
       var previous = document.title;
@@ -4899,12 +4899,12 @@
       };
     }, [pageTitle]);
     if (!movie) {
-      return /* @__PURE__ */ React.createElement("main", { className: "title-page" }, /* @__PURE__ */ React.createElement("button", { className: "title-page-back", onClick: onHome }, "\u2190 Back to Movi"), /* @__PURE__ */ React.createElement("div", { className: "title-page-status" }, tmdb.loading ? "Loading\u2026" : "We couldn\u2019t find that title."));
+      return /* @__PURE__ */ React.createElement("main", { className: "title-page" }, /* @__PURE__ */ React.createElement("button", { className: "title-page-back", onClick: onHome }, "\u2190 Back to Movirank"), /* @__PURE__ */ React.createElement("div", { className: "title-page-status" }, tmdb.loading ? "Loading\u2026" : "We couldn\u2019t find that title."));
     }
     var score = isRanked ? getScore(rankIndex, rankedList.length) : null;
     var nytRank = nytRankFor(id, isTV);
     var onWatchlistAlready = watchlistIds.has(id);
-    return /* @__PURE__ */ React.createElement("main", { className: "title-page" }, /* @__PURE__ */ React.createElement("button", { className: "title-page-back", onClick: onHome }, "\u2190 Back to Movi"), /* @__PURE__ */ React.createElement("article", { className: "title-page-card" }, /* @__PURE__ */ React.createElement(Poster, { poster: movie.poster, title: movie.title, size: "xl", className: "title-page-poster" }), /* @__PURE__ */ React.createElement("div", { className: "title-page-info" }, /* @__PURE__ */ React.createElement("h1", { className: "title-page-title" }, movie.title), /* @__PURE__ */ React.createElement("div", { className: "title-page-facts" }, [
+    return /* @__PURE__ */ React.createElement("main", { className: "title-page" }, /* @__PURE__ */ React.createElement("button", { className: "title-page-back", onClick: onHome }, "\u2190 Back to Movirank"), /* @__PURE__ */ React.createElement("article", { className: "title-page-card" }, /* @__PURE__ */ React.createElement(Poster, { poster: movie.poster, title: movie.title, size: "xl", className: "title-page-poster" }), /* @__PURE__ */ React.createElement("div", { className: "title-page-info" }, /* @__PURE__ */ React.createElement("h1", { className: "title-page-title" }, movie.title), /* @__PURE__ */ React.createElement("div", { className: "title-page-facts" }, [
       movie.year,
       movie.genre,
       detail && detail.runtime ? `${detail.runtime}m` : null,
@@ -5193,7 +5193,7 @@
         social.uidFor(sharedName).then((uid) => {
           if (uid) setViewingUid(uid);
           else {
-            showToast(`There's no @${sharedName} on Movi.`, 4e3);
+            showToast(`There's no @${sharedName} on Movirank.`, 4e3);
             handleGoHome();
           }
         }, tellFailed);
@@ -5454,7 +5454,7 @@
     function noteNewcomer(result) {
       if (result.additionalUserInfo && result.additionalUserInfo.isNewUser) localStorage.setItem("movi-undecided-account", result.user.uid);
     }
-    const appleProblem = (e) => e.code === "auth/account-exists-with-different-credential" ? "You already have a Movi account with that email. Sign in the way you did before, then add Apple under Account." : "Couldn't sign in with Apple. Please try again.";
+    const appleProblem = (e) => e.code === "auth/account-exists-with-different-credential" ? "You already have a Movirank account with that email. Sign in the way you did before, then add Apple under Account." : "Couldn't sign in with Apple. Please try again.";
     async function handleAppleSignIn() {
       if (!auth) return;
       let redirecting = false;
@@ -5513,8 +5513,8 @@
         if (["auth/popup-closed-by-user", "auth/cancelled-popup-request"].includes(e.code)) throw new Error("");
         throw new Error(e.code === "auth/popup-blocked" ? "Your browser blocked the Google window. Allow popups for this site and try again." : getAuthErrorMessage(e.code));
       }
-      if (outcome === "not-found") throw new Error("That account isn't on Movi yet. Choose another, or start new.");
-      if (outcome === "in-use") showToast("This Apple Account has been used on Movi since, so you're signed in with it.", 8e3);
+      if (outcome === "not-found") throw new Error("That account isn't on Movirank yet. Choose another, or start new.");
+      if (outcome === "in-use") showToast("This Apple Account has been used on Movirank since, so you're signed in with it.", 8e3);
       return outcome === "joined";
     }
     async function handleAddMethod(kind) {
@@ -5525,7 +5525,7 @@
       } catch (e) {
         if (["auth/popup-closed-by-user", "auth/cancelled-popup-request", "auth/user-cancelled"].includes(e.code)) return false;
         console.error("Couldn't add a way to sign in:", e);
-        throw new Error(["auth/credential-already-in-use", "auth/email-already-in-use"].includes(e.code) ? "That already belongs to another Movi account, so it can't be added to this one." : e.code === "auth/popup-blocked" ? "Your browser blocked the window. Allow popups for this site and try again." : "Couldn't add it. Please try again.");
+        throw new Error(["auth/credential-already-in-use", "auth/email-already-in-use"].includes(e.code) ? "That already belongs to another Movirank account, so it can't be added to this one." : e.code === "auth/popup-blocked" ? "Your browser blocked the window. Allow popups for this site and try again." : "Couldn't add it. Please try again.");
       }
     }
     async function handleSignOut() {
@@ -5997,7 +5997,7 @@
       if (user && viewingUid === user.uid) {
         handleBackFromProfile();
       } else {
-        return /* @__PURE__ */ React.createElement("div", { className: `app-theme ${isTV ? "tv-mode" : ""} ${nightMode ? "night-mode" : ""}` }, /* @__PURE__ */ React.createElement(ThemeToggle, { nightMode, onToggle: toggleNightMode }), /* @__PURE__ */ React.createElement("div", { className: "header" }, /* @__PURE__ */ React.createElement("div", { className: "logo-strip", onClick: handleGoHome }, /* @__PURE__ */ React.createElement("div", { className: "logo-frame" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "3"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" })), /* @__PURE__ */ React.createElement("div", { className: "logo-frame active" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "1"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" })), /* @__PURE__ */ React.createElement("div", { className: "logo-frame" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "2"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" }))), /* @__PURE__ */ React.createElement("div", { className: "logo-wordmark" }, "Movi"), /* @__PURE__ */ React.createElement("div", { className: "logo-tv-sub" }, "Television"), /* @__PURE__ */ React.createElement("p", null, isTV ? "TV show" : "Movie", " rankings")), /* @__PURE__ */ React.createElement(
+        return /* @__PURE__ */ React.createElement("div", { className: `app-theme ${isTV ? "tv-mode" : ""} ${nightMode ? "night-mode" : ""}` }, /* @__PURE__ */ React.createElement(ThemeToggle, { nightMode, onToggle: toggleNightMode }), /* @__PURE__ */ React.createElement("div", { className: "header" }, /* @__PURE__ */ React.createElement("div", { className: "logo-strip", onClick: handleGoHome }, /* @__PURE__ */ React.createElement("div", { className: "logo-frame" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "3"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" })), /* @__PURE__ */ React.createElement("div", { className: "logo-frame active" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "1"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" })), /* @__PURE__ */ React.createElement("div", { className: "logo-frame" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "2"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" }))), /* @__PURE__ */ React.createElement("div", { className: "logo-wordmark" }, "Movirank"), /* @__PURE__ */ React.createElement("div", { className: "logo-tv-sub" }, "Television"), /* @__PURE__ */ React.createElement("p", null, isTV ? "TV show" : "Movie", " rankings")), /* @__PURE__ */ React.createElement(
           AuthBar,
           {
             user,
@@ -6084,7 +6084,7 @@
         ), /* @__PURE__ */ React.createElement("footer", { style: { textAlign: "center", padding: "40px 0 20px", opacity: 0.5 } }, /* @__PURE__ */ React.createElement("div", { style: { color: "var(--text-muted)", fontSize: "12px", marginBottom: "8px" } }, "a website by Axel Hufford \xB7 ", /* @__PURE__ */ React.createElement("a", { href: "https://axelhufford.com", target: "_blank", rel: "noopener noreferrer", style: { color: "var(--text-muted)" } }, "axelhufford.com")), /* @__PURE__ */ React.createElement("a", { href: "https://www.themoviedb.org", target: "_blank", rel: "noopener noreferrer", style: { display: "inline-flex", alignItems: "center", gap: "8px", color: "var(--text-muted)", textDecoration: "none", fontSize: "12px" } }, /* @__PURE__ */ React.createElement("img", { src: "https://www.themoviedb.org/assets/v4/logos/v2/blue_square_1-5bdc75aaebeb75dc7ae79426ddd9be3b2be1e342510f8202baf6bffa71d7f5c4.svg", alt: "TMDB", style: { height: "16px" } }), "Data provided by TMDB")));
       }
     }
-    return /* @__PURE__ */ React.createElement("div", { className: `app-theme ${isTV ? "tv-mode" : ""} ${nightMode ? "night-mode" : ""}` }, /* @__PURE__ */ React.createElement(ThemeToggle, { nightMode, onToggle: toggleNightMode }), /* @__PURE__ */ React.createElement("div", { className: "header" }, /* @__PURE__ */ React.createElement("div", { className: "logo-strip", onClick: handleGoHome }, /* @__PURE__ */ React.createElement("div", { className: "logo-frame" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "3"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" })), /* @__PURE__ */ React.createElement("div", { className: "logo-frame active" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "1"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" })), /* @__PURE__ */ React.createElement("div", { className: "logo-frame" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "2"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" }))), titleRoute ? /* @__PURE__ */ React.createElement("div", { className: "logo-wordmark" }, "Movi") : /* @__PURE__ */ React.createElement("h1", { className: "logo-wordmark" }, "Movi"), /* @__PURE__ */ React.createElement("div", { className: "logo-tv-sub" }, "Television"), /* @__PURE__ */ React.createElement("p", null, "Every ", isTV ? "TV show" : "movie", " ranked, one matchup at a time.")), !titleRoute && /* @__PURE__ */ React.createElement("div", { className: "mode-toggle" }, /* @__PURE__ */ React.createElement("button", { className: `mode-btn ${!isTV ? "active" : ""}`, onClick: () => setMode("movies") }, "Movies"), /* @__PURE__ */ React.createElement("button", { className: `mode-btn ${isTV ? "active" : ""}`, onClick: () => setMode("tv") }, "TV Shows")), /* @__PURE__ */ React.createElement(
+    return /* @__PURE__ */ React.createElement("div", { className: `app-theme ${isTV ? "tv-mode" : ""} ${nightMode ? "night-mode" : ""}` }, /* @__PURE__ */ React.createElement(ThemeToggle, { nightMode, onToggle: toggleNightMode }), /* @__PURE__ */ React.createElement("div", { className: "header" }, /* @__PURE__ */ React.createElement("div", { className: "logo-strip", onClick: handleGoHome }, /* @__PURE__ */ React.createElement("div", { className: "logo-frame" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "3"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" })), /* @__PURE__ */ React.createElement("div", { className: "logo-frame active" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "1"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" })), /* @__PURE__ */ React.createElement("div", { className: "logo-frame" }, /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-top" }), /* @__PURE__ */ React.createElement("span", { className: "frame-num" }, "2"), /* @__PURE__ */ React.createElement("span", { className: "sprocket sprocket-bot" }))), titleRoute ? /* @__PURE__ */ React.createElement("div", { className: "logo-wordmark" }, "Movirank") : /* @__PURE__ */ React.createElement("h1", { className: "logo-wordmark" }, "Movirank"), /* @__PURE__ */ React.createElement("div", { className: "logo-tv-sub" }, "Television"), /* @__PURE__ */ React.createElement("p", null, "Every ", isTV ? "TV show" : "movie", " ranked, one matchup at a time.")), !titleRoute && /* @__PURE__ */ React.createElement("div", { className: "mode-toggle" }, /* @__PURE__ */ React.createElement("button", { className: `mode-btn ${!isTV ? "active" : ""}`, onClick: () => setMode("movies") }, "Movies"), /* @__PURE__ */ React.createElement("button", { className: `mode-btn ${isTV ? "active" : ""}`, onClick: () => setMode("tv") }, "TV Shows")), /* @__PURE__ */ React.createElement(
       AuthBar,
       {
         user,

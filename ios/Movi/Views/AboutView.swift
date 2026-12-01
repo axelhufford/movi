@@ -26,7 +26,7 @@ struct AboutView: View {
         Form {
             Section {
                 VStack(spacing: 14) {
-                    Logo(kind: ranker.kind, size: 44)
+                    Logo(kind: ranker.kind, size: 38)
                     Text("Every movie and TV show ranked, one matchup at a time.").multilineTextAlignment(.center)
                     Text(version).font(.caption).foregroundStyle(.secondary)
                 }

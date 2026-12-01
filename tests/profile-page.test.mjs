@@ -20,7 +20,7 @@ test("a profile link has its own preview and still runs the app", async () => {
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("X-Robots-Tag"), "noindex");
   assert.equal(res.headers.get("ETag"), null);
-  assert.match(html, /<meta property="og:title" content="@axel on Movi" \/>/);
+  assert.match(html, /<meta property="og:title" content="@axel on Movirank" \/>/);
   assert.match(html, /href="https:\/\/movirank\.com\/u\/axel"/);
   assert.match(html, /<script src="\/app\.js\?v=\w+">/);
 });

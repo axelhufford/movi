@@ -362,7 +362,7 @@ struct InviteView: View {
                         .accessibilityLabel("QR code for your link")
                 }
                 Text(link.absoluteString.replacingOccurrences(of: "https://", with: "")).font(.headline).textSelection(.enabled)
-                ShareLink(item: link, message: Text("Follow me on Movi: @\(person.username)")) {
+                ShareLink(item: link, message: Text("Follow me on Movirank: @\(person.username)")) {
                     Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large)

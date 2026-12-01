@@ -144,7 +144,7 @@ struct ShareCardView: View {
     private func save() async -> String? {
         guard let data = card?.image.jpegData(compressionQuality: 0.92) else { return nil }
         do { return try await PhotoSaver.save(data) } catch PhotoSaver.Problem.notAllowed {
-            say("Allow Movi to add photos in Settings")
+            say("Allow Movirank to add photos in Settings")
         } catch {
             say("Couldn't save the image")
         }

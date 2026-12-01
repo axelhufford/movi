@@ -39,7 +39,7 @@ test("a movie's page has its own preview and still runs the app", async () => {
   assert.equal(res.headers.get("etag"), null);
   assert.equal(res.headers.get("Referrer-Policy"), "strict-origin");
   for (const s of [
-    "<title>Fight Club (1999) · Movi</title>",
+    "<title>Fight Club (1999) · Movirank</title>",
     '<link rel="canonical" href="https://movirank.com/movie/550" />',
     '<meta property="og:title" content="Fight Club (1999)" />',
     '<meta property="og:image" content="https://image.tmdb.org/t/p/w500/abc.jpg" />',
@@ -68,7 +68,7 @@ test("a show uses its own fields", async () => {
   tmdb(200, { id: 1396, name: "Breaking Bad", first_air_date: "2008-01-20", created_by: [{ name: "Vince Gilligan" }], genres: [] });
   const html = await (await get("/tv/1396")).text();
   assert.ok(html.includes('content="video.tv_show"') && html.includes("Created by Vince Gilligan") && html.includes('"@type":"TVSeries"'));
-  assert.ok(html.includes('og-image.png')); // no poster: Movi's own picture
+  assert.ok(html.includes('og-image.png')); // no poster: Movirank's own picture
 });
 
 test("nothing from TMDB can break out of the page", () => {
@@ -86,7 +86,7 @@ test("nothing from TMDB can break out of the page", () => {
 test("odd characters and missing facts read cleanly", () => {
   const t = titleFrom({ id: 1, title: "Amélie & Co: 千と千尋", release_date: "" }, "movie");
   const html = renderTitlePage(HOME, t, "/movie/1");
-  assert.ok(html.includes("<title>Amélie &amp; Co: 千と千尋 · Movi</title>"));
+  assert.ok(html.includes("<title>Amélie &amp; Co: 千と千尋 · Movirank</title>"));
   assert.ok(!/undefined|null\)|\(\)/.test(html.match(/<main class="static-about">[\s\S]*?<\/main>/)[0]));
   assert.deepEqual(Object.keys(jsonLd(t)).includes("datePublished"), false);
 });

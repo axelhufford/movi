@@ -137,7 +137,7 @@ private struct MainToolbar<Switcher: View>: ViewModifier {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Account", systemImage: accountIcon) { showAccount = true }
                 }
-                ToolbarItem(placement: .principal) { Logo(kind: ranker.kind) }
+                ToolbarItem(placement: .principal) { Logo(kind: ranker.kind, size: 25) }
             }
             .toolbarBackground(theme.background, for: .navigationBar)
             .sheet(isPresented: $showAccount) { AccountView() }

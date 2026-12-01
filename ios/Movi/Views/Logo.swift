@@ -14,13 +14,13 @@ struct Logo: View {
                 frame("1", theme, isActive: true).scaleEffect(1.14).zIndex(1)
                 frame("2", theme)
             }
-            Text("Movi")
+            Text("Movirank")
                 .font(.system(size: size, weight: .black, design: .serif)).tracking(-size * 0.034)
                 .foregroundStyle(theme.text)
         }
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Movi")
+        .accessibilityLabel("Movirank")
     }
 
     /// TV frames have rounded corners, like little screens.

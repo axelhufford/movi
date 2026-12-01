@@ -38,7 +38,13 @@ struct UsernameView: View {
                 } footer: {
                     Text(username == typed || username.isEmpty ? status : "@\(username): \(status)").foregroundStyle(check == .available && usernameProblem(username) == nil ? .green : .secondary)
                 }
-                Section("Name") { TextField("Name", text: $name).textContentType(.name) }
+                Section {
+                    TextField("Name", text: $name).textContentType(.name)
+                } header: {
+                    Text("Name")
+                } footer: {
+                    Text("Others see your name, username and photo. By saving you agree to [Movirank’s rules](https://movirank.com/support#rules): no harassment, hateful or sexual content, or pretending to be someone else. Accounts that break them are removed.")
+                }
                 if current == nil {
                     Section {
                         Picker("Who can see your rankings?", selection: Binding { choice ?? store.library.isPrivate } set: { choice = $0 }) {

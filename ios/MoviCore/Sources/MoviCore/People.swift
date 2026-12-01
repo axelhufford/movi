@@ -28,6 +28,13 @@ public func hasBlockedWord(_ text: String) -> Bool {
     }
 }
 
+/// A title as other people see it. Anyone can type in a title of their own on the
+/// website, so those go through the same filter as names.
+public func shownToOthers(_ title: Title) -> Title {
+    guard case .custom = title.id, hasBlockedWord(title.title) else { return title }
+    return Title(id: title.id, title: "Hidden title")
+}
+
 /// What can be in a username, and so in a link to a profile.
 public func isUsername(_ name: String) -> Bool {
     (3...20).contains(name.unicodeScalars.count) && name.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "_" }
