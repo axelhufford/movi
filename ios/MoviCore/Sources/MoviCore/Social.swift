@@ -9,9 +9,11 @@ public struct Person: Hashable, Sendable, Identifiable {
     public var isPrivate: Bool
     public var movieCount: Int
     public var tvShowCount: Int
+    /// Favorites to match people on, as in `CardFields`.
+    public var top: [String]
     public var id: String { uid }
 
-    public init(uid: String, username: String = "", displayName: String, photo: URL? = nil, isPrivate: Bool = false, movieCount: Int = 0, tvShowCount: Int = 0) {
+    public init(uid: String, username: String = "", displayName: String, photo: URL? = nil, isPrivate: Bool = false, movieCount: Int = 0, tvShowCount: Int = 0, top: [String] = []) {
         self.uid = uid
         self.username = username
         self.displayName = displayName
@@ -19,6 +21,7 @@ public struct Person: Hashable, Sendable, Identifiable {
         self.isPrivate = isPrivate
         self.movieCount = movieCount
         self.tvShowCount = tvShowCount
+        self.top = top
     }
 }
 
@@ -91,10 +94,11 @@ public struct StoredPerson: Decodable, Sendable {
     let username, displayName, photoURL: String?
     let isPrivate: Bool?
     let movieCount, tvShowCount: Int?
+    let top: [String]?
 
     public func person(uid: String) -> Person {
         Person(uid: uid, username: username ?? "", displayName: displayName ?? "Someone", photo: safePhoto(photoURL),
-               isPrivate: isPrivate ?? false, movieCount: movieCount ?? 0, tvShowCount: tvShowCount ?? 0)
+               isPrivate: isPrivate ?? false, movieCount: movieCount ?? 0, tvShowCount: tvShowCount ?? 0, top: top ?? [])
     }
 }
 

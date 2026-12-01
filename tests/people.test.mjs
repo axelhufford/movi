@@ -79,3 +79,10 @@ test("names match the fixtures the iPhone app is held to", () => {
     assert.deepEqual(suggestUsernames(c.text), c.suggestions);
   }
 });
+
+test("suggestions match the fixtures the iPhone app is held to", () => {
+  for (const c of JSON.parse(readFileSync(new URL("../shared/fixtures/suggestions.json", import.meta.url)))) {
+    assert.deepEqual(friendsOfFriends(c.connections, c.me, new Set(c.following), new Set(c.hidden)), c.friends);
+    assert.deepEqual(similarTaste(c.mine, c.cards, c.me, new Set(c.following), new Set(c.hidden)).map(({ uid, shared }) => ({ uid, shared })), c.taste);
+  }
+});

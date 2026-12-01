@@ -25,6 +25,13 @@ final class Social {
     /// Lists of the people followed, for comparing with yours. Nil until loaded.
     private(set) var rankings: [String: Rankings]?
 
+    struct Suggestions: Equatable {
+        var friends: [FriendSuggestion] = []
+        var taste: [TasteSuggestion] = []
+    }
+    /// Nil until loaded. Kept for the visit, so following someone doesn't reshuffle it.
+    private(set) var suggestions: Suggestions?
+
     @ObservationIgnored private let backend: (any SocialBackend)?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var stopWatching: (@MainActor () -> Void)?
@@ -105,6 +112,7 @@ final class Social {
         posts = nil
         feedFailed = false
         rankings = nil
+        suggestions = nil
         state = .signedOut
     }
 
@@ -277,6 +285,43 @@ final class Social {
         let missing = uids.filter { people[$0] == nil }.sorted(), mine = generation
         guard !missing.isEmpty, let backend, let found = try? await backend.people(missing) else { return }
         remember(found, for: mine)
+    }
+
+    /// Friends of friends, and people with favorites in common.
+    func loadSuggestions(_ library: Library, force: Bool = false) async {
+        guard state == .ready, let uid, let backend, force || suggestions == nil else { return }
+        let mine = generation, known = following.union(requested), hidden = connections.blocked
+        let asked = following.sorted().prefix(15).map { friend in (friend, Task { try await backend.follows(of: friend, .following) ?? [] }) }
+        var pairs: [(follower: String, followee: String)] = []
+        for (friend, answer) in asked { pairs += (try? await answer.value ?? [])?.map { (friend, $0) } ?? [] }
+        let friends = Array(friendsOfFriends(pairs, me: uid, following: known, hidden: hidden).prefix(24))
+        await load(Set(friends.map(\.uid) + friends.flatMap(\.via)))
+        let top = CardFields(library).top
+        // Too few to go on.
+        let sharing = top.count < 3 ? [] : (try? await backend.sharing(top, limit: 60)) ?? []
+        guard mine == generation else { return }
+        remember(sharing)
+        suggestions = Suggestions(
+            friends: Array(friends.filter { people[$0.uid]?.isPrivate == false }.prefix(12)),
+            taste: Array(similarTaste(top, sharing, me: uid, following: known, hidden: hidden).prefix(12)))
+    }
+
+    // MARK: Blocking and reporting
+
+    func block(_ person: Person) async -> String {
+        let ending = [Follow(follower: uid ?? "", followee: person.uid)].filter { _ in following.contains(person.uid) || requested.contains(person.uid) }
+            + [Follow(follower: person.uid, followee: uid ?? "")].filter { _ in connections.followers[person.uid] != nil || connections.requests[person.uid] != nil }
+        return await attempt { me, backend in try await backend.block(me, person.uid, ending: ending) } ?? "Blocked \(person.displayName)"
+    }
+
+    func unblock(_ person: Person) async -> String {
+        await attempt { me, backend in try await backend.unblock(me, person.uid) } ?? "Unblocked \(person.displayName)"
+    }
+
+    /// Nil when it was sent.
+    func report(_ person: Person, _ reason: ReportReason, details: String) async -> String? {
+        let details = String(details.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500))
+        return await attempt { me, backend in try await backend.report(me, person.uid, reason, details: details) }
     }
 
     // MARK: New followers

@@ -13,15 +13,19 @@ struct FollowButton: View {
     var body: some View {
         let isFollowing = social.following.contains(person.uid), isRequested = social.requested.contains(person.uid)
         let isBlocked = social.connections.blocked.contains(person.uid)
-        if person.uid != social.uid, social.state == .ready, !isBlocked {
+        let isOn = isFollowing || isRequested || isBlocked
+        if person.uid != social.uid, social.state == .ready {
             Button {
-                if isFollowing && person.isPrivate { isLeaving = true } else { act(isFollowing || isRequested) }
+                if isBlocked { act { await social.unblock(person) } }
+                else if isFollowing && person.isPrivate { isLeaving = true }
+                else if isOn { act { await social.unfollow(person) } }
+                else { act { await social.follow(person) } }
             } label: {
-                Text(isFollowing ? "Following" : isRequested ? "Requested" : social.connections.followers[person.uid] != nil ? "Follow back" : person.isPrivate ? "Request" : "Follow")
+                Text(isBlocked ? "Unblock" : isFollowing ? "Following" : isRequested ? "Requested" : social.connections.followers[person.uid] != nil ? "Follow back" : person.isPrivate ? "Request" : "Follow")
                     .font(.subheadline.bold())
-                    .foregroundStyle(isFollowing || isRequested ? theme.text : .white)
+                    .foregroundStyle(isOn ? theme.text : .white)
                     .padding(.horizontal, 14).padding(.vertical, 7)
-                    .background(isFollowing || isRequested ? AnyShapeStyle(.quaternary) : AnyShapeStyle(theme.accent), in: .capsule)
+                    .background(isOn ? AnyShapeStyle(.quaternary) : AnyShapeStyle(theme.accent), in: .capsule)
                     .contentShape(.capsule)
             }
             .buttonStyle(.plain)
@@ -29,20 +33,19 @@ struct FollowButton: View {
             .opacity(isBusy ? 0.5 : 1)
             .accessibilityHint(person.displayName)
             .confirmationDialog("Unfollow \(person.displayName)?", isPresented: $isLeaving, titleVisibility: .visible) {
-                Button("Unfollow", role: .destructive) { act(true) }
+                Button("Unfollow", role: .destructive) { act { await social.unfollow(person) } }
             } message: {
                 Text("You'd need to ask again to see their rankings.")
             }
         }
     }
 
-    private func act(_ isEnding: Bool) {
+    private func act(_ action: @escaping () async -> String?) {
         isBusy = true
         // Or the keyboard covers what is said.
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         Task {
-            let said = isEnding ? await social.unfollow(person) : await social.follow(person)
-            if let said { withAnimation { ranker.notice = said } }
+            if let said = await action() { withAnimation { ranker.notice = said } }
             isBusy = false
         }
     }
@@ -52,6 +55,7 @@ struct FollowButton: View {
 struct PersonRow<Trailing: View>: View {
     let person: Person
     let theme: Theme
+    var note: String?
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
@@ -62,13 +66,14 @@ struct PersonRow<Trailing: View>: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(person.displayName)\(person.isPrivate ? Text(" \(Image(systemName: "lock.fill"))").font(.caption) : Text(""))").font(.headline)
                         Text("@\(person.username)").font(.caption).foregroundStyle(theme.muted)
+                        if let note { Text(note).font(.caption).foregroundStyle(theme.muted) }
                     }
                     Spacer(minLength: 0)
                 }
                 .contentShape(.rect)
             }
             .navigationLinkIndicatorVisibility(.hidden)
-            .accessibilityLabel("\(person.displayName), @\(person.username)\(person.isPrivate ? ", private account" : "")")
+            .accessibilityLabel("\(person.displayName), @\(person.username)\(person.isPrivate ? ", private account" : "")\(note.map { ", \($0)" } ?? "")")
             trailing
         }
         .listRowBackground(theme.surface)
@@ -120,10 +125,11 @@ struct NewConnections: View {
     }
 }
 
-/// Search by name or username, and invite.
+/// Search by name or username, invite, and people you may know.
 struct FindPeople: View {
     let theme: Theme
     @Environment(Social.self) private var social
+    @Environment(LibraryStore.self) private var store
     @State private var text = ""
     @State private var found: [Person]?
     @State private var failed = false
@@ -149,10 +155,18 @@ struct FindPeople: View {
             } else {
                 Button { isInviting = true } label: { Label("Invite friends", systemImage: "qrcode").foregroundStyle(theme.accentText) }
                     .listRowBackground(theme.surface)
+                if let suggestions = social.suggestions {
+                    section("Friends of friends", suggestions.friends.map { ($0.uid, mutual($0.via)) })
+                    section("Similar taste", suggestions.taste.map { ($0.uid, "\($0.shared) shared \($0.shared == 1 ? "favorite" : "favorites")") })
+                } else {
+                    ProgressView().frame(maxWidth: .infinity).listRowBackground(theme.background).listRowSeparator(.hidden)
+                }
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .refreshable { await social.loadSuggestions(store.library, force: true) }
+        .task { await social.loadSuggestions(store.library) }
         .scrollDismissesKeyboard(.interactively)
         .sheet(isPresented: $isInviting) { if let me = social.me { InviteView(person: me) } }
         .task(id: text) {
@@ -170,6 +184,113 @@ struct FindPeople: View {
                 failed = true
             }
         }
+    }
+
+    @ViewBuilder private func section(_ title: String, _ found: [(uid: String, note: String)]) -> some View {
+        let visible = found.compactMap { item in social.people[item.uid].map { (person: $0, note: item.note) } }
+            .filter { !social.connections.blocked.contains($0.person.uid) }
+        if !visible.isEmpty {
+            Text(title).font(.system(.headline, design: .serif, weight: .bold)).accessibilityAddTraits(.isHeader)
+                .listRowBackground(theme.background).listRowSeparator(.hidden)
+            ForEach(visible, id: \.person.uid) { item in
+                PersonRow(person: item.person, theme: theme, note: item.note) { FollowButton(person: item.person, theme: theme) }
+            }
+        }
+    }
+
+    private func mutual(_ via: [String]) -> String {
+        let names = via.compactMap { social.people[$0]?.displayName }.sorted()
+        return switch names.count {
+        case 0: ""
+        case 1: "Followed by \(names[0])"
+        case 2: "Followed by \(names[0]) and \(names[1])"
+        default: "Followed by \(names[0]) and \(names.count - 1) others"
+        }
+    }
+}
+
+/// People you've blocked.
+struct BlockedView: View {
+    @Environment(Social.self) private var social
+    @State private var problem: String?
+    @State private var busy: Set<String> = []
+
+    var body: some View {
+        let blocked = social.connections.blocked
+        List {
+            Section {
+                ForEach(blocked.compactMap { social.people[$0] }.sorted { $0.displayName < $1.displayName }) { person in
+                    HStack(spacing: 12) {
+                        Avatar(name: person.displayName, photo: person.photo)
+                        VStack(alignment: .leading) {
+                            Text(person.displayName)
+                            Text("@\(person.username)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Unblock") {
+                            busy.insert(person.uid)
+                            Task {
+                                let said = await social.unblock(person)
+                                problem = social.connections.blocked.contains(person.uid) ? said : nil
+                                busy.remove(person.uid)
+                            }
+                        }
+                        .buttonStyle(.bordered).disabled(busy.contains(person.uid))
+                    }
+                }
+                if blocked.isEmpty { Text("You haven't blocked anyone.").foregroundStyle(.secondary) }
+                if let problem { Text(problem).foregroundStyle(.red) }
+            } footer: {
+                Text("They can't follow you or see your rankings while signed in, and aren't told.")
+            }
+        }
+        .navigationTitle("Blocked people")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: blocked) { await social.load(blocked) }
+    }
+}
+
+/// Tells Movi about an account.
+struct ReportView: View {
+    let person: Person
+    let onSent: () -> Void
+    @Environment(Social.self) private var social
+    @Environment(\.dismiss) private var dismiss
+    @State private var reason = ReportReason.name
+    @State private var details = ""
+    @State private var problem: String?
+    @State private var isBusy = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("What's wrong?") {
+                    Picker("What's wrong?", selection: $reason) { ForEach(ReportReason.allCases) { Text($0.text).tag($0) } }
+                        .pickerStyle(.inline).labelsHidden()
+                }
+                Section("Anything else? (optional)") { TextField("Details", text: $details, axis: .vertical).lineLimit(3...8) }
+                if let problem { Section { Text(problem).foregroundStyle(.red) } }
+                Section {} footer: { Text("They aren't told. You can also block them.") }
+            }
+            .disabled(isBusy)
+            .navigationTitle("Report \(person.displayName)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send") {
+                        isBusy = true
+                        Task {
+                            problem = await social.report(person, reason, details: details)
+                            isBusy = false
+                            if problem == nil { dismiss(); onSent() }
+                        }
+                    }
+                    .disabled(isBusy)
+                }
+            }
+        }
+        .interactiveDismissDisabled(isBusy)
     }
 }
 

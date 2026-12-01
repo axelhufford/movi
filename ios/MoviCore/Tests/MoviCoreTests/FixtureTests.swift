@@ -109,3 +109,19 @@ func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
         #expect(suggestUsernames(c.text, taken: Set(c.suggestions.prefix(2)), count: 4) == c.untaken, "\(c.text)")
     }
 }
+
+@Test func suggestionsMatch() throws {
+    struct Connection: Decodable { let follower, followee: String }
+    struct Card: Decodable { let uid: String, isPrivate: Bool, top: [String] }
+    struct Friend: Decodable { let uid: String, via: [String] }
+    struct Taste: Decodable { let uid: String, shared: Int }
+    struct Case: Decodable { let me: String, following, hidden: [String], connections: [Connection], mine: [String], cards: [Card], friends: [Friend], taste: [Taste] }
+    let cases = try fixture("suggestions", as: [Case].self)
+    #expect(cases.count >= 50)
+    for c in cases {
+        let people = c.cards.map { Person(uid: $0.uid, displayName: "", isPrivate: $0.isPrivate, top: $0.top) }
+        #expect(friendsOfFriends(c.connections.map { ($0.follower, $0.followee) }, me: c.me, following: Set(c.following), hidden: Set(c.hidden))
+            == c.friends.map { FriendSuggestion(uid: $0.uid, via: $0.via) })
+        #expect(similarTaste(c.mine, people, me: c.me, following: Set(c.following), hidden: Set(c.hidden)) == c.taste.map { TasteSuggestion(uid: $0.uid, shared: $0.shared) })
+    }
+}
