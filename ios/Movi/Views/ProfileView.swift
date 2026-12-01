@@ -12,18 +12,32 @@ struct ProfileView: View {
     @State private var kind: MediaKind?
     /// Nil while loading or hidden.
     @State private var open: FollowList?
-    @State private var isRemoving = false
+    @State private var asking: Question?
+    @State private var isReporting = false
+
+    private enum Question { case block, remove }
+    private var isBlocked: Bool { social.connections.blocked.contains(uid) }
+
     @State private var counts: [FollowSide: Int] = [:]
 
     private var isMe: Bool { uid == social.uid }
 
+    private func say(_ action: @escaping () async -> String) {
+        Task {
+            let said = await action()
+            withAnimation { ranker.notice = said }
+        }
+    }
+
     var body: some View {
         let kind = kind ?? ranker.kind, theme = Theme.of(kind)
         // Your own lists are the ones on this phone.
-        let rankings = isMe ? Rankings(movies: store.library.movies, tvShows: store.library.tvShows) : profile?.rankings
+        let rankings = isMe ? Rankings(store.library) : profile?.rankings
         List {
             if let person = profile?.person ?? social.people[uid] { header(person, rankings, theme).listRowBackground(theme.background).listRowSeparator(.hidden) }
-            if let rankings {
+            if isBlocked {
+                ContentUnavailableView("You blocked this person", systemImage: "hand.raised").listRowBackground(theme.background).listRowSeparator(.hidden)
+            } else if let rankings {
                 Picker("List", selection: Binding { kind } set: { self.kind = $0 }) {
                     Text("Movies (\(rankings.movies.count))").tag(MediaKind.movies)
                     Text("TV Shows (\(rankings.tvShows.count))").tag(MediaKind.tv)
@@ -58,22 +72,31 @@ struct ProfileView: View {
         .noticeBar()
         .navigationDestination(item: $open) { FollowListView(list: $0) }
         .toolbar {
-            if !isMe, social.connections.followers[uid] != nil {
+            if !isMe, social.state == .ready, let person = social.people[uid] {
                 Menu("More", systemImage: "ellipsis") {
-                    Button("Remove follower", systemImage: "person.badge.minus", role: .destructive) { isRemoving = true }
+                    if social.connections.followers[uid] != nil {
+                        Button("Remove follower", systemImage: "person.badge.minus") { asking = .remove }
+                    }
+                    if isBlocked {
+                        Button("Unblock", systemImage: "hand.raised.slash") { say { await social.unblock(person) } }
+                    } else {
+                        Button("Block", systemImage: "hand.raised", role: .destructive) { asking = .block }
+                    }
+                    Button("Report", systemImage: "flag", role: .destructive) { isReporting = true }
+                }
+                .confirmationDialog(asking == .block ? "Block \(person.displayName)?" : "Remove this follower?",
+                                    isPresented: Binding { asking != nil } set: { if !$0 { asking = nil } }, titleVisibility: .visible, presenting: asking) { asked in
+                    switch asked {
+                    case .block: Button("Block", role: .destructive) { say { await social.block(person) } }
+                    case .remove: Button("Remove", role: .destructive) { say { await social.removeFollower(person) } }
+                    }
+                } message: { asked in
+                    Text(asked == .block ? "You'll stop following each other, and they won't be told." : "They won't be told.")
                 }
             }
         }
-        .confirmationDialog("Remove this follower?", isPresented: $isRemoving, titleVisibility: .visible) {
-            Button("Remove", role: .destructive) {
-                guard let person = social.people[uid] else { return }
-                Task {
-                    let said = await social.removeFollower(person)
-                    withAnimation { ranker.notice = said }
-                }
-            }
-        } message: {
-            Text("They won't be told.")
+        .sheet(isPresented: $isReporting) {
+            if let person = social.people[uid] { ReportView(person: person) { withAnimation { ranker.notice = "Thanks. We'll take a look." } } }
         }
         // A private account's lists open the moment a request is approved, and close
         // again on unfollowing.
@@ -101,7 +124,7 @@ struct ProfileView: View {
                 count(.following, "following")
             }
             .font(.subheadline).padding(.vertical, 2)
-            if !isMe, let rankings, let score = Social.match(store.library, rankings) {
+            if !isMe, !isBlocked, let rankings, let score = Social.match(store.library, rankings) {
                 HStack(spacing: 4) {
                     MatchBadge(score: score, theme: theme)
                     Text("match").font(.subheadline).foregroundStyle(theme.muted).accessibilityHidden(true)

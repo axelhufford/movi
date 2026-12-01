@@ -6,7 +6,7 @@ import { getScore } from "../src/core/score.mjs";
 import { createSession, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
-import { cardFields, cleanUsername, displayNameProblem, hasBlockedWord, suggestUsernames, usernameProblem } from "../src/core/people.mjs";
+import { cardFields, cleanUsername, displayNameProblem, friendsOfFriends, hasBlockedWord, similarTaste, suggestUsernames, usernameProblem } from "../src/core/people.mjs";
 
 const OUT = new URL("../shared/fixtures/", import.meta.url);
 mkdirSync(OUT, { recursive: true });
@@ -151,3 +151,18 @@ const typed = ["", " ", "a", "ab", "abc", "axel", "Axel Hufford", "@Axel", "@@ax
   "Scunthorpe", "Dickens", "$hit", "h!tler", "kkk", "kkkk", "b!tch", "Niger River", "Bo", "A Very Long Name That Goes On And On", "line\nbreak", "tab\tname", "nb\u00a0space", "\u0130stanbul", "\ufb01lm", "\u212aelvin", "stra\u00dfe", "12345", "0_0", "moviefan"];
 write("people", typed.map(text => ({ text, clean: cleanUsername(text), blocked: hasBlockedWord(text), username: usernameProblem(text), displayName: displayNameProblem(text),
   suggestions: suggestUsernames(text), untaken: suggestUsernames(text, new Set(suggestUsernames(text).slice(0, 2)), 4) })));
+
+const suggestions = [];
+for (let n = 0; n < 60; n++) {
+  const people = Array.from({ length: 2 + int(12) }, (_, i) => "p" + String(i).padStart(2, "0"));
+  const some = amount => people.filter(() => rand() < amount);
+  const me = people[0], following = some(0.3), hidden = some(0.1);
+  const connections = [];
+  following.forEach(follower => people.forEach(followee => { if (follower !== followee && rand() < 0.4) connections.push({ follower, followee }); }));
+  const top = () => shuffled(Array.from({ length: 40 }, (_, i) => (i % 3 ? "m" : "t") + i)).slice(0, int(41));
+  const mine = top(), cards = people.map(uid => ({ uid, isPrivate: rand() < 0.15, top: top() }));
+  suggestions.push({ me, following, hidden, connections, mine, cards,
+    friends: friendsOfFriends(connections, me, new Set(following), new Set(hidden)).map(s => ({ uid: s.uid, via: s.via })),
+    taste: similarTaste(mine, cards, me, new Set(following), new Set(hidden)).map(s => ({ uid: s.uid, shared: s.shared })) });
+}
+write("suggestions", suggestions);

@@ -26,11 +26,34 @@ import MoviCore
     /// account. Says whether it made the profile. Throws `SocialError.taken`.
     func claim(_ username: String, for uid: String, name: String, photo: String?, isPrivate: Bool) async throws -> Bool
     func rename(_ uid: String, _ name: String) async throws
+    /// Blocks someone, and ends any follow or request between the two.
+    func block(_ me: String, _ uid: String, ending: [Follow]) async throws
+    func unblock(_ me: String, _ uid: String) async throws
+    func report(_ me: String, _ uid: String, _ reason: ReportReason, details: String) async throws
+    /// Public people with any of these favorites.
+    func sharing(_ top: [String], limit: Int) async throws -> [Person]
     /// Who may see older posts follows the account's privacy.
     func matchPosts(of uid: String, isPrivate: Bool) async throws
 }
 
 nonisolated enum FollowSide: Hashable, Sendable { case followers, following }
+nonisolated struct Follow: Equatable, Sendable { let follower, followee: String }
+
+/// What the rules accept.
+nonisolated enum ReportReason: String, CaseIterable, Identifiable, Sendable {
+    case name, photo, titles, harassment, other
+    var id: Self { self }
+    var text: String {
+        switch self {
+        case .name: "Their name or username"
+        case .photo: "Their photo"
+        case .titles: "Titles they added"
+        case .harassment: "Harassment"
+        case .other: "Something else"
+        }
+    }
+}
+
 nonisolated enum SocialError: Error { case taken, refused }
 
 /// Who the signed-in account is connected to.
@@ -46,6 +69,20 @@ nonisolated struct Connections: Equatable, Sendable {
 nonisolated struct Rankings: Equatable, Sendable {
     var movies: [Title] = []
     var tvShows: [Title] = []
+    var watchlistCount = 0
+    var tvWatchlistCount = 0
+
+    init(movies: [Title] = [], tvShows: [Title] = []) {
+        self.movies = movies
+        self.tvShows = tvShows
+    }
+
+    init(_ library: Library) {
+        movies = library.movies
+        tvShows = library.tvShows
+        watchlistCount = library.watchlist.count
+        tvWatchlistCount = library.tvWatchlist.count
+    }
 }
 
 /// Mirrors src/social.mjs. The rules decide what is allowed; this only asks. Always
@@ -126,7 +163,7 @@ final class FirestoreSocial: SocialBackend {
     nonisolated func rankings(_ uid: String) async throws -> Rankings? {
         do {
             let found = try await Self.db.collection("profiles").document(uid).getDocument(source: .server)
-            return try FirestoreBackend.read(found).map { Rankings(movies: $0.library.movies, tvShows: $0.library.tvShows) }
+            return try FirestoreBackend.read(found).map { Rankings($0.library) }
         } catch where Self.isRefusal(error) {
             return nil
         }
@@ -153,6 +190,11 @@ final class FirestoreSocial: SocialBackend {
         return Array(try await (byUsername + byName).filter { seen.insert($0.uid).inserted }.prefix(limit))
     }
 
+    nonisolated func sharing(_ top: [String], limit: Int) async throws -> [Person] {
+        try await Self.cards(Self.db.collection("users").whereField("isPrivate", isEqualTo: false)
+            .whereField("top", arrayContainsAny: Array(top.prefix(30))).limit(to: limit))
+    }
+
     // MARK: Writing
 
     /// A change to one document. Sent as a transaction: those fail without a
@@ -163,6 +205,9 @@ final class FirestoreSocial: SocialBackend {
         case endFollow(String, String)
         case visibility(String, String)
         case rename(String, String)
+        case block(String, String)
+        case unblock(String, String)
+        case report(String, String, String, String)
     }
 
     private nonisolated static func send(_ changes: [Change]) async throws {
@@ -180,6 +225,13 @@ final class FirestoreSocial: SocialBackend {
                     transaction.updateData(["visibility": visibility], forDocument: db.collection("activity").document(post))
                 case .rename(let uid, let name):
                     transaction.updateData(["displayName": name, "nameLower": name.lowercased()], forDocument: db.collection("users").document(uid))
+                case .block(let me, let uid):
+                    transaction.setData(["blocker": me, "blocked": uid, "createdAt": FieldValue.serverTimestamp()], forDocument: db.collection("blocks").document("\(me)_\(uid)"))
+                case .unblock(let me, let uid):
+                    transaction.deleteDocument(db.collection("blocks").document("\(me)_\(uid)"))
+                case .report(let me, let uid, let reason, let details):
+                    transaction.setData(["reporter": me, "reported": uid, "reason": reason, "details": details, "createdAt": FieldValue.serverTimestamp()],
+                                        forDocument: db.collection("reports").document())
                 }
             }
             return true
@@ -228,6 +280,16 @@ final class FirestoreSocial: SocialBackend {
     }
 
     nonisolated func rename(_ uid: String, _ name: String) async throws { try await Self.send([.rename(uid, name)]) }
+
+    nonisolated func block(_ me: String, _ uid: String, ending: [Follow]) async throws {
+        try await Self.send([.block(me, uid)] + ending.map { .endFollow($0.follower, $0.followee) })
+    }
+
+    nonisolated func unblock(_ me: String, _ uid: String) async throws { try await Self.send([.unblock(me, uid)]) }
+
+    nonisolated func report(_ me: String, _ uid: String, _ reason: ReportReason, details: String) async throws {
+        try await Self.send([.report(me, uid, reason.rawValue, details)])
+    }
 
     nonisolated func matchPosts(of uid: String, isPrivate: Bool) async throws {
         while true {

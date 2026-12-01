@@ -65,6 +65,10 @@ struct AccountView: View {
             if let me = social.me {
                 Button("Edit profile", systemImage: "at") { sheet = .username }
                 Button("Invite friends", systemImage: "qrcode") { sheet = .invite }
+                NavigationLink { BlockedView() } label: {
+                    let blocked = social.connections.blocked.count
+                    Label("Blocked people\(blocked == 0 ? "" : " (\(blocked))")", systemImage: "hand.raised")
+                }
                 Toggle(isOn: Binding { store.library.isPrivate } set: { $0 ? store.setPrivate(true) : (isGoingPublic = true) }) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Private account")

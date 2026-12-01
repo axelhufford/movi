@@ -212,19 +212,42 @@ struct TitleMenu: View {
 private struct FollowingList: View {
     let theme: Theme
     let find: () -> Void
-    @Environment(Social.self) private var social
+    @Environment(Social.self) var social
     @Environment(LibraryStore.self) private var store
+    @State private var awards: Awards?
+    @State var trophy: Awards.Trophy?
+    @State private var opened: Opened?
+
+    private struct Opened: Hashable { let uid: String }
+    private struct Entrants: Equatable { let rankings: [String: Rankings]?, mine: Rankings }
 
     var body: some View {
         let library = store.library
         let scores = (social.rankings ?? [:]).compactMapValues { Social.match(library, $0) }
         let people = social.following.compactMap { social.people[$0] }
             .sorted { (scores[$0.uid] ?? -1, $1.displayName, $1.uid) > (scores[$1.uid] ?? -1, $0.displayName, $0.uid) }
-        List(people) { person in
-            PersonRow(person: person, theme: theme) {
-                if let score = scores[person.uid] { MatchBadge(score: score, theme: theme) }
+        List {
+            if let awards, !awards.trophies.isEmpty, !people.isEmpty { shelf(awards.trophies) }
+            ForEach(people) { person in
+                PersonRow(person: person, theme: theme, note: awards?.badges[person.uid].map { "\($0.emoji) \($0.label)" }) {
+                    if let score = scores[person.uid] { MatchBadge(score: score, theme: theme) }
+                }
             }
         }
+        .task(id: Entrants(rankings: social.rankings, mine: Rankings(library))) {
+            guard let uid = social.uid, let others = social.rankings else { return }
+            let found = await Awards.among(others, me: uid, Rankings(library))
+            if !Task.isCancelled { awards = found }
+        }
+        .alert(trophy.map { "\($0.emoji) \($0.name)" } ?? "", isPresented: Binding { trophy != nil } set: { if !$0 { trophy = nil } }, presenting: trophy) { trophy in
+            ForEach(trophy.winners, id: \.self) { uid in
+                if let person = social.people[uid] { Button("See \(person.displayName)") { opened = Opened(uid: uid) } }
+            }
+            Button("Close", role: .cancel) {}
+        } message: { trophy in
+            Text("\(trophy.about). \(trophy.detail).")
+        }
+        .navigationDestination(item: $opened) { ProfileView(uid: $0.uid) }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .refreshable { await social.loadFollowing(force: true) }
@@ -240,6 +263,43 @@ private struct FollowingList: View {
             }
         }
         .task(id: social.following) { await social.loadFollowing() }
+    }
+}
+
+private extension FollowingList {
+    @ViewBuilder func shelf(_ trophies: [Awards.Trophy]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("🏆 Awards among people you follow").font(.system(.headline, design: .serif, weight: .bold)).accessibilityAddTraits(.isHeader).padding(.horizontal)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 10) {
+                    ForEach(trophies) { trophy in
+                        let winners = trophy.winners.compactMap { social.people[$0] }
+                        Button { self.trophy = trophy } label: {
+                            VStack(spacing: 6) {
+                                Text(trophy.emoji).font(.largeTitle)
+                                Text(trophy.name).font(.caption.bold())
+                                HStack(spacing: -6) { ForEach(winners) { Avatar(name: $0.displayName, photo: $0.photo, size: 24) } }
+                                Text(winners.map { winners.count > 1 ? $0.displayName.split(separator: " ").first.map(String.init) ?? "" : $0.displayName }.joined(separator: " & "))
+                                    .font(.caption)
+                                Text(trophy.detail).font(.caption2).foregroundStyle(theme.muted)
+                            }
+                            .lineLimit(2, reservesSpace: false).multilineTextAlignment(.center)
+                            .padding(10)
+                            .frame(width: 124)
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .background(theme.surface, in: .rect(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(trophy.name), \(winners.map(\.displayName).joined(separator: " and ")), \(trophy.detail)")
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal)
+            }
+        }
+        .padding(.vertical, 8)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(theme.background).listRowSeparator(.hidden)
     }
 }
 

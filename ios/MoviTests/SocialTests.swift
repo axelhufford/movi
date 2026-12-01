@@ -34,7 +34,8 @@ private final class FakeCloud: SocialBackend {
         return found
     }
     func rankings(_ uid: String) async throws -> Rankings? { lists[uid] }
-    func follows(of uid: String, _ side: FollowSide) async throws -> [String]? { refused.contains(uid) ? nil : ["ann"] }
+    var followedBy: [String: [String]] = [:]
+    func follows(of uid: String, _ side: FollowSide) async throws -> [String]? { refused.contains(uid) ? nil : followedBy[uid] ?? [] }
     func search(_ text: String, limit: Int) async throws -> [Person] {
         if isDown { throw URLError(.notConnectedToInternet) }
         sent.append("search \(text)")
@@ -58,6 +59,13 @@ private final class FakeCloud: SocialBackend {
         return !hasProfile
     }
     func rename(_ uid: String, _ name: String) async throws { try send("rename \(name)") }
+    func block(_ me: String, _ uid: String, ending: [Follow]) async throws { try send("block \(uid) \(ending.map { "\($0.follower)>\($0.followee)" }.joined(separator: " "))") }
+    func unblock(_ me: String, _ uid: String) async throws { try send("unblock \(uid)") }
+    func report(_ me: String, _ uid: String, _ reason: ReportReason, details: String) async throws { try send("report \(uid) \(reason.rawValue) \(details)") }
+    func sharing(_ top: [String], limit: Int) async throws -> [Person] {
+        try send("sharing \(top.count)")
+        return cards.values.filter { !$0.isPrivate }.sorted { $0.uid < $1.uid }
+    }
     func matchPosts(of uid: String, isPrivate: Bool) async throws { try send("posts \(isPrivate ? "followers" : "public")") }
 }
 
@@ -335,5 +343,76 @@ struct SocialTests {
         #expect(store.library.isPrivate)
         store.setPrivate(false)
         #expect(store.library == before)
+    }
+
+    // MARK: Blocking, reporting and suggestions
+
+    @Test func blockingEndsOnlyTheFollowsThereAre() async {
+        let social = await signedIn(following: ["ann": true, "pat": false])
+        cloud.watching["me"]?(connected(["ann": true, "pat": false], followers: ["ann": .now], requests: ["cat": .now]))
+        #expect(await social.block(person("ann")) == "Blocked ann")
+        _ = await social.block(person("pat"))
+        _ = await social.block(person("cat"))
+        _ = await social.block(person("eve"))
+        #expect(cloud.sent == ["block ann me>ann ann>me", "block pat me>pat", "block cat cat>me", "block eve "])
+        #expect(await social.unblock(person("ann")) == "Unblocked ann")
+        cloud.isDown = true
+        #expect(await social.block(person("ann")).hasPrefix("That didn't work"))
+    }
+
+    @Test func reportsAreTrimmedToWhatTheRulesTake() async {
+        let social = await signedIn(following: [:])
+        #expect(await social.report(person("ann"), .photo, details: "  rude \n") == nil)
+        #expect(await social.report(person("ann"), .other, details: String(repeating: "x", count: 900)) == nil)
+        #expect(cloud.sent == ["report ann photo rude", "report ann other " + String(repeating: "x", count: 500)])
+        cloud.isDown = true
+        #expect(await social.report(person("ann"), .name, details: "") != nil)
+    }
+
+    @Test func suggestsFriendsOfFriendsAndSharedTaste() async {
+        let social = await signedIn(following: ["ann": true])
+        cloud.followedBy = ["ann": ["me", "cat", "pat", "dan", "gone"]]
+        cloud.cards["dan"] = Person(uid: "dan", displayName: "dan", top: ["m1", "m2"])
+        cloud.watching["me"]?(connected(["ann": true], blocked: ["cat"]))
+        var library = Library()
+        library.movies = (1...5).map { Title(id: .tmdb($0)) }
+        await social.loadSuggestions(library)
+        // Not me, people I follow, blocked, private, or people with no card.
+        #expect(social.suggestions?.friends.map(\.uid) == ["dan"])
+        #expect(social.suggestions?.taste.map { [$0.uid, String($0.shared)] } == [["dan", "2"]])
+        // Following someone doesn't reshuffle them.
+        let before = cloud.sent.count
+        cloud.watching["me"]?(connected(["ann": true, "dan": true]))
+        await social.loadSuggestions(library)
+        #expect(cloud.sent.count == before)
+        social.signOut()
+        #expect(social.suggestions == nil)
+    }
+
+    @Test func tooFewRankingsAskForNoTaste() async {
+        let social = await signedIn(following: [:])
+        await social.loadSuggestions(Library())
+        #expect(social.suggestions == Social.Suggestions())
+        #expect(cloud.sent.isEmpty)
+    }
+
+    @Test func awardsComeFromTheWebsitesCode() async {
+        func lists(_ from: Int, _ count: Int, _ genre: String) -> Rankings {
+            Rankings(movies: (from..<from + count).map { Title(id: .tmdb($0), title: "T\($0)", year: "1994", genre: genre, rating: 7) })
+        }
+        var mine = lists(1, 20, "Horror")
+        mine.watchlistCount = 3
+        // Titles can hold anything someone types.
+        mine.movies[0].title = "\"); throw 1; (\" ‘é’ \u{2028}"
+        let awards = await Awards.among(["ann": lists(5, 12, "Comedy")], me: "me", mine)
+        #expect(awards?.trophies.first { $0.name == "Film Buff" }?.winners == ["me"])
+        #expect(awards?.trophies.first { $0.name == "Comedy King" }?.winners == ["ann"])
+        #expect(awards?.trophies.first { $0.name == "Taste Twins" }?.winners.count == 2)
+        #expect(awards?.trophies.allSatisfy { !$0.about.isEmpty } == true)
+        #expect(Set((awards?.badges ?? [:]).keys) == ["me", "ann"])
+        #expect(await Awards.among([:], me: "me", mine)?.trophies.isEmpty == true)
+        // A tie goes to the other person, as on the website.
+        let same = lists(1, 12, "Drama")
+        #expect(await Awards.among(["zed": same], me: "me", same)?.trophies.first?.winners == ["zed"])
     }
 }
