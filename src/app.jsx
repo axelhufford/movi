@@ -5,6 +5,8 @@
     import { mergeLists } from "./core/merge.mjs";
     import { createSync, rebaseList } from "./core/sync.mjs";
     import { createCloud } from "./cloud.mjs";
+    import { createSocial } from "./social.mjs";
+    import { AccountModal, AdminPanel, FeedTab, InviteModal, ProfileHeader, UsernameModal, profileLink, useSocial } from "./social-ui.jsx";
 
     const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -118,6 +120,13 @@
       if (movieId && /^\d+$/.test(movieId)) return { id: Number(movieId), isTV: false };
       if (tvId && /^\d+$/.test(tvId)) return { id: Number(tvId), isTV: true };
       return null;
+    }
+
+    // Someone's profile is at /u/<username> (or /?user=, as 404.html forwards it).
+    function readUserRoute() {
+      var path = window.location.pathname.match(/^\/u\/@?([A-Za-z0-9_]{3,20})\/?$/);
+      var name = path ? path[1] : new URLSearchParams(window.location.search).get("user");
+      return name && /^[A-Za-z0-9_]{3,20}$/.test(name) ? name.toLowerCase() : null;
     }
 
     function titlePath(id, isTV) {
@@ -778,23 +787,29 @@
 
     var _lastActivityWrite = 0;
 
+    const social = db && createSocial({ db, firebase });
+    // This account's card, once it has one. Saves keep it up to date.
+    let myCard = null;
+
     const cloud = db && createCloud({
       db, firebase,
+      hasCard: uid => !!myCard && myCard.uid === uid,
       identity: () => ({
-        displayName: (auth.currentUser && auth.currentUser.displayName) || "Anonymous",
+        displayName: (myCard && myCard.displayName) || (auth.currentUser && auth.currentUser.displayName) || "Anonymous",
         photoURL: (auth.currentUser && auth.currentUser.photoURL) || null,
       }),
     });
 
     // Announces what the user just did on this device (see edits in sync.mjs).
     function writeActivity(user, { edits, library, created }) {
-      if (!user || library.isPrivate) return;
+      if (!user) return;
       // Throttle activity writes: max once per 30s (client-side tracking)
       if (Date.now() - _lastActivityWrite < 30000) return;
       const event = fields => writeActivityEvent({
         uid: user.uid,
-        displayName: user.displayName || "Anonymous",
+        displayName: (myCard && myCard.displayName) || user.displayName || "Anonymous",
         photoURL: user.photoURL || null,
+        visibility: library.isPrivate ? "followers" : "public",
         timestamp: firebase.firestore.FieldValue.serverTimestamp(),
         movie: null, rank: null, count: null,
         ...fields,
@@ -816,24 +831,6 @@
       if (ranked(library.movies, edits.added.movies)) return;
       if (ranked(library.tvShows, edits.added.tvShows, { isTV: true })) return;
       if (edits.top10.tvShows) event({ type: "top10", isTV: true });
-    }
-
-    async function loadActivityFeed(limit) {
-      if (!db) return [];
-      try {
-        var snap = await db.collection("activity")
-          .orderBy("timestamp", "desc")
-          .limit(limit || 20)
-          .get();
-        return snap.docs.map(function(d) {
-          var data = d.data();
-          data._id = d.id;
-          return data;
-        });
-      } catch (e) {
-        console.error("Failed to load activity feed:", e);
-        return [];
-      }
     }
 
     // Resolves to null only when the profile really doesn't exist; a failed
@@ -890,29 +887,13 @@
       }
     }
 
-    async function loadCommunityProfiles() {
-      if (!db) return [];
+    // Admin only: the rules let nobody else list every profile.
+    async function loadAllProfiles() {
       try {
-        const snap = await db.collection("profiles")
-          .orderBy("updatedAt", "desc")
-          .limit(50)
-          .get();
-        const all = snap.docs.map(d => ({ uid: d.id, ...d.data() }))
-          .filter(p => (p.movieCount || 0) > 0 || (p.tvShowCount || 0) > 0);
-        // Deduplicate by displayName — keep the one with the most rankings (likely the real account)
-        const byName = new Map();
-        all.forEach(p => {
-          const name = (p.displayName || "").toLowerCase().trim();
-          const existing = byName.get(name);
-          const total = (p.movieCount || 0) + (p.tvShowCount || 0);
-          const existingTotal = existing ? (existing.movieCount || 0) + (existing.tvShowCount || 0) : 0;
-          if (!existing || total > existingTotal) {
-            byName.set(name, p);
-          }
-        });
-        return Array.from(byName.values());
+        const snap = await db.collection("profiles").orderBy("updatedAt", "desc").limit(200).get();
+        return snap.docs.map(d => ({ uid: d.id, ...d.data() }));
       } catch (e) {
-        console.error("Failed to load community:", e);
+        console.error("Failed to load profiles:", e);
         return [];
       }
     }
@@ -2066,80 +2047,6 @@
       return months + "mo ago";
     }
 
-    function ActivityFeed({ onMovieClick }) {
-      const [events, setEvents] = useState([]);
-      const [expanded, setExpanded] = useState(false);
-      const [loading, setLoading] = useState(true);
-
-      useEffect(function() {
-        loadActivityFeed(20).then(function(feed) {
-          setEvents(feed);
-          setLoading(false);
-        });
-      }, []);
-
-      if (loading || events.length === 0) return null;
-
-      var visible = expanded ? events : events.slice(0, 5);
-
-      function renderEvent(ev) {
-        var text = "";
-        var label = ev.isTV ? "TV show" : "movie";
-        if (ev.type === "ranked" && ev.movie) {
-          text = React.createElement("span", null,
-            React.createElement("strong", null, ev.displayName),
-            " ranked ",
-            React.createElement("strong", null, ev.movie.title),
-            " at #" + ev.rank + (ev.isTV ? " (TV)" : "")
-          );
-        } else if (ev.type === "top10") {
-          text = React.createElement("span", null,
-            React.createElement("strong", null, ev.displayName),
-            "\u2019s top 10 " + (ev.isTV ? "TV shows" : "movies") + " changed"
-          );
-        } else if (ev.type === "milestone") {
-          text = React.createElement("span", null,
-            "\uD83C\uDF89 ",
-            React.createElement("strong", null, ev.displayName),
-            " ranked their " + ev.count + (ev.count === 1 ? "st" : ev.count === 2 ? "nd" : ev.count === 3 ? "rd" : "th") + " " + label + "!"
-          );
-        } else if (ev.type === "joined") {
-          text = React.createElement("span", null,
-            React.createElement("strong", null, ev.displayName),
-            " joined MOVI!"
-          );
-        }
-
-        var clickable = ev.type === "ranked" && ev.movie && !!onMovieClick;
-        return React.createElement("div", {
-            key: ev._id,
-            className: "activity-item" + (clickable ? " clickable" : ""),
-            onClick: clickable ? function() { onMovieClick(ev.movie, !!ev.isTV); } : undefined,
-            title: clickable ? "See where you ranked " + ev.movie.title : undefined
-          },
-          ev.photoURL
-            ? React.createElement("img", { src: ev.photoURL, className: "activity-avatar", referrerPolicy: "no-referrer" })
-            : React.createElement("div", { className: "activity-avatar-ph" }, (ev.displayName || "?")[0]),
-          React.createElement("div", { className: "activity-text" }, text),
-          ev.type === "ranked" && ev.movie && ev.movie.poster
-            ? React.createElement("img", { src: "https://image.tmdb.org/t/p/w92" + ev.movie.poster, className: "activity-poster" })
-            : null,
-          React.createElement("div", { className: "activity-time" }, timeAgo(ev.timestamp))
-        );
-      }
-
-      return React.createElement("div", { className: "activity-feed" },
-        React.createElement("div", { className: "activity-feed-title" }, "Recent Activity"),
-        visible.map(renderEvent),
-        !expanded && events.length > 5
-          ? React.createElement("button", { className: "activity-more", onClick: function() { setExpanded(true); } }, "Show more")
-          : null,
-        expanded && events.length > 5
-          ? React.createElement("button", { className: "activity-more", onClick: function() { setExpanded(false); } }, "Show less")
-          : null
-      );
-    }
-
     function computeTrophies(allProfiles) {
       if (!allProfiles || allProfiles.length < 2) return [];
       var trophies = [];
@@ -2747,7 +2654,7 @@
       return result;
     }
 
-    function TrophyShelf({ trophies, onViewProfile }) {
+    function TrophyShelf({ title, trophies, onViewProfile }) {
       const [selected, setSelected] = useState(null);
       if (!trophies || trophies.length === 0) return null;
 
@@ -2759,7 +2666,7 @@
       }
 
       return React.createElement("div", null,
-        React.createElement("div", { className: "trophy-section-title" }, "\uD83C\uDFC6 Community Awards"),
+        React.createElement("div", { className: "trophy-section-title" }, "\uD83C\uDFC6 " + title),
         selected !== null && trophies[selected] ? React.createElement("div", { className: "trophy-explainer" },
           React.createElement("button", { className: "trophy-explainer-close", onClick: function() { setSelected(null); } }, "\u00d7"),
           React.createElement("strong", null, trophies[selected].emoji + " " + trophies[selected].name),
@@ -2798,226 +2705,56 @@
       );
     }
 
-    function CommunityView({ onViewProfile, currentUid, currentDisplayName, currentPhotoURL, isAdmin, myMovies, myTv, onMovieClick }) {
-      const [profiles, setProfiles] = useState([]);
-      const [me, setMe] = useState(null);
-      const [trophies, setTrophies] = useState([]);
-      const [badges, setBadges] = useState(new Map());
-      const [loading, setLoading] = useState(true);
-      const [showExplainer, setShowExplainer] = useState(false);
-      const [badgeModal, setBadgeModal] = useState(null);
-
-      useEffect(() => {
-        loadCommunityProfiles().then(p => {
-          // Compute trophies using all non-private profiles (including current user).
-          // Private users opted out of sharing rankings, so their data shouldn't
-          // surface through awards like "Hottest Take: #1 <title>".
-          setTrophies(computeTrophies(p.filter(pr => !pr.isPrivate)));
-
-          // Split out current user
-          let mine = currentUid ? p.find(pr => pr.uid === currentUid) : null;
-          if (!mine && currentUid && ((myMovies && myMovies.length > 0) || (myTv && myTv.length > 0))) {
-            mine = {
-              uid: currentUid,
-              displayName: currentDisplayName || "You",
-              photoURL: currentPhotoURL || null,
-              movies: myMovies || [],
-              tvShows: myTv || [],
-              movieCount: (myMovies || []).length,
-              tvShowCount: (myTv || []).length
-            };
-          }
-          setMe(mine || null);
-
-          // Compute unique personal badges across everyone (including synthesized me if not in list)
-          const allForBadges = mine && !p.find(pr => pr.uid === currentUid) ? [...p, mine] : p;
-          setBadges(computePersonalBadges(allForBadges));
-
-          let filtered = p.filter(pr => pr.uid !== currentUid);
-          // Compute compatibility scores and sort
-          const hasMyRankings = (myMovies && myMovies.length > 0) || (myTv && myTv.length > 0);
-          if (hasMyRankings) {
-            filtered = filtered.map(pr => ({
-              ...pr,
-              compatibility: computeCompatibility(myMovies || [], myTv || [], pr.movies || [], pr.tvShows || [])
-            }));
-            filtered.sort((a, b) => {
-              if (a.compatibility !== null && b.compatibility !== null) return b.compatibility - a.compatibility;
-              if (a.compatibility !== null) return -1;
-              if (b.compatibility !== null) return 1;
-              return 0;
-            });
-          }
-          setProfiles(filtered);
-          setLoading(false);
-        });
-      }, [currentUid, currentDisplayName, currentPhotoURL, myMovies, myTv]);
-
-      function renderCard(p, opts) {
-        opts = opts || {};
-        const isYou = !!opts.isYou;
-        const badge = badges.get(p.uid);
-        return (
-          <div key={p.uid} className={"community-card" + (isYou ? " community-card-you" : "")} onClick={() => onViewProfile(p.uid)}>
-            {p.photoURL
-              ? <img src={p.photoURL} alt="" className="community-card-avatar" referrerPolicy="no-referrer" />
-              : <div className="community-card-avatar-ph">{(p.displayName || "?")[0]}</div>
-            }
-            <div className="community-card-info">
-              <div className="community-card-name-row">
-                <span className="community-card-name">{p.displayName || "Anonymous"}{isAdmin && p.isPrivate ? " \uD83D\uDD12" : ""}</span>
-                {isYou && <span className="community-you-tag">You</span>}
-              </div>
-              <div className="community-card-meta">
-                {(p.movieCount || 0) > 0 && `${p.movieCount} movies`}
-                {(p.movieCount || 0) > 0 && (p.tvShowCount || 0) > 0 && " \u00B7 "}
-                {(p.tvShowCount || 0) > 0 && `${p.tvShowCount} shows`}
-                {(p.movieCount || 0) === 0 && (p.tvShowCount || 0) === 0 && "No rankings yet"}
-                {" ranked"}
-              </div>
-              {badge && (
-                <div className="personal-badge" title={badge.tooltip}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setBadgeModal({ ...badge, ownerName: p.displayName || "Anonymous", isYou: isYou });
-                  }}>
-                  <span className="personal-badge-emoji">{badge.emoji}</span>
-                  <span className="personal-badge-label">{badge.label}</span>
-                </div>
-              )}
-              {p.movies && p.movies.length > 0 && (!p.isPrivate || isAdmin || isYou) && (
-                <div className="community-card-top">
-                  {p.movies.slice(0, 5).map(m => (
-                    <Poster key={m.id} poster={m.poster} title={m.title}
-                      style={{ width: 28, height: 42, borderRadius: 4 }} />
-                  ))}
-                </div>
-              )}
-            </div>
-            {!isYou && p.compatibility !== undefined && p.compatibility !== null && (
-              <div className={`compatibility-badge ${p.compatibility >= 70 ? "compatibility-high" : p.compatibility >= 40 ? "compatibility-mid" : "compatibility-low"}`}
-                onClick={(e) => { e.stopPropagation(); setShowExplainer(prev => !prev); }}>
-                {p.compatibility}%
-              </div>
-            )}
-            {!isYou && p.compatibility === null && (myMovies && myMovies.length > 0 || myTv && myTv.length > 0) && (
-              <div className="compatibility-badge compatibility-low"
-                onClick={(e) => { e.stopPropagation(); setShowExplainer(prev => !prev); }}>—</div>
-            )}
-            <div className="community-card-arrow">&#x203A;</div>
-            {!isYou && isAdmin && (
-              <button className="community-delete-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (confirm(`Delete ${p.displayName || "this user"}'s profile?`)) {
-                    deleteProfile(p.uid).then(() => {
-                      setProfiles(prev => prev.filter(pr => pr.uid !== p.uid));
-                    });
-                  }
-                }}
-                title="Delete profile">&#x1F5D1;</button>
-            )}
-          </div>
-        );
-      }
-
-      if (!FIREBASE_READY) {
-        return (
-          <div className="community-section">
-            <div className="community-empty">
-              <p style={{ fontSize: "2rem", marginBottom: 10 }}>&#x1F465;</p>
-              <p>Set up Firebase to see other users' rankings.</p>
-              <p style={{ fontSize: "0.8rem", marginTop: 8 }}>See firebase-config.js for instructions.</p>
-            </div>
-          </div>
-        );
-      }
-
-      if (loading) {
-        return (
-          <div className="community-section" style={{ textAlign: "center", padding: 40 }}>
-            <div className="spinner"></div>
-            <p style={{ color: "var(--text-muted)", marginTop: 12, fontSize: "0.85rem" }}>Loading community...</p>
-          </div>
-        );
-      }
-
-      if (profiles.length === 0 && !me) {
-        return (
-          <div className="community-section">
-            <div className="community-empty">
-              <p style={{ fontSize: "2rem", marginBottom: 10 }}>&#x1F465;</p>
-              <p>No other users yet. Share your link with friends!</p>
-            </div>
-          </div>
-        );
-      }
-
-      return (
-        <div className="community-section">
-          {showExplainer && (
-            <div className="compat-explainer">
-              <button className="compat-explainer-close" onClick={() => setShowExplainer(false)}>&times;</button>
-              Compatibility % is based on how many movies you have in common and how similarly you ranked them. Higher % = more similar taste!
-            </div>
-          )}
-          <TrophyShelf trophies={trophies} onViewProfile={onViewProfile} />
-          <ActivityFeed onMovieClick={onMovieClick} />
-          {me && (
-            <div className="community-you-block">
-              <div className="community-section-label">Your Profile</div>
-              {renderCard(me, { isYou: true })}
-            </div>
-          )}
-          {profiles.length > 0 && (
-            <>
-              {me && <div className="community-section-label">Community</div>}
-              <div className="community-list">
-                {profiles.map(p => renderCard(p))}
-              </div>
-            </>
-          )}
-          {badgeModal && (
-            <div className="badge-modal-backdrop" onClick={() => setBadgeModal(null)}>
-              <div className="badge-modal" onClick={(e) => e.stopPropagation()}>
-                <button className="badge-modal-close" onClick={() => setBadgeModal(null)}>&times;</button>
-                <div className="badge-modal-emoji">{badgeModal.emoji}</div>
-                <div className="badge-modal-label">{badgeModal.label}</div>
-                <div className="badge-modal-who">{badgeModal.isYou ? "Your trophy" : badgeModal.ownerName + "'s trophy"}</div>
-                <div className="badge-modal-tooltip">{badgeModal.tooltip}</div>
-                <button className="badge-modal-action" onClick={() => setBadgeModal(null)}>Got it</button>
-              </div>
-            </div>
-          )}
-        </div>
-      );
-    }
-
     // ─── Profile View (viewing someone else's rankings) ─────────
-    function ProfileView({ uid, onBack, onAddMovie, onBookmark, rankedIds, tvRankedIds, watchlistIds, tvWatchlistIds, defaultTab, isAdmin, onTabChange, onMovieClick }) {
+    function ProfileView({ uid, onBack, onAddMovie, onBookmark, rankedIds, tvRankedIds, watchlistIds, tvWatchlistIds, defaultTab, isAdmin, onTabChange, onMovieClick, ctx, myMovies, myTv, onToast }) {
       const [profile, setProfile] = useState(null);
+      const [card, setCard] = useState(null);
       const [loading, setLoading] = useState(true);
       const [profileTab, setProfileTab] = useState(defaultTab || "movies");
       const [editedMovies, setEditedMovies] = useState(null);
       const [editedTv, setEditedTv] = useState(null);
       const [saving, setSaving] = useState(false);
 
+      // A private account's lists open up the moment a request is approved, and
+      // close again on unfollowing.
+      const connected = ctx.connections.following.has(uid);
       useEffect(() => {
-        loadProfile(uid).then(p => {
+        let on = true;
+        Promise.all([
+          social.visibleProfiles([uid]).then(list => list[0] || null),
+          social.getCards([uid], { fresh: true }).then(m => m.get(uid) || null).catch(() => null),
+        ]).then(([p, c]) => {
+          if (!on) return;
           setProfile(p);
-          if (p) {
-            setEditedMovies(p.movies || []);
-            setEditedTv(p.tvShows || []);
-          }
+          setCard(c);
+          setEditedMovies(p ? p.movies || [] : null);
+          setEditedTv(p ? p.tvShows || [] : null);
           setLoading(false);
         });
-      }, [uid]);
+        return () => { on = false; };
+      }, [uid, connected]);
 
       if (loading) {
         return (
           <div style={{ textAlign: "center", padding: 60 }}>
             <div className="spinner"></div>
             <p style={{ color: "var(--text-muted)", marginTop: 12 }}>Loading rankings...</p>
+          </div>
+        );
+      }
+
+      if (!profile && card) {
+        return (
+          <div className="profile-banner">
+            {card.photoURL
+              ? <img src={card.photoURL} alt="" className="profile-avatar" referrerPolicy="no-referrer" />
+              : <div className="profile-avatar-ph">{card.displayName[0]}</div>}
+            <div className="profile-name">{card.displayName}</div>
+            <ProfileHeader person={card} ctx={ctx} onToast={onToast} />
+            <p className="profile-locked">{card.isPrivate
+              ? (ctx.connections.requested.has(uid) ? "Your request is waiting for approval." : "\uD83D\uDD12 This account is private. Follow to see their rankings.")
+              : "These rankings aren't available."}</p>
+            <button className="profile-back" onClick={onBack}>&#x2190; Back</button>
           </div>
         );
       }
@@ -3091,7 +2828,9 @@
               ? <img src={profile.photoURL} alt="" className="profile-avatar" referrerPolicy="no-referrer" />
               : <div className="profile-avatar-ph">{(profile.displayName || "?")[0]}</div>
             }
-            <div className="profile-name">{profile.displayName || "Anonymous"}</div>
+            <div className="profile-name">{(card && card.displayName) || profile.displayName || "Anonymous"}</div>
+            {card && <ProfileHeader person={card} ctx={ctx} onToast={onToast}
+              score={ctx.uid && ctx.uid !== uid ? computeCompatibility(myMovies, myTv, movieList, tvList) : null} />}
             {isAdmin && <div style={{color:"var(--gold)",fontSize:"0.75rem",fontWeight:600,marginBottom:4}}>ADMIN MODE{profile.isPrivate ? " \uD83D\uDD12 Private" : ""}</div>}
             <div className="profile-count">
               {movieList.length > 0 && `${movieList.length} movies`}
@@ -3122,12 +2861,6 @@
               rankedIds={activeIds} watchlistIds={activeWlIds}
               onMovieClick={onMovieClick}
               itemLabel={profileTab === "tv" ? "TV show" : "movie"} />
-          ) : profile.isPrivate ? (
-            <div style={{textAlign:"center",padding:"60px 20px",color:"var(--text-muted)"}}>
-              <div style={{fontSize:"2.5rem",marginBottom:12}}>{"\uD83D\uDD12"}</div>
-              <div style={{fontSize:"1rem",fontWeight:600,marginBottom:6}}>Rankings are private</div>
-              <div style={{fontSize:"0.8rem"}}>This user has chosen to keep their rankings hidden.</div>
-            </div>
           ) : (
             <RankedList list={activeList} readOnly={true}
               onAddMovie={(movie) => onAddMovie(movie, profileTab === "tv" ? "tv" : "movies")}
@@ -3141,7 +2874,7 @@
     }
 
     // ─── Auth Bar ───────────────────────────────────────────────
-    function AuthBar({ user, syncStatus, onRestore, onSignIn, onSignOut, authLoading, authMode, setAuthMode,
+    function AuthBar({ user, card, syncStatus, onAccount, onRestore, onSignIn, onSignOut, authLoading, authMode, setAuthMode,
       authEmail, setAuthEmail, authPassword, setAuthPassword, authDisplayName, setAuthDisplayName,
       authError, onEmailSignIn, onEmailSignUp }) {
       if (!FIREBASE_READY) return null;
@@ -3221,9 +2954,9 @@
               ? <img src={user.photoURL} alt="" className="auth-avatar" referrerPolicy="no-referrer" />
               : <div className="auth-avatar-placeholder">{(user.displayName || "?")[0]}</div>
             }
-            <span className="auth-name">{user.displayName}</span>
+            <span className="auth-name">{card ? card.displayName : user.displayName}{card && <small className="person-username"> @{card.username}</small>}</span>
           </div>
-          <button className="auth-btn auth-btn-signout" onClick={onRestore}>Backups</button>
+          <button className="auth-btn auth-btn-signout" onClick={card ? onAccount : onRestore}>{card ? "Account" : "Backups"}</button>
           <button className="auth-btn auth-btn-signout" onClick={onSignOut}>Sign Out</button>
         </div>
       );
@@ -3949,6 +3682,16 @@
       const [authError, setAuthError] = useState("");
       const [tab, setTab] = useState("rank"); // "rank", "community"
       const [viewingUid, setViewingUid] = useState(null);
+      const [showAccount, setShowAccount] = useState(false);
+      const [showInvite, setShowInvite] = useState(false);
+      const [pickUsername, setPickUsername] = useState(null); // null, or why
+      const account = useSocial(social, user);
+      myCard = account.card || null;
+      const { connections } = account;
+      // What this device had seen of new followers, as of this visit.
+      const seenKey = user ? "movi-seen-follows-" + user.uid : null;
+      const [seenAt, setSeenAt] = useState(Infinity);
+      const [countedAt, setCountedAt] = useState(0);
       const [statsOpen, setStatsOpen] = useState(false);
       const [syncStatus, setSyncStatus] = useState("synced");
       const syncHandlers = useRef({});
@@ -3980,6 +3723,54 @@
         const keep = new Set(kept.map(m => m.id));
         return list.filter(m => !keep.has(m.id)).map(m => m.id);
       };
+
+      const tellFailed = e => { console.error(e); showToast("That didn't work. Check your connection and try again."); };
+      const act = {
+        follow: p => social.follow(user.uid, p.uid).then(s => showToast(s === "active" ? `Following ${p.displayName}` : `Asked to follow ${p.displayName}`), tellFailed),
+        unfollow: p => social.unfollow(user.uid, p.uid).catch(tellFailed),
+        approve: p => social.approve(user.uid, p.uid).then(() => showToast(`${p.displayName} now follows you`), tellFailed),
+        removeFollower: (p, declined) => social.removeFollower(user.uid, p.uid).then(() => showToast(declined ? "Request declined" : `${p.displayName} no longer follows you`), tellFailed),
+        block: p => social.block(user.uid, p.uid, connections).then(() => showToast(`Blocked ${p.displayName}`), tellFailed),
+        unblock: p => social.unblock(user.uid, p.uid).then(() => showToast(`Unblocked ${p.displayName}`), tellFailed),
+      };
+      const needUsername = () => {
+        if (account.card) return false;
+        if (account.card === null) setPickUsername("Pick a username so people know who's following them.");
+        return true;
+      };
+      const ctx = { social, uid: account.uid, connections, act, needUsername, onSignIn: () => { handleGoHome(); setAuthMode("signin"); }, onViewProfile: handleViewProfile };
+
+      useEffect(() => {
+        if (!seenKey) return;
+        let at = 0;
+        try { at = Number(localStorage.getItem(seenKey)) || 0; } catch { /* private window */ }
+        // A first visit has nothing "new": everyone is.
+        setSeenAt(at || Date.now());
+        if (!at) try { localStorage.setItem(seenKey, String(Date.now())); } catch { /* private window */ }
+      }, [seenKey]);
+      const newFollowers = [...connections.followers.values()].filter(at => at > Math.max(seenAt, countedAt)).length;
+      const feedCount = connections.requests.size + newFollowers;
+
+      // Ask a new account for a username, once per visit
+      useEffect(() => {
+        if (account.card !== null || !user || syncStatus !== "synced") return;
+        try { if (sessionStorage.getItem("movi-username-later")) return; } catch { /* private window */ }
+        setPickUsername("");
+      }, [account.card, user, syncStatus]);
+
+      // Once saved: the card matches the lists, older posts match the privacy
+      // setting, and going public lets waiting requests in.
+      const settledRef = useRef("");
+      useEffect(() => {
+        if (!user || !account.card || !connections.ready || syncStatus !== "synced" || sync.pending()) return;
+        const key = user.uid + isPrivate;
+        const library = { movies: rankedList, tvShows: tvRankedList };
+        social.refreshCard(account.card, library, isPrivate).then(changed => { if (changed) account.reloadCard(); }, e => console.error("Card not updated:", e));
+        if (settledRef.current === key) return;
+        settledRef.current = key;
+        social.matchPostsToPrivacy(user.uid, isPrivate).catch(e => { settledRef.current = ""; console.error("Older posts not updated:", e); });
+        if (!isPrivate && connections.requests.size) social.approveAll(user.uid, [...connections.requests.keys()]).catch(e => console.error(e));
+      }, [user, account.card, connections.ready, syncStatus, isPrivate]);
 
       const isTV = mode === "tv";
       const activeList = isTV ? tvRankedList : rankedList;
@@ -4058,6 +3849,13 @@
         const sharedUid = params.get("u");
         if (sharedUid && FIREBASE_READY) {
           setViewingUid(sharedUid);
+        }
+        const sharedName = readUserRoute();
+        if (sharedName && FIREBASE_READY) {
+          social.uidFor(sharedName).then(uid => {
+            if (uid) setViewingUid(uid);
+            else { showToast(`There's no @${sharedName} on Movi.`, 4000); handleGoHome(); }
+          }, tellFailed);
         }
         if (params.get("type") === "tv") setMode("tv");
       }, []);
@@ -4363,8 +4161,8 @@
           showToast("Sign in to share your rankings!");
           return;
         }
-        let url = SHARE_SITE_URL + "/?u=" + user.uid;
-        if (isTV) url += "&type=tv";
+        let url = account.card ? profileLink(account.card) : SHARE_SITE_URL + "/?u=" + user.uid;
+        if (isTV) url += (account.card ? "?" : "&") + "type=tv";
         navigator.clipboard.writeText(url).then(() => {
           showToast("Share link copied to clipboard!");
         }).catch(() => {
@@ -4586,8 +4384,8 @@
       function handleBackFromProfile() {
         setViewingUid(null);
         const url = new URL(window.location);
-        url.searchParams.delete("u");
-        url.searchParams.delete("type");
+        if (url.pathname.startsWith("/u/")) url.pathname = "/";
+        ["u", "user", "type"].forEach(k => url.searchParams.delete(k));
         window.history.replaceState({}, "", url);
       }
 
@@ -4597,10 +4395,42 @@
         setTab("rank");
         const url = new URL(window.location);
         url.pathname = "/";
-        url.searchParams.delete("u");
-        url.searchParams.delete("type");
+        ["u", "user", "type"].forEach(k => url.searchParams.delete(k));
         window.history.replaceState({}, "", url);
       }
+
+      // New followers stay listed for this visit; the count clears once seen.
+      function openFeed() {
+        setTab("community");
+        if (!seenKey) return;
+        setCountedAt(Date.now());
+        try { localStorage.setItem(seenKey, String(Date.now())); } catch { /* private window */ }
+      }
+
+      const socialModals = user && <>
+        {pickUsername !== null && account.card === null && (
+          <UsernameModal ctx={ctx} user={user} library={{ movies: rankedList, tvShows: tvRankedList }} isPrivate={isPrivate} reason={pickUsername}
+            onDone={(card, choice, created) => {
+              setPickUsername(null);
+              myCard = card;
+              if (created) writeActivity(user, { created, library: { isPrivate: card.isPrivate } });
+              if (choice !== null) setIsPrivate(choice);
+              account.setCard(card);
+              showToast(`You're @${card.username}`);
+            }}
+            onLater={() => {
+              try { sessionStorage.setItem("movi-username-later", "1"); } catch { /* private window */ }
+              setPickUsername(null);
+            }} />
+        )}
+        {showAccount && account.card && (
+          <AccountModal ctx={ctx} user={user} card={account.card} isPrivate={isPrivate} onTogglePrivate={handleTogglePrivate}
+            onInvite={() => { setShowAccount(false); setShowInvite(true); }}
+            onBackups={() => { setShowAccount(false); setShowBackups(true); }}
+            onCard={account.reloadCard} onToast={showToast} onClose={() => setShowAccount(false)} />
+        )}
+        {showInvite && account.card && <InviteModal card={account.card} onToast={showToast} onClose={() => setShowInvite(false)} />}
+      </>;
 
       // If viewing someone else's profile
       if (viewingUid && FIREBASE_READY) {
@@ -4621,7 +4451,7 @@
                 <div className="logo-tv-sub">Television</div>
                 <p>{isTV ? "TV show" : "Movie"} rankings</p>
               </div>
-              <AuthBar user={user} syncStatus={syncStatus} onRestore={() => setShowBackups(true)} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
+              <AuthBar user={user} card={account.card} onAccount={() => setShowAccount(true)} syncStatus={syncStatus} onRestore={() => setShowBackups(true)} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
                 authMode={authMode} setAuthMode={setAuthMode}
                 authEmail={authEmail} setAuthEmail={setAuthEmail}
                 authPassword={authPassword} setAuthPassword={setAuthPassword}
@@ -4634,7 +4464,9 @@
                 defaultTab={isTV ? "tv" : "movies"}
                 isAdmin={user && user.uid === ADMIN_UID}
                 onTabChange={(tab) => setMode(tab === "tv" ? "tv" : "movies")}
-                onMovieClick={setDetailMovie} />
+                onMovieClick={setDetailMovie}
+                ctx={ctx} myMovies={rankedList} myTv={tvRankedList} onToast={showToast} />
+              {socialModals}
               <ComparisonView session={activeSession} onChoice={handleChoice} onCancel={handleCancelSession}
                 onWatchlist={handleAddToWatchlistFromComparison}
                 onSkip={handleCantDecide}
@@ -4686,7 +4518,7 @@
             </div>
           )}
 
-          <AuthBar user={user} syncStatus={syncStatus} onRestore={() => setShowBackups(true)} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
+          <AuthBar user={user} card={account.card} onAccount={() => setShowAccount(true)} syncStatus={syncStatus} onRestore={() => setShowBackups(true)} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
                 authMode={authMode} setAuthMode={setAuthMode}
                 authEmail={authEmail} setAuthEmail={setAuthEmail}
                 authPassword={authPassword} setAuthPassword={setAuthPassword}
@@ -4723,8 +4555,8 @@
               Watchlist {activeWatchlist.length > 0 ? `(${activeWatchlist.length})` : ""}
             </button>
             {FIREBASE_READY && (
-              <button className={`nav-tab ${tab === "community" ? "active" : ""}`} onClick={() => setTab("community")}>
-                Community
+              <button className={`nav-tab ${tab === "community" ? "active" : ""}`} onClick={openFeed}>
+                Feed{feedCount > 0 && <span className="nav-count" aria-label={`${feedCount} new`}>{feedCount}</span>}
               </button>
             )}
           </div>
@@ -4807,12 +4639,11 @@
           )}
 
           {tab === "community" && (
-            <CommunityView onViewProfile={handleViewProfile} currentUid={user ? user.uid : null}
-              currentDisplayName={user ? user.displayName : null}
-              currentPhotoURL={user ? user.photoURL : null}
-              isAdmin={user && user.uid === ADMIN_UID}
-              myMovies={rankedList} myTv={tvRankedList}
-              onMovieClick={handleActivityMovieClick} />
+            <FeedTab ctx={ctx} user={user} account={account} library={{ movies: rankedList, tvShows: tvRankedList }}
+              tools={{ TrophyShelf, computeTrophies, computePersonalBadges, computeCompatibility, timeAgo }}
+              onMovieClick={handleActivityMovieClick} onInvite={() => setShowInvite(true)}
+              onSignIn={() => setAuthMode("signin")} onPickUsername={() => setPickUsername("")} seenAt={seenAt}
+              adminPanel={user && user.uid === ADMIN_UID ? <AdminPanel db={db} ctx={ctx} loadProfiles={loadAllProfiles} deleteProfile={deleteProfile} /> : null} />
           )}
           </>}
 
@@ -4826,6 +4657,7 @@
           <ShareCard item={shareCard} user={user} isPrivate={isPrivate}
             onClose={() => setShareCard(null)} onToast={showToast}
             onMakePublic={isPrivate ? handleTogglePrivate : null} />
+          {socialModals}
           {showBackups && user && (
             <Backups uid={user.uid} onRestore={handleRestore} onClose={() => setShowBackups(false)} />
           )}

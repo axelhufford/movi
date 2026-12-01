@@ -14,10 +14,11 @@
     // GitHub Pages serves this file for any path it has no file for. Title URLs
     // (/movie/123, /tv/123) are forwarded to the app, which restores the path.
     (function () {
-      var route = location.pathname.match(/^\/(movie|tv)\/(\d+)\/?$/);
+      var route = location.pathname.match(/^\/(movie|tv)\/(\d+)\/?$/)
+        || location.pathname.match(/^\/(u)\/@?([A-Za-z0-9_]{3,20})\/?$/);
       if (!route) return;
       document.documentElement.style.visibility = "hidden";
-      location.replace("/?" + route[1] + "=" + route[2]);
+      location.replace("/?" + (route[1] === "u" ? "user" : route[1]) + "=" + route[2]);
     })();
   </script>
   <style>

@@ -289,6 +289,7 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
 
     signOut: stop,
     library: () => local,
+    pending: () => !!timer || saving,
 
     // Save what is waiting now, e.g. when back online or leaving the page.
     flush() {

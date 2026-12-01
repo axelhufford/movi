@@ -1,0 +1,250 @@
+// Following, over Firestore. The rules in firebase/firestore.rules decide what is
+// allowed; this only asks. `db` and `firebase` are passed in so tests can use the
+// emulator.
+import { USERNAME, cardFields, chunks, friendsOfFriends, similarTaste, topIds } from "./core/people.mjs";
+
+const IN = 30; // Firestore's limit for an "in" query
+const PAGE = 200;
+
+export function createSocial({ db, firebase }) {
+  const now = () => firebase.firestore.FieldValue.serverTimestamp();
+  const users = db.collection("users"), usernames = db.collection("usernames"), follows = db.collection("follows");
+  const blocks = db.collection("blocks"), activity = db.collection("activity"), profiles = db.collection("profiles");
+  const cards = new Map(); // uid -> { card, at }
+  const FRESH = 5 * 60 * 1000;
+
+  const keep = snap => {
+    const card = snap.exists ? { uid: snap.id, ...snap.data() } : null;
+    cards.set(snap.id, { card, at: Date.now() });
+    return card;
+  };
+
+  async function getCards(uids, { fresh = false } = {}) {
+    const want = [...new Set(uids)].filter(uid => fresh || !cards.has(uid) || Date.now() - cards.get(uid).at > FRESH);
+    await Promise.all(chunks(want, IN).map(async part => {
+      const snap = await users.where(firebase.firestore.FieldPath.documentId(), "in", part).get();
+      part.forEach(uid => cards.set(uid, { card: null, at: Date.now() }));
+      snap.docs.forEach(keep);
+    }));
+    return new Map(uids.map(uid => [uid, (cards.get(uid) || {}).card]).filter(([, card]) => card));
+  }
+
+  // Claims `name`, and makes the account's card (and an empty profile, for a new
+  // account) the first time. Returns { card, created }. Throws { code: "taken" }.
+  async function claimUsername(user, name, { displayName, library, isPrivate }) {
+    let created = false;
+    await db.runTransaction(async tx => {
+      const cardRef = users.doc(user.uid), profileRef = profiles.doc(user.uid);
+      const [taken, card, profile] = [await tx.get(usernames.doc(name)), await tx.get(cardRef), await tx.get(profileRef)];
+      if (taken.exists && taken.data().uid !== user.uid) throw Object.assign(new Error("taken"), { code: "taken" });
+      created = !profile.exists;
+      const old = card.exists ? card.data().username : null;
+      const hidden = profile.exists ? !!profile.data().isPrivate : !!isPrivate;
+      const shown = (displayName || (card.exists && card.data().displayName) || user.displayName || name).trim().slice(0, 50);
+      if (!profile.exists) {
+        tx.set(profileRef, {
+          displayName: shown, photoURL: user.photoURL || null, isPrivate: hidden, rev: 1, removed: {}, updatedAt: now(),
+          movies: [], tvShows: [], watchlist: [], tvWatchlist: [],
+          movieCount: 0, tvShowCount: 0, watchlistCount: 0, tvWatchlistCount: 0,
+        });
+      }
+      if (!taken.exists) tx.set(usernames.doc(name), { uid: user.uid });
+      tx.set(cardRef, {
+        username: name, displayName: shown, nameLower: shown.toLowerCase(), photoURL: user.photoURL || null,
+        ...cardFields(profile.exists ? profile.data() : library || {}, hidden),
+        createdAt: card.exists && card.data().createdAt ? card.data().createdAt : now(),
+      });
+      if (old && old !== name) tx.delete(usernames.doc(old));
+    });
+    cards.delete(user.uid);
+    return { card: (await getCards([user.uid])).get(user.uid), created };
+  }
+
+  // Brings the card into line with the lists, if it isn't. True if it changed.
+  async function refreshCard(card, library, isPrivate) {
+    const next = cardFields(library, isPrivate);
+    const same = card.isPrivate === next.isPrivate && card.movieCount === next.movieCount && card.tvShowCount === next.tvShowCount
+      && JSON.stringify(card.top || []) === JSON.stringify(next.top);
+    if (same) return false;
+    await users.doc(card.uid).update(next);
+    cards.delete(card.uid);
+    return true;
+  }
+
+  async function usernameFree(name, uid) {
+    const snap = await usernames.doc(name).get();
+    return !snap.exists || snap.data().uid === uid;
+  }
+
+  async function uidFor(name) {
+    if (!USERNAME.test(name)) return null;
+    const snap = await usernames.doc(name).get();
+    return snap.exists ? snap.data().uid : null;
+  }
+
+  async function setDisplayName(uid, name) {
+    const shown = name.trim();
+    await users.doc(uid).update({ displayName: shown, nameLower: shown.toLowerCase() });
+    cards.delete(uid);
+  }
+
+  // ─── Connections ──────────────────────────────────────────
+
+  // Keeps my connections current. onChange({ following, requested, followers,
+  // requests, blocked, ready }): the first four are Maps of uid -> when.
+  function watchConnections(uid, onChange, onError) {
+    const state = { following: new Map(), requested: new Map(), followers: new Map(), requests: new Map(), blocked: new Set() };
+    const seen = { out: false, in: false, blocks: false };
+    const tell = () => onChange({ ...state, ready: seen.out && seen.in && seen.blocks });
+    const split = (snap, other, active, pending) => {
+      state[active] = new Map();
+      state[pending] = new Map();
+      snap.docs.forEach(d => {
+        const f = d.data({ serverTimestamps: "estimate" });
+        state[f.status === "active" ? active : pending].set(f[other], f.createdAt && f.createdAt.toMillis ? f.createdAt.toMillis() : 0);
+      });
+    };
+    const stops = [
+      follows.where("follower", "==", uid).onSnapshot(s => { split(s, "followee", "following", "requested"); seen.out = true; tell(); }, onError),
+      follows.where("followee", "==", uid).onSnapshot(s => { split(s, "follower", "followers", "requests"); seen.in = true; tell(); }, onError),
+      blocks.where("blocker", "==", uid).onSnapshot(s => { state.blocked = new Set(s.docs.map(d => d.data().blocked)); seen.blocks = true; tell(); }, onError),
+    ];
+    return () => stops.forEach(stop => stop());
+  }
+
+  // "active" or "pending". The rules know whether the other account is private;
+  // the card may be a moment behind, so try the other way if refused.
+  async function follow(me, uid) {
+    const card = (await getCards([uid], { fresh: true })).get(uid);
+    const write = status => follows.doc(me + "_" + uid).set({ follower: me, followee: uid, status, createdAt: now() });
+    const first = card && card.isPrivate ? "pending" : "active";
+    try {
+      await write(first);
+      return first;
+    } catch (e) {
+      if (e.code !== "permission-denied") throw e;
+      const second = first === "active" ? "pending" : "active";
+      await write(second);
+      return second;
+    }
+  }
+
+  const unfollow = (me, uid) => follows.doc(me + "_" + uid).delete();
+  const removeFollower = (me, uid) => follows.doc(uid + "_" + me).delete();
+  const approve = (me, uid) => follows.doc(uid + "_" + me).update({ status: "active" });
+
+  async function approveAll(me, uids) {
+    for (const part of chunks(uids, 400)) {
+      const batch = db.batch();
+      part.forEach(uid => batch.update(follows.doc(uid + "_" + me), { status: "active" }));
+      await batch.commit();
+    }
+  }
+
+  // Also ends any follow or request between the two.
+  async function block(me, uid, connections) {
+    const batch = db.batch();
+    batch.set(blocks.doc(me + "_" + uid), { blocker: me, blocked: uid, createdAt: now() });
+    if (connections.following.has(uid) || connections.requested.has(uid)) batch.delete(follows.doc(me + "_" + uid));
+    if (connections.followers.has(uid) || connections.requests.has(uid)) batch.delete(follows.doc(uid + "_" + me));
+    await batch.commit();
+  }
+
+  const unblock = (me, uid) => blocks.doc(me + "_" + uid).delete();
+
+  const report = (me, uid, reason, details) => db.collection("reports").add({ reporter: me, reported: uid, reason, details: (details || "").slice(0, 500), createdAt: now() });
+
+  // Someone's followers ("followee") or who they follow ("follower"), or null if
+  // they're private and I don't follow them. Up to PAGE.
+  async function people(uid, side) {
+    try {
+      const snap = await follows.where(side, "==", uid).where("status", "==", "active").limit(PAGE).get();
+      const other = side === "followee" ? "follower" : "followee";
+      return snap.docs.map(d => d.data()[other]);
+    } catch (e) {
+      if (e.code === "permission-denied") return null;
+      throw e;
+    }
+  }
+
+  // ─── Feed ─────────────────────────────────────────────────
+
+  // The newest posts from these people, newest first. One query per 30 public
+  // people, and one for each private person.
+  async function feed(uids, limit = 30) {
+    const known = await getCards(uids);
+    const open = [], closed = [];
+    uids.forEach(uid => (known.get(uid) && known.get(uid).isPrivate ? closed : open).push(uid));
+    const read = async query => {
+      try {
+        return (await query.orderBy("timestamp", "desc").limit(limit).get()).docs.map(d => ({ ...d.data(), _id: d.id }));
+      } catch (e) {
+        // One person may have just gone private or blocked me; keep the rest.
+        console.error("Part of the feed couldn't load:", e);
+        return [];
+      }
+    };
+    const parts = await Promise.all([
+      ...chunks(open, IN).map(part => read(activity.where("uid", "in", part).where("visibility", "==", "public"))),
+      ...closed.map(uid => read(activity.where("uid", "==", uid))),
+    ]);
+    const time = e => (e.timestamp && e.timestamp.toMillis ? e.timestamp.toMillis() : 0);
+    const byId = new Map(parts.flat().map(e => [e._id, e]));
+    return [...byId.values()].sort((a, b) => time(b) - time(a)).slice(0, limit);
+  }
+
+  // Who may see my older posts follows my privacy. Safe to run again: it only
+  // touches posts that are wrong.
+  async function matchPostsToPrivacy(uid, isPrivate) {
+    const wrong = isPrivate ? "public" : "followers";
+    for (;;) {
+      const snap = await activity.where("uid", "==", uid).where("visibility", "==", wrong).limit(200).get();
+      if (snap.empty) return;
+      const batch = db.batch();
+      snap.docs.forEach(d => batch.update(d.ref, { visibility: isPrivate ? "followers" : "public" }));
+      await batch.commit();
+    }
+  }
+
+  // ─── Finding people ───────────────────────────────────────
+
+  async function search(text, limit = 12) {
+    const q = text.trim().toLowerCase().replace(/^@/, "");
+    if (q.length < 2) return [];
+    const starts = field => users.where(field, ">=", q).where(field, "<", q + "").limit(limit).get();
+    const [byUsername, byName] = await Promise.all([starts("username"), starts("nameLower")]);
+    const found = new Map();
+    [...byUsername.docs, ...byName.docs].forEach(d => found.set(d.id, keep(d)));
+    return [...found.values()].slice(0, limit);
+  }
+
+  async function suggestFriends(me, connections, limit = 12) {
+    const friends = [...connections.following.keys()].slice(0, 15);
+    const lists = await Promise.all(friends.map(async uid => (await people(uid, "follower").catch(() => null) || []).map(followee => ({ follower: uid, followee }))));
+    const known = new Set([...connections.following.keys(), ...connections.requested.keys()]);
+    const found = friendsOfFriends(lists.flat(), me, known, connections.blocked);
+    const info = await getCards(found.slice(0, limit * 2).map(s => s.uid));
+    return found.filter(s => info.get(s.uid) && !info.get(s.uid).isPrivate).slice(0, limit);
+  }
+
+  async function suggestTaste(me, library, connections, limit = 12) {
+    const mine = topIds(library);
+    if (mine.length < 3) return [];
+    const snap = await users.where("isPrivate", "==", false).where("top", "array-contains-any", mine.slice(0, IN)).limit(60).get();
+    const known = new Set([...connections.following.keys(), ...connections.requested.keys()]);
+    return similarTaste(mine, snap.docs.map(keep), me, known, connections.blocked).slice(0, limit);
+  }
+
+  // Full profiles of these people that I'm allowed to see.
+  async function visibleProfiles(uids) {
+    const got = await Promise.all(uids.map(uid => profiles.doc(uid).get().then(s => (s.exists ? { uid, ...s.data() } : null), () => null)));
+    return got.filter(Boolean);
+  }
+
+  return {
+    getCards, claimUsername, refreshCard, usernameFree, uidFor, setDisplayName,
+    watchConnections, follow, unfollow, removeFollower, approve, approveAll, block, unblock, report, people,
+    feed, matchPostsToPrivacy, search, suggestFriends, suggestTaste, visibleProfiles,
+    forget: uid => cards.delete(uid),
+  };
+}
