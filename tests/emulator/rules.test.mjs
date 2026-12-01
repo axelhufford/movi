@@ -35,7 +35,7 @@ async function useRules(file) {
 }
 
 test.beforeEach(async () => {
-  await useRules("firestore.rules");
+  await useRules("rollout/2-sync.rules");
   await fetch(`http://${host}/emulator/v1/projects/demo-movi/databases/(default)/documents`, { method: "DELETE" });
   await merge("owner", "profiles/ann", { movies: ["1", "2"], rev: 4, isPrivate: false });
   await merge("owner", "profiles/old", { movies: ["1"], isPrivate: false }); // from before rev

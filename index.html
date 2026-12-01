@@ -298,6 +298,71 @@
       width: 6px; height: 6px; border-radius: 50%; background: #4caf50; display: inline-block;
     }
     .auth-sync-dot.pending { background: var(--gold); }
+    /* ─── Following ─────────────────────────────────────────── */
+    .person-avatar { border-radius: 50%; object-fit: cover; flex: none; }
+    .person-avatar-ph { display: flex; align-items: center; justify-content: center; background: var(--surface2); color: var(--text-muted); font-weight: 600; text-transform: uppercase; }
+    .person-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 20px; }
+    .person-row {
+      display: flex; align-items: center; gap: 12px; padding: 10px 12px; cursor: pointer;
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    }
+    .person-row:hover { background: var(--surface2); }
+    .person-info { flex: 1; min-width: 0; }
+    .person-name { font-weight: 600; font-size: 0.92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .person-username { color: var(--text-muted); font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .follow-btn {
+      flex: none; min-height: 40px; padding: 8px 18px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 0.85rem; font-weight: 600;
+      background: transparent; color: var(--text); border: 1px solid var(--border-strong);
+    }
+    .follow-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .follow-btn.small { min-height: 36px; padding: 6px 14px; font-size: 0.8rem; }
+    .follow-btn:hover:not(:disabled) { border-color: var(--accent); }
+    .follow-btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .follow-btn:disabled { opacity: 0.55; cursor: default; }
+    .person-row:focus-visible, .follow-btn:focus-visible, .social-links button:focus-visible, .feed-avatar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .auth-name small { display: block; font-weight: 400; max-width: 34vw; }
+    .auth-avatar, .auth-avatar-placeholder { flex: none; }
+    .auth-btn-signout { white-space: nowrap; }
+    .social-card { padding-bottom: 8px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+    .social-card .person-row { margin-bottom: 8px; }
+    .social-loading { text-align: center; padding: 32px; }
+    .social-modal { max-height: 86vh; overflow-y: auto; }
+    .social-modal:focus { outline: none; }
+    .social-field { display: block; margin-bottom: 14px; font-size: 0.8rem; font-weight: 600; }
+    .social-field .auth-input { margin: 4px 0 0; width: 100%; }
+    .social-field small, .social-choice small, .social-switch small { display: block; font-weight: 400; color: var(--text-muted); margin-top: 3px; }
+    .social-field small.ok { color: var(--success); }
+    .username-input { position: relative; }
+    .username-input span { position: absolute; left: 12px; top: calc(50% + 2px); transform: translateY(-50%); color: var(--text-muted); }
+    .username-input .auth-input { padding-left: 28px; }
+    .social-choice { border: 0; margin-bottom: 14px; }
+    .social-choice legend { font-size: 0.8rem; font-weight: 600; margin-bottom: 6px; }
+    .social-choice label { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; font-size: 0.85rem; cursor: pointer; }
+    .social-wide { width: 100%; }
+    .social-wide:disabled { opacity: 0.5; cursor: default; }
+    .social-switch { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 0; margin-top: 14px; border-top: 1px solid var(--border); font-size: 0.85rem; cursor: pointer; }
+    .social-switch input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+    .social-links { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+    .social-links button { min-height: 44px; text-align: left; padding: 10px 2px; background: none; border: 0; border-bottom: 1px solid var(--border); color: var(--text); font: inherit; font-size: 0.88rem; cursor: pointer; }
+    .profile-menu { max-width: 240px; margin: 8px auto 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+    .profile-menu button { text-align: center; }
+    .profile-menu button:last-child { border-bottom: 0; }
+    .profile-counts { display: flex; justify-content: center; gap: 18px; margin: 10px 0; font-size: 0.85rem; color: var(--text-muted); }
+    .profile-counts button { background: none; border: 0; padding: 6px 2px; font: inherit; color: inherit; cursor: pointer; }
+    .profile-counts button:disabled { cursor: default; }
+    .profile-counts b { color: var(--text); }
+    .profile-actions { display: flex; justify-content: center; gap: 8px; margin: 6px 0 10px; }
+    .profile-locked { color: var(--text-muted); padding: 24px 0; }
+    .follows-you { margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: var(--surface2); font-size: 0.7rem; }
+    .find-row { display: flex; gap: 8px; margin-bottom: 18px; }
+    .find-row .auth-input { flex: 1; min-width: 0; margin: 0; }
+    .feed-avatar { background: none; border: 0; padding: 0; border-radius: 50%; cursor: pointer; }
+    .nav-count { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.68rem; line-height: 18px; text-align: center; }
+    .invite-qr { display: block; width: 200px; max-width: 70%; margin: 0 auto 10px; border-radius: 8px; }
+    .invite-link { text-align: center; font-weight: 600; font-size: 0.9rem; word-break: break-all; }
+    .community-section .profile-subtabs { margin-bottom: 16px; }
+    .community-empty .import-btn { flex: none; margin-top: 12px; padding: 10px 22px; }
+
     .backup-row {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
       padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 0.85rem;
@@ -1595,6 +1660,6 @@
   <script src="/nyt-lists.js?v=f06f95b2d8"></script>
   <script src="/firebase-config.js?v=265ac4fcf9"></script>
 
-  <script src="/app.js?v=e43bb3107a"></script>
+  <script src="/app.js?v=e6fe39ab9d"></script>
 </body>
 </html>

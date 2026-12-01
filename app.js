@@ -524,6 +524,7 @@
       },
       signOut: stop,
       library: () => local,
+      pending: () => !!timer || saving,
       // Save what is waiting now, e.g. when back online or leaving the page.
       flush() {
         if (!timer) return Promise.resolve();
@@ -535,9 +536,85 @@
     };
   }
 
+  // src/core/people.mjs
+  var USERNAME = /^[a-z0-9_]{3,20}$/;
+  var RESERVED = /* @__PURE__ */ new Set(["admin", "administrator", "movi", "movirank", "support", "help", "about", "privacy", "terms", "settings", "login", "signin", "signup", "signout", "me", "you", "everyone", "official", "staff", "team", "moderator", "mod", "root", "system", "null", "undefined", "anonymous", "user", "users", "movie", "movies", "tv", "feed", "search", "invite"]);
+  var ANYWHERE = ["fuck", "nigger", "nigga", "faggot", "bitch", "whore", "pornhub", "cocksuck"];
+  var ALONE = ["shit", "cunt", "slut", "rapist", "nazi", "hitler", "kkk"];
+  function hasBlockedWord(text) {
+    const plain = String(text).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/0/g, "o").replace(/[1!|]/g, "i").replace(/3/g, "e").replace(/[4@]/g, "a").replace(/[5$]/g, "s").replace(/7/g, "t");
+    const letters = plain.replace(/[^a-z]/g, "");
+    const words = plain.split(/[^a-z]+/);
+    return ANYWHERE.some((w) => letters.includes(w)) || ALONE.some((w) => letters === w || words.includes(w) || words.includes(w + "s"));
+  }
+  function usernameProblem(name) {
+    if (name.length < 3) return "Use at least 3 characters.";
+    if (name.length > 20) return "Use 20 characters or fewer.";
+    if (!USERNAME.test(name)) return "Use only lowercase letters, numbers and underscores.";
+    if (RESERVED.has(name)) return "That username isn't available.";
+    if (hasBlockedWord(name)) return "That username isn't allowed.";
+    return null;
+  }
+  function displayNameProblem(name) {
+    const text = String(name).trim();
+    if (!text) return "Enter a name.";
+    if (text.length > 50) return "Use 50 characters or fewer.";
+    if (hasBlockedWord(text)) return "That name isn't allowed.";
+    return null;
+  }
+  var cleanUsername = (text) => String(text).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/^@/, "").replace(/[\s.-]+/g, "_").replace(/[^a-z0-9_]/g, "").slice(0, 20);
+  function suggestUsernames(displayName, taken = /* @__PURE__ */ new Set(), count = 3) {
+    const words = cleanUsername(displayName).split("_").filter(Boolean);
+    const joined = words.join("");
+    const bases = [joined, words.join("_"), words[0] || "", words.length > 1 ? words[0] + words[words.length - 1][0] : ""].map((b) => b.slice(0, 20));
+    const out = [];
+    const offer = (name) => {
+      if (!usernameProblem(name) && !taken.has(name) && !out.includes(name)) out.push(name);
+    };
+    bases.forEach(offer);
+    const stem = (bases.find((b) => b.length >= 2 && !hasBlockedWord(b)) || "moviefan").slice(0, 16);
+    for (let n = 2; out.length < count && n < 5e3; n++) offer(stem + n);
+    return out.slice(0, count);
+  }
+  var TOP = 40;
+  function topIds(library) {
+    const pick = (list, mark) => (list || []).filter((m) => typeof m.id === "number").slice(0, TOP).map((m) => mark + m.id);
+    return [...pick(library.movies, "m"), ...pick(library.tvShows, "t")];
+  }
+  function cardFields(library, isPrivate) {
+    return {
+      isPrivate: !!isPrivate,
+      movieCount: (library.movies || []).length,
+      tvShowCount: (library.tvShows || []).length,
+      top: isPrivate ? [] : topIds(library)
+    };
+  }
+  function friendsOfFriends(connections, me, following, hidden = /* @__PURE__ */ new Set()) {
+    const via = /* @__PURE__ */ new Map();
+    connections.forEach(({ follower, followee }) => {
+      if (followee === me || following.has(followee) || hidden.has(followee)) return;
+      if (!via.has(followee)) via.set(followee, /* @__PURE__ */ new Set());
+      via.get(followee).add(follower);
+    });
+    return [...via].map(([uid, who]) => ({ uid, via: [...who] })).sort((a, b) => b.via.length - a.via.length || a.uid.localeCompare(b.uid));
+  }
+  function similarTaste(myTop, cards, me, following, hidden = /* @__PURE__ */ new Set()) {
+    const mine = new Map(myTop.map((id, i) => [id, i]));
+    return cards.filter((c) => c.uid !== me && !following.has(c.uid) && !hidden.has(c.uid) && !c.isPrivate).map((card) => {
+      let shared = 0, closeness = 0;
+      (card.top || []).forEach((id, i) => {
+        if (!mine.has(id)) return;
+        shared++;
+        closeness += 1 - Math.min(1, Math.abs(mine.get(id) - i) / TOP);
+      });
+      return { uid: card.uid, shared, score: shared + closeness };
+    }).filter((s) => s.shared > 0).sort((a, b) => b.score - a.score || a.uid.localeCompare(b.uid));
+  }
+  var chunks = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
+
   // src/cloud.mjs
   var KEEP_BACKUPS = 30;
-  function createCloud({ db: db2, firebase: firebase2, identity }) {
+  function createCloud({ db: db2, firebase: firebase2, identity, hasCard = () => false }) {
     const profile = (uid) => db2.collection("profiles").doc(uid);
     const backups = (uid) => profile(uid).collection("backups");
     return {
@@ -547,9 +624,10 @@
           onProfile(snap.exists ? snap.data() : null);
         }, onError);
       },
-      transact(uid, update) {
-        return db2.runTransaction(async (tx) => {
+      async transact(uid, update) {
+        const run = (withCard) => db2.runTransaction(async (tx) => {
           const snap = await tx.get(profile(uid));
+          const card = withCard ? await tx.get(db2.collection("users").doc(uid)) : null;
           const fields = update(snap.exists ? snap.data() : null);
           if (!fields) return;
           tx.set(profile(uid), {
@@ -557,7 +635,17 @@
             ...fields,
             updatedAt: firebase2.firestore.FieldValue.serverTimestamp()
           }, { merge: true });
+          if (card && card.exists) {
+            tx.set(card.ref, { ...cardFields(fields, fields.isPrivate), photoURL: identity().photoURL }, { merge: true });
+          }
         });
+        if (!hasCard(uid)) return run(false);
+        try {
+          await run(true);
+        } catch (e) {
+          if (e.code !== "permission-denied") throw e;
+          await run(false);
+        }
       },
       // Labels are dates, or dates with a time, so they sort oldest first. The
       // rules refuse to overwrite a copy, so the first with a label stands.
@@ -577,8 +665,855 @@
     };
   }
 
-  // src/app.jsx
+  // src/social.mjs
+  var IN = 30;
+  var PAGE = 200;
+  function createSocial({ db: db2, firebase: firebase2 }) {
+    const now = () => firebase2.firestore.FieldValue.serverTimestamp();
+    const users = db2.collection("users"), usernames = db2.collection("usernames"), follows = db2.collection("follows");
+    const blocks = db2.collection("blocks"), activity = db2.collection("activity"), profiles = db2.collection("profiles");
+    const cards = /* @__PURE__ */ new Map();
+    const FRESH = 5 * 60 * 1e3;
+    const keep = (snap) => {
+      const card = snap.exists ? { uid: snap.id, ...snap.data() } : null;
+      cards.set(snap.id, { card, at: Date.now() });
+      return card;
+    };
+    async function getCards(uids, { fresh = false } = {}) {
+      const want = [...new Set(uids)].filter((uid) => fresh || !cards.has(uid) || Date.now() - cards.get(uid).at > FRESH);
+      await Promise.all(chunks(want, IN).map(async (part) => {
+        const snap = await users.where(firebase2.firestore.FieldPath.documentId(), "in", part).get();
+        part.forEach((uid) => cards.set(uid, { card: null, at: Date.now() }));
+        snap.docs.forEach(keep);
+      }));
+      return new Map(uids.map((uid) => [uid, (cards.get(uid) || {}).card]).filter(([, card]) => card));
+    }
+    async function claimUsername(user, name, { displayName, library, isPrivate }) {
+      let created = false;
+      await db2.runTransaction(async (tx) => {
+        const cardRef = users.doc(user.uid), profileRef = profiles.doc(user.uid);
+        const [taken, card, profile] = [await tx.get(usernames.doc(name)), await tx.get(cardRef), await tx.get(profileRef)];
+        if (taken.exists && taken.data().uid !== user.uid) throw Object.assign(new Error("taken"), { code: "taken" });
+        created = !profile.exists;
+        const old = card.exists ? card.data().username : null;
+        const hidden = profile.exists ? !!profile.data().isPrivate : !!isPrivate;
+        const shown = (displayName || card.exists && card.data().displayName || user.displayName || name).trim().slice(0, 50);
+        if (!profile.exists) {
+          tx.set(profileRef, {
+            displayName: shown,
+            photoURL: user.photoURL || null,
+            isPrivate: hidden,
+            rev: 1,
+            removed: {},
+            updatedAt: now(),
+            movies: [],
+            tvShows: [],
+            watchlist: [],
+            tvWatchlist: [],
+            movieCount: 0,
+            tvShowCount: 0,
+            watchlistCount: 0,
+            tvWatchlistCount: 0
+          });
+        }
+        if (!taken.exists) tx.set(usernames.doc(name), { uid: user.uid });
+        tx.set(cardRef, {
+          username: name,
+          displayName: shown,
+          nameLower: shown.toLowerCase(),
+          photoURL: user.photoURL || null,
+          ...cardFields(profile.exists ? profile.data() : library || {}, hidden),
+          createdAt: card.exists && card.data().createdAt ? card.data().createdAt : now()
+        });
+        if (old && old !== name) tx.delete(usernames.doc(old));
+      });
+      cards.delete(user.uid);
+      return { card: (await getCards([user.uid])).get(user.uid), created };
+    }
+    async function refreshCard(card, library, isPrivate) {
+      const next = cardFields(library, isPrivate);
+      const same = card.isPrivate === next.isPrivate && card.movieCount === next.movieCount && card.tvShowCount === next.tvShowCount && JSON.stringify(card.top || []) === JSON.stringify(next.top);
+      if (same) return false;
+      await users.doc(card.uid).update(next);
+      cards.delete(card.uid);
+      return true;
+    }
+    async function usernameFree(name, uid) {
+      const snap = await usernames.doc(name).get();
+      return !snap.exists || snap.data().uid === uid;
+    }
+    async function uidFor(name) {
+      if (!USERNAME.test(name)) return null;
+      const snap = await usernames.doc(name).get();
+      return snap.exists ? snap.data().uid : null;
+    }
+    async function setDisplayName(uid, name) {
+      const shown = name.trim();
+      await users.doc(uid).update({ displayName: shown, nameLower: shown.toLowerCase() });
+      cards.delete(uid);
+    }
+    function watchConnections(uid, onChange, onError) {
+      const state = { following: /* @__PURE__ */ new Map(), requested: /* @__PURE__ */ new Map(), followers: /* @__PURE__ */ new Map(), requests: /* @__PURE__ */ new Map(), blocked: /* @__PURE__ */ new Set() };
+      const seen2 = { out: false, in: false, blocks: false };
+      const tell = () => onChange({ ...state, ready: seen2.out && seen2.in && seen2.blocks });
+      const split = (snap, other, active, pending) => {
+        state[active] = /* @__PURE__ */ new Map();
+        state[pending] = /* @__PURE__ */ new Map();
+        snap.docs.forEach((d) => {
+          const f = d.data({ serverTimestamps: "estimate" });
+          state[f.status === "active" ? active : pending].set(f[other], f.createdAt && f.createdAt.toMillis ? f.createdAt.toMillis() : 0);
+        });
+      };
+      const stops = [
+        follows.where("follower", "==", uid).onSnapshot((s) => {
+          split(s, "followee", "following", "requested");
+          seen2.out = true;
+          tell();
+        }, onError),
+        follows.where("followee", "==", uid).onSnapshot((s) => {
+          split(s, "follower", "followers", "requests");
+          seen2.in = true;
+          tell();
+        }, onError),
+        blocks.where("blocker", "==", uid).onSnapshot((s) => {
+          state.blocked = new Set(s.docs.map((d) => d.data().blocked));
+          seen2.blocks = true;
+          tell();
+        }, onError)
+      ];
+      return () => stops.forEach((stop) => stop());
+    }
+    async function follow(me, uid) {
+      const card = (await getCards([uid], { fresh: true })).get(uid);
+      const write = (status) => follows.doc(me + "_" + uid).set({ follower: me, followee: uid, status, createdAt: now() });
+      const first = card && card.isPrivate ? "pending" : "active";
+      try {
+        await write(first);
+        return first;
+      } catch (e) {
+        if (e.code !== "permission-denied") throw e;
+        const second = first === "active" ? "pending" : "active";
+        await write(second);
+        return second;
+      }
+    }
+    const unfollow = (me, uid) => follows.doc(me + "_" + uid).delete();
+    const removeFollower = (me, uid) => follows.doc(uid + "_" + me).delete();
+    const approve = (me, uid) => follows.doc(uid + "_" + me).update({ status: "active" });
+    async function approveAll(me, uids) {
+      for (const part of chunks(uids, 400)) {
+        const batch = db2.batch();
+        part.forEach((uid) => batch.update(follows.doc(uid + "_" + me), { status: "active" }));
+        await batch.commit();
+      }
+    }
+    async function block(me, uid, connections) {
+      const batch = db2.batch();
+      batch.set(blocks.doc(me + "_" + uid), { blocker: me, blocked: uid, createdAt: now() });
+      if (connections.following.has(uid) || connections.requested.has(uid)) batch.delete(follows.doc(me + "_" + uid));
+      if (connections.followers.has(uid) || connections.requests.has(uid)) batch.delete(follows.doc(uid + "_" + me));
+      await batch.commit();
+    }
+    const unblock = (me, uid) => blocks.doc(me + "_" + uid).delete();
+    const report = (me, uid, reason, details) => db2.collection("reports").add({ reporter: me, reported: uid, reason, details: (details || "").slice(0, 500), createdAt: now() });
+    async function people(uid, side) {
+      try {
+        const snap = await follows.where(side, "==", uid).where("status", "==", "active").limit(PAGE).get();
+        const other = side === "followee" ? "follower" : "followee";
+        return snap.docs.map((d) => d.data()[other]);
+      } catch (e) {
+        if (e.code === "permission-denied") return null;
+        throw e;
+      }
+    }
+    async function feed(uids, limit = 30) {
+      const known = await getCards(uids);
+      const open = [], closed = [];
+      uids.forEach((uid) => (known.get(uid) && known.get(uid).isPrivate ? closed : open).push(uid));
+      const read = async (query) => {
+        try {
+          return (await query.orderBy("timestamp", "desc").limit(limit).get()).docs.map((d) => ({ ...d.data(), _id: d.id }));
+        } catch (e) {
+          console.error("Part of the feed couldn't load:", e);
+          return [];
+        }
+      };
+      const parts = await Promise.all([
+        ...chunks(open, IN).map((part) => read(activity.where("uid", "in", part).where("visibility", "==", "public"))),
+        ...closed.map((uid) => read(activity.where("uid", "==", uid)))
+      ]);
+      const time = (e) => e.timestamp && e.timestamp.toMillis ? e.timestamp.toMillis() : 0;
+      const byId = new Map(parts.flat().map((e) => [e._id, e]));
+      return [...byId.values()].sort((a, b) => time(b) - time(a)).slice(0, limit);
+    }
+    async function matchPostsToPrivacy(uid, isPrivate) {
+      const wrong = isPrivate ? "public" : "followers";
+      for (; ; ) {
+        const snap = await activity.where("uid", "==", uid).where("visibility", "==", wrong).limit(200).get();
+        if (snap.empty) return;
+        const batch = db2.batch();
+        snap.docs.forEach((d) => batch.update(d.ref, { visibility: isPrivate ? "followers" : "public" }));
+        await batch.commit();
+      }
+    }
+    async function search(text, limit = 12) {
+      const q = text.trim().toLowerCase().replace(/^@/, "");
+      if (q.length < 2) return [];
+      const starts = (field) => users.where(field, ">=", q).where(field, "<", q + "\uF8FF").limit(limit).get();
+      const [byUsername, byName] = await Promise.all([starts("username"), starts("nameLower")]);
+      const found = /* @__PURE__ */ new Map();
+      [...byUsername.docs, ...byName.docs].forEach((d) => found.set(d.id, keep(d)));
+      return [...found.values()].slice(0, limit);
+    }
+    async function suggestFriends(me, connections, limit = 12) {
+      const friends = [...connections.following.keys()].slice(0, 15);
+      const lists = await Promise.all(friends.map(async (uid) => (await people(uid, "follower").catch(() => null) || []).map((followee) => ({ follower: uid, followee }))));
+      const known = /* @__PURE__ */ new Set([...connections.following.keys(), ...connections.requested.keys()]);
+      const found = friendsOfFriends(lists.flat(), me, known, connections.blocked);
+      const info = await getCards(found.slice(0, limit * 2).map((s) => s.uid));
+      return found.filter((s) => info.get(s.uid) && !info.get(s.uid).isPrivate).slice(0, limit);
+    }
+    async function suggestTaste(me, library, connections, limit = 12) {
+      const mine = topIds(library);
+      if (mine.length < 3) return [];
+      const snap = await users.where("isPrivate", "==", false).where("top", "array-contains-any", mine.slice(0, IN)).limit(60).get();
+      const known = /* @__PURE__ */ new Set([...connections.following.keys(), ...connections.requested.keys()]);
+      return similarTaste(mine, snap.docs.map(keep), me, known, connections.blocked).slice(0, limit);
+    }
+    async function visibleProfiles(uids) {
+      const got = await Promise.all(uids.map((uid) => profiles.doc(uid).get().then((s) => s.exists ? { uid, ...s.data() } : null, () => null)));
+      return got.filter(Boolean);
+    }
+    return {
+      getCards,
+      claimUsername,
+      refreshCard,
+      usernameFree,
+      uidFor,
+      setDisplayName,
+      watchConnections,
+      follow,
+      unfollow,
+      removeFollower,
+      approve,
+      approveAll,
+      block,
+      unblock,
+      report,
+      people,
+      feed,
+      matchPostsToPrivacy,
+      search,
+      suggestFriends,
+      suggestTaste,
+      visibleProfiles,
+      forget: (uid) => cards.delete(uid)
+    };
+  }
+
+  // src/core/qr.mjs
+  var VERSIONS = [null, [16, 1, 10, 0], [28, 1, 16, 18], [44, 1, 26, 22], [32, 2, 18, 26], [43, 2, 24, 30], [27, 4, 16, 34]];
+  var EXP = new Uint8Array(512);
+  var LOG = new Uint8Array(256);
+  for (let i = 0, x = 1; i < 255; i++) {
+    EXP[i] = x;
+    LOG[x] = i;
+    x <<= 1;
+    if (x & 256) x ^= 285;
+  }
+  for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+  var mul = (a, b) => a && b ? EXP[LOG[a] + LOG[b]] : 0;
+  function errorWords(data, count) {
+    let gen = [1];
+    for (let i = 0; i < count; i++) {
+      const next = new Array(gen.length + 1).fill(0);
+      gen.forEach((g, j) => {
+        next[j] ^= g;
+        next[j + 1] ^= mul(g, EXP[i]);
+      });
+      gen = next;
+    }
+    const rest = [...data, ...new Array(count).fill(0)];
+    for (let i = 0; i < data.length; i++) {
+      const lead = rest[i];
+      if (lead) gen.forEach((g, j) => {
+        rest[i + j] ^= mul(g, lead);
+      });
+    }
+    return rest.slice(data.length);
+  }
+  var MASKS = [
+    (r, c) => (r + c) % 2 === 0,
+    (r) => r % 2 === 0,
+    (r, c) => c % 3 === 0,
+    (r, c) => (r + c) % 3 === 0,
+    (r, c) => (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0,
+    (r, c) => r * c % 2 + r * c % 3 === 0,
+    (r, c) => (r * c % 2 + r * c % 3) % 2 === 0,
+    (r, c) => ((r + c) % 2 + r * c % 3) % 2 === 0
+  ];
+  function penalty(m) {
+    const n = m.length;
+    let score = 0, dark = 0;
+    const line = (get) => {
+      let run = 1;
+      const bits = Array.from({ length: n }, (_, i) => get(i));
+      for (let i = 1; i <= n; i++) {
+        if (i < n && bits[i] === bits[i - 1]) run++;
+        else {
+          if (run >= 5) score += run - 2;
+          run = 1;
+        }
+      }
+      const text = bits.map((b) => b ? 1 : 0).join("");
+      for (let i = 0; i + 11 <= n; i++) {
+        const s = text.slice(i, i + 11);
+        if (s === "10111010000" || s === "00001011101") score += 40;
+      }
+    };
+    for (let i = 0; i < n; i++) {
+      line((j) => m[i][j]);
+      line((j) => m[j][i]);
+    }
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      if (m[r][c]) dark++;
+      if (r && c && m[r][c] === m[r - 1][c] && m[r][c] === m[r][c - 1] && m[r][c] === m[r - 1][c - 1]) score += 3;
+    }
+    return score + Math.floor(Math.abs(dark * 100 / (n * n) - 50) / 5) * 10;
+  }
+  function qr(text) {
+    const bytes = [...new TextEncoder().encode(text)];
+    const version = VERSIONS.findIndex((v) => v && bytes.length + 2 <= v[0] * v[1]);
+    if (version < 0) throw new Error("Too long for a QR code");
+    const [perBlock, blocks, ecCount, align] = VERSIONS[version];
+    const size = 17 + 4 * version;
+    let bits = "0100" + bytes.length.toString(2).padStart(8, "0") + bytes.map((b) => b.toString(2).padStart(8, "0")).join("") + "0000";
+    const words = bits.match(/.{1,8}/g).map((b) => parseInt(b.padEnd(8, "0"), 2)).slice(0, perBlock * blocks);
+    for (let pad = 236; words.length < perBlock * blocks; pad ^= 236 ^ 17) words.push(pad);
+    const data = Array.from({ length: blocks }, (_, i) => words.slice(i * perBlock, (i + 1) * perBlock));
+    const ec = data.map((d) => errorWords(d, ecCount));
+    const stream = [];
+    for (let i = 0; i < perBlock; i++) data.forEach((d) => stream.push(d[i]));
+    for (let i = 0; i < ecCount; i++) ec.forEach((e) => stream.push(e[i]));
+    const base = Array.from({ length: size }, () => new Array(size).fill(void 0));
+    const finder = (r0, c0) => {
+      for (let r = -1; r <= 7; r++) for (let c = -1; c <= 7; c++) {
+        if (base[r0 + r] === void 0 || c0 + c < 0 || c0 + c >= size) continue;
+        base[r0 + r][c0 + c] = r >= 0 && r <= 6 && c >= 0 && c <= 6 && (r % 6 === 0 || c % 6 === 0 || r >= 2 && r <= 4 && c >= 2 && c <= 4);
+      }
+    };
+    finder(0, 0);
+    finder(0, size - 7);
+    finder(size - 7, 0);
+    if (align) for (let r = -2; r <= 2; r++) for (let c = -2; c <= 2; c++) base[align + r][align + c] = Math.max(Math.abs(r), Math.abs(c)) !== 1;
+    for (let i = 8; i < size - 8; i++) {
+      base[6][i] = i % 2 === 0;
+      base[i][6] = i % 2 === 0;
+    }
+    const formatCells = [];
+    for (let i = 0; i < 15; i++) {
+      const a = i < 6 ? [i, 8] : i < 8 ? [i + 1, 8] : i === 8 ? [8, 7] : [8, 14 - i];
+      const b = i < 8 ? [8, size - 1 - i] : [size - 15 + i, 8];
+      formatCells.push([a, b]);
+      base[a[0]][a[1]] = false;
+      base[b[0]][b[1]] = false;
+    }
+    base[size - 8][8] = true;
+    const free = [];
+    for (let col = size - 1, up = true; col > 0; col -= 2, up = !up) {
+      if (col === 6) col--;
+      for (let i = 0; i < size; i++) {
+        const r = up ? size - 1 - i : i;
+        for (const c of [col, col - 1]) if (base[r][c] === void 0) free.push([r, c]);
+      }
+    }
+    bits = stream.map((w) => w.toString(2).padStart(8, "0")).join("").padEnd(free.length, "0");
+    let best = null;
+    MASKS.forEach((mask, id) => {
+      const m = base.map((row) => [...row]);
+      free.forEach(([r, c], i) => {
+        m[r][c] = bits[i] === "1" !== mask(r, c);
+      });
+      let rem = id << 10;
+      for (let i = 14; i >= 10; i--) if (rem >> i & 1) rem ^= 1335 << i - 10;
+      const format = (id << 10 | rem) ^ 21522;
+      formatCells.forEach((cells, i) => cells.forEach(([r, c]) => {
+        m[r][c] = (format >> i & 1) === 1;
+      }));
+      const score = penalty(m);
+      if (!best || score < best.score) best = { m, score };
+    });
+    return best.m;
+  }
+
+  // src/social-ui.jsx
   var { useState, useEffect, useRef, useMemo, useCallback } = React;
+  var EMPTY = { following: /* @__PURE__ */ new Map(), requested: /* @__PURE__ */ new Map(), followers: /* @__PURE__ */ new Map(), requests: /* @__PURE__ */ new Map(), blocked: /* @__PURE__ */ new Set(), ready: false };
+  var SITE = "https://movirank.com";
+  var profileLink = (card) => SITE + "/u/" + card.username;
+  function useSocial(social2, user) {
+    const uid = user ? user.uid : null;
+    const [card, setCard] = useState(void 0);
+    const [connections, setConnections] = useState(EMPTY);
+    const [failed, setFailed] = useState(false);
+    const reloadCard = useCallback(async () => {
+      if (!social2 || !uid) return null;
+      const got = (await social2.getCards([uid], { fresh: true })).get(uid) || null;
+      setCard(got);
+      return got;
+    }, [social2, uid]);
+    useEffect(() => {
+      setCard(void 0);
+      setConnections(EMPTY);
+      setFailed(false);
+      if (!social2 || !uid) return;
+      let on = true;
+      const fail = (e) => {
+        console.error("Following couldn't load:", e);
+        if (on) setFailed(true);
+      };
+      social2.getCards([uid], { fresh: true }).then((m) => {
+        if (on) setCard(m.get(uid) || null);
+      }, fail);
+      const stop = social2.watchConnections(uid, (c) => {
+        if (on) setConnections(c);
+      }, fail);
+      return () => {
+        on = false;
+        stop();
+      };
+    }, [social2, uid]);
+    return { uid, card, setCard, reloadCard, connections, failed };
+  }
+  function Avatar({ person, size = 40 }) {
+    const [failed, setFailed] = useState(false);
+    const style = { width: size, height: size };
+    return person && person.photoURL && !failed ? /* @__PURE__ */ React.createElement("img", { src: person.photoURL, alt: "", className: "person-avatar", style, referrerPolicy: "no-referrer", onError: () => setFailed(true) }) : /* @__PURE__ */ React.createElement("div", { className: "person-avatar person-avatar-ph", style: { ...style, fontSize: size * 0.42 } }, (person && person.displayName || "?")[0]);
+  }
+  function Modal({ title, onClose, children, closeLabel = "Close" }) {
+    const box = useRef(null);
+    useEffect(() => {
+      const before = document.activeElement;
+      if (box.current) box.current.focus();
+      const key = (e) => {
+        if (e.key === "Escape" && onClose) onClose();
+      };
+      document.addEventListener("keydown", key);
+      return () => {
+        document.removeEventListener("keydown", key);
+        if (before && before.focus) before.focus();
+      };
+    }, []);
+    return /* @__PURE__ */ React.createElement("div", { className: "import-overlay", onClick: onClose }, /* @__PURE__ */ React.createElement("div", { className: "import-modal social-modal", ref: box, tabIndex: -1, role: "dialog", "aria-modal": "true", "aria-label": title, onClick: (e) => e.stopPropagation() }, /* @__PURE__ */ React.createElement("h3", null, title), children, onClose && /* @__PURE__ */ React.createElement("div", { className: "import-btns" }, /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: onClose }, closeLabel))));
+  }
+  function FollowButton({ person, ctx, small }) {
+    const { uid, connections, act, needUsername, onSignIn } = ctx;
+    const [busy, setBusy] = useState(false);
+    if (uid === person.uid) return null;
+    const { following, requested, followers, blocked } = connections;
+    const state = blocked.has(person.uid) ? "blocked" : following.has(person.uid) ? "following" : requested.has(person.uid) ? "requested" : "none";
+    const label = { blocked: "Unblock", following: "Following", requested: "Requested", none: followers.has(person.uid) ? "Follow back" : person.isPrivate ? "Request" : "Follow" }[state];
+    async function click(e) {
+      e.stopPropagation();
+      if (!uid) return onSignIn();
+      if (needUsername()) return;
+      if (state === "following" && person.isPrivate && !window.confirm(`Unfollow ${person.displayName}? You'd need to ask again to see their rankings.`)) return;
+      setBusy(true);
+      await act[{ blocked: "unblock", following: "unfollow", requested: "unfollow", none: "follow" }[state]](person);
+      setBusy(false);
+    }
+    return /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        className: "follow-btn" + (state === "none" ? " primary" : "") + (small ? " small" : ""),
+        disabled: busy || uid && !connections.ready,
+        "aria-pressed": state === "following",
+        "aria-label": `${label} ${person.displayName}`,
+        onClick: click
+      },
+      label
+    );
+  }
+  function PersonRow({ person, ctx, note, badge, score, actions }) {
+    const open = () => ctx.onViewProfile(person.uid);
+    return /* @__PURE__ */ React.createElement("div", { className: "person-row", role: "button", tabIndex: 0, onClick: open, onKeyDown: (e) => {
+      if (e.key === "Enter" && e.target === e.currentTarget) open();
+    } }, /* @__PURE__ */ React.createElement(Avatar, { person }), /* @__PURE__ */ React.createElement("div", { className: "person-info" }, /* @__PURE__ */ React.createElement("div", { className: "person-name" }, person.displayName, person.isPrivate && /* @__PURE__ */ React.createElement("span", { title: "Private account" }, " \u{1F512}")), /* @__PURE__ */ React.createElement("div", { className: "person-username" }, "@", person.username, note ? ` \xB7 ${note}` : ""), badge && /* @__PURE__ */ React.createElement("div", { className: "personal-badge", title: badge.tooltip }, /* @__PURE__ */ React.createElement("span", { className: "personal-badge-emoji" }, badge.emoji), /* @__PURE__ */ React.createElement("span", { className: "personal-badge-label" }, badge.label))), score != null && /* @__PURE__ */ React.createElement("div", { className: "compatibility-badge " + (score >= 70 ? "compatibility-high" : score >= 40 ? "compatibility-mid" : "compatibility-low"), title: "How alike your rankings are" }, score, "%"), actions || /* @__PURE__ */ React.createElement(FollowButton, { person, ctx, small: true }));
+  }
+  function usePeople(ctx, uids) {
+    const key = uids ? uids.join() : null;
+    const [people, setPeople] = useState(null);
+    useEffect(() => {
+      if (key === null) return;
+      let on = true;
+      ctx.social.getCards(uids).then((m) => {
+        if (on) setPeople(uids.map((u) => m.get(u)).filter(Boolean));
+      }, (e) => {
+        console.error(e);
+        if (on) setPeople([]);
+      });
+      return () => {
+        on = false;
+      };
+    }, [key]);
+    return people;
+  }
+  var Loading = () => /* @__PURE__ */ React.createElement("div", { className: "social-loading" }, /* @__PURE__ */ React.createElement("div", { className: "spinner" }));
+  var Empty = ({ children }) => /* @__PURE__ */ React.createElement("div", { className: "community-empty" }, children);
+  function PeopleModal({ title, uids, ctx, onClose, empty }) {
+    const people = usePeople(ctx, uids);
+    return /* @__PURE__ */ React.createElement(Modal, { title, onClose }, uids === null ? /* @__PURE__ */ React.createElement("p", null, "These are visible to approved followers only.") : !people ? /* @__PURE__ */ React.createElement(Loading, null) : people.length === 0 ? /* @__PURE__ */ React.createElement("p", null, empty || "Nobody yet.") : /* @__PURE__ */ React.createElement("div", { className: "person-list" }, people.map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: p, ctx: { ...ctx, onViewProfile: (u) => {
+      onClose();
+      ctx.onViewProfile(u);
+    } } }))));
+  }
+  function UsernameField({ value, onChange, social: social2, uid, current, onState }) {
+    const [state, setState] = useState({ text: "", ok: false });
+    useEffect(() => {
+      const problem = usernameProblem(value);
+      const set = (s) => {
+        setState(s);
+        onState(s.ok);
+      };
+      if (problem) return set({ text: value ? problem : "", ok: false });
+      if (value === current) return set({ text: "This is your username.", ok: true });
+      set({ text: "Checking\u2026", ok: false });
+      let on = true;
+      const t = setTimeout(() => social2.usernameFree(value, uid).then(
+        (free) => {
+          if (on) set(free ? { text: "Available", ok: true } : { text: "That username is taken.", ok: false });
+        },
+        () => {
+          if (on) set({ text: "Couldn't check. Try again in a moment.", ok: false });
+        }
+      ), 400);
+      return () => {
+        on = false;
+        clearTimeout(t);
+      };
+    }, [value, current]);
+    return /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Username"), /* @__PURE__ */ React.createElement("div", { className: "username-input" }, /* @__PURE__ */ React.createElement("span", null, "@"), /* @__PURE__ */ React.createElement(
+      "input",
+      {
+        className: "auth-input",
+        value,
+        maxLength: 20,
+        autoCapitalize: "none",
+        autoCorrect: "off",
+        spellCheck: false,
+        onChange: (e) => onChange(cleanUsername(e.target.value)),
+        "aria-describedby": "username-state"
+      }
+    )), /* @__PURE__ */ React.createElement("small", { id: "username-state", role: "status", className: state.ok ? "ok" : "" }, state.text || "3 to 20 letters, numbers or underscores."));
+  }
+  function UsernameModal({ ctx, user, library, isPrivate, onDone, onLater, reason }) {
+    const { social: social2 } = ctx;
+    const [name, setName] = useState("");
+    const [shown, setShown] = useState(user.displayName || "");
+    const [choice, setChoice] = useState(null);
+    const hidden = choice === null ? isPrivate : choice;
+    const [ok, setOk] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    useEffect(() => {
+      let on = true;
+      (async () => {
+        for (const s of suggestUsernames(user.displayName || "", /* @__PURE__ */ new Set(), 6)) {
+          if (await social2.usernameFree(s, user.uid).catch(() => false)) {
+            if (on) setName((n) => n || s);
+            return;
+          }
+        }
+      })();
+      return () => {
+        on = false;
+      };
+    }, []);
+    async function save() {
+      const bad = displayNameProblem(shown);
+      if (bad) return setError(bad);
+      setBusy(true);
+      setError("");
+      try {
+        const { card, created } = await social2.claimUsername(user, name, { displayName: shown, library, isPrivate: hidden });
+        onDone(card, choice, created);
+      } catch (e) {
+        console.error("Couldn't claim the username:", e);
+        setError(e.code === "taken" ? "Someone just took that username. Try another." : "Couldn't save. Check your connection and try again.");
+        setBusy(false);
+      }
+    }
+    return /* @__PURE__ */ React.createElement(Modal, { title: "Pick your username", onClose: onLater, closeLabel: "Later" }, /* @__PURE__ */ React.createElement("p", null, reason || "It's how friends find and follow you. You can change it later."), /* @__PURE__ */ React.createElement(UsernameField, { value: name, onChange: setName, social: social2, uid: user.uid, onState: setOk }), /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Name"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", value: shown, maxLength: 50, onChange: (e) => setShown(e.target.value) })), /* @__PURE__ */ React.createElement("fieldset", { className: "social-choice" }, /* @__PURE__ */ React.createElement("legend", null, "Who can see your rankings?"), /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "radio", name: "privacy", checked: !hidden, onChange: () => setChoice(false) }), /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, "Everyone"), /* @__PURE__ */ React.createElement("small", null, "Anyone can follow you and see your lists and activity."))), /* @__PURE__ */ React.createElement("label", null, /* @__PURE__ */ React.createElement("input", { type: "radio", name: "privacy", checked: hidden, onChange: () => setChoice(true) }), /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, "Followers you approve"), /* @__PURE__ */ React.createElement("small", null, "Your name and photo are visible; your lists and activity aren't.")))), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", disabled: !ok || busy, onClick: save }, busy ? "Saving\u2026" : "Continue"));
+  }
+  function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onInvite, onBackups, onClose, onToast, onCard }) {
+    const { social: social2 } = ctx;
+    const [view, setView] = useState("main");
+    const [name, setName] = useState(card.username);
+    const [shown, setShown] = useState(card.displayName);
+    const [ok, setOk] = useState(true);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    const changed = name !== card.username || shown.trim() !== card.displayName;
+    async function save() {
+      const bad = displayNameProblem(shown);
+      if (bad) return setError(bad);
+      setBusy(true);
+      setError("");
+      try {
+        if (name !== card.username) await social2.claimUsername(user, name, { displayName: shown });
+        else await social2.setDisplayName(user.uid, shown);
+        await onCard();
+        onToast("Saved.");
+      } catch (e) {
+        console.error("Couldn't save the account:", e);
+        setError(e.code === "taken" ? "That username is taken." : "Couldn't save. Check your connection and try again.");
+      }
+      setBusy(false);
+    }
+    if (view === "blocked") return /* @__PURE__ */ React.createElement(BlockedModal, { ctx, onClose: () => setView("main") });
+    return /* @__PURE__ */ React.createElement(Modal, { title: "Account", onClose }, /* @__PURE__ */ React.createElement(UsernameField, { value: name, onChange: setName, social: social2, uid: user.uid, current: card.username, onState: setOk }), /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Name"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", value: shown, maxLength: 50, onChange: (e) => setShown(e.target.value) })), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", disabled: !changed || !ok || busy, onClick: save }, busy ? "Saving\u2026" : "Save"), /* @__PURE__ */ React.createElement("label", { className: "social-switch" }, /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, "Private account"), /* @__PURE__ */ React.createElement("small", null, isPrivate ? "Only followers you approve see your lists and activity." : "Anyone can follow you and see your lists and activity.")), /* @__PURE__ */ React.createElement("input", { type: "checkbox", role: "switch", checked: isPrivate, onChange: onTogglePrivate })), /* @__PURE__ */ React.createElement("div", { className: "social-links" }, /* @__PURE__ */ React.createElement("button", { onClick: onInvite }, "Invite friends"), /* @__PURE__ */ React.createElement("button", { onClick: () => setView("blocked") }, "Blocked people", ctx.connections.blocked.size ? ` (${ctx.connections.blocked.size})` : ""), /* @__PURE__ */ React.createElement("button", { onClick: onBackups }, "Backups")));
+  }
+  function BlockedModal({ ctx, onClose }) {
+    const people = usePeople(ctx, [...ctx.connections.blocked]);
+    return /* @__PURE__ */ React.createElement(Modal, { title: "Blocked people", onClose, closeLabel: "Back" }, /* @__PURE__ */ React.createElement("p", null, "They can't follow you or see your rankings while signed in, and aren't told."), !people ? /* @__PURE__ */ React.createElement(Loading, null) : people.length === 0 ? /* @__PURE__ */ React.createElement("p", null, "You haven't blocked anyone.") : /* @__PURE__ */ React.createElement("div", { className: "person-list" }, people.map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: p, ctx: { ...ctx, onViewProfile: () => {
+    } } }))));
+  }
+  function InviteModal({ card, onClose, onToast }) {
+    const link = profileLink(card);
+    const rows = useMemo(() => qr(link), [link]);
+    const n = rows.length + 8;
+    const path = rows.map((row, r) => row.map((dark, c) => dark ? `M${c + 4} ${r + 4}h1v1h-1z` : "").join("")).join("");
+    const share = () => {
+      if (navigator.share) navigator.share({ title: "Movi", text: `Follow me on Movi: @${card.username}`, url: link }).catch(() => {
+      });
+      else copy();
+    };
+    const copy = () => navigator.clipboard ? navigator.clipboard.writeText(link).then(() => onToast("Link copied."), () => onToast(link)) : onToast(link);
+    return /* @__PURE__ */ React.createElement(Modal, { title: "Invite friends", onClose }, /* @__PURE__ */ React.createElement("p", null, "They'll see your profile with a Follow button."), /* @__PURE__ */ React.createElement("svg", { className: "invite-qr", viewBox: `0 0 ${n} ${n}`, role: "img", "aria-label": `QR code for ${link}`, shapeRendering: "crispEdges" }, /* @__PURE__ */ React.createElement("rect", { width: n, height: n, fill: "#fff" }), /* @__PURE__ */ React.createElement("path", { d: path, fill: "#000" })), /* @__PURE__ */ React.createElement("div", { className: "invite-link" }, link.replace("https://", "")), /* @__PURE__ */ React.createElement("div", { className: "import-btns" }, /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: share }, "Share"), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: copy }, "Copy link")));
+  }
+  var REASONS = [["name", "Their name or username"], ["photo", "Their photo"], ["titles", "Titles they added"], ["harassment", "Harassment"], ["other", "Something else"]];
+  function ReportModal({ person, ctx, onClose, onToast }) {
+    const [reason, setReason] = useState("name");
+    const [details, setDetails] = useState("");
+    const [busy, setBusy] = useState(false);
+    async function send() {
+      setBusy(true);
+      try {
+        await ctx.social.report(ctx.uid, person.uid, reason, details);
+        onToast("Thanks. We'll take a look.");
+        onClose();
+      } catch (e) {
+        console.error(e);
+        onToast("Couldn't send the report. Try again.");
+        setBusy(false);
+      }
+    }
+    return /* @__PURE__ */ React.createElement(Modal, { title: `Report ${person.displayName}`, onClose, closeLabel: "Cancel" }, /* @__PURE__ */ React.createElement("fieldset", { className: "social-choice" }, /* @__PURE__ */ React.createElement("legend", null, "What's wrong?"), REASONS.map(([id, text]) => /* @__PURE__ */ React.createElement("label", { key: id }, /* @__PURE__ */ React.createElement("input", { type: "radio", name: "reason", checked: reason === id, onChange: () => setReason(id) }), /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, text))))), /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Anything else? (optional)"), /* @__PURE__ */ React.createElement("textarea", { className: "auth-input", rows: 3, maxLength: 500, value: details, onChange: (e) => setDetails(e.target.value) })), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", disabled: busy, onClick: send }, "Send report"));
+  }
+  function ProfileHeader({ person, ctx, score, onToast }) {
+    const [lists, setLists] = useState({ followers: void 0, following: void 0 });
+    const [open, setOpen] = useState(null);
+    const [menu, setMenu] = useState(false);
+    const [reporting, setReporting] = useState(false);
+    const { social: social2, uid, connections, act } = ctx;
+    const iFollow = connections.following.has(person.uid);
+    useEffect(() => {
+      let on = true;
+      setLists({ followers: void 0, following: void 0 });
+      if (!uid) return;
+      Promise.all([social2.people(person.uid, "followee"), social2.people(person.uid, "follower")]).then(([followers, following]) => {
+        if (on) setLists({ followers, following });
+      }, (e) => {
+        console.error(e);
+        if (on) setLists({ followers: null, following: null });
+      });
+      return () => {
+        on = false;
+      };
+    }, [person.uid, uid, iFollow]);
+    const count = (list) => list === void 0 ? "\u2013" : list === null ? "\u{1F512}" : list.length >= 200 ? "200+" : list.length;
+    const followsMe = connections.followers.has(person.uid);
+    const blocked = connections.blocked.has(person.uid);
+    return /* @__PURE__ */ React.createElement("div", { className: "profile-social" }, /* @__PURE__ */ React.createElement("div", { className: "person-username" }, "@", person.username, followsMe && /* @__PURE__ */ React.createElement("span", { className: "follows-you" }, "Follows you")), uid && /* @__PURE__ */ React.createElement("div", { className: "profile-counts" }, /* @__PURE__ */ React.createElement("button", { disabled: !lists.followers, onClick: () => setOpen("followers") }, /* @__PURE__ */ React.createElement("b", null, count(lists.followers)), " ", lists.followers && lists.followers.length === 1 ? "follower" : "followers"), /* @__PURE__ */ React.createElement("button", { disabled: !lists.following, onClick: () => setOpen("following") }, /* @__PURE__ */ React.createElement("b", null, count(lists.following)), " following"), score != null && /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, score, "%"), " match")), /* @__PURE__ */ React.createElement("div", { className: "profile-actions" }, /* @__PURE__ */ React.createElement(FollowButton, { person, ctx }), uid && uid !== person.uid && /* @__PURE__ */ React.createElement("button", { className: "follow-btn", "aria-haspopup": "menu", "aria-expanded": menu, "aria-label": "More", onClick: () => setMenu((m) => !m) }, "\u2022\u2022\u2022")), menu && /* @__PURE__ */ React.createElement("div", { className: "social-links profile-menu", role: "menu" }, followsMe && /* @__PURE__ */ React.createElement("button", { role: "menuitem", onClick: () => {
+      setMenu(false);
+      act.removeFollower(person);
+    } }, "Remove follower"), /* @__PURE__ */ React.createElement("button", { role: "menuitem", onClick: () => {
+      setMenu(false);
+      if (blocked) act.unblock(person);
+      else if (window.confirm(`Block ${person.displayName}? You'll stop following each other, and they won't be told.`)) act.block(person);
+    } }, blocked ? "Unblock" : "Block"), /* @__PURE__ */ React.createElement("button", { role: "menuitem", onClick: () => {
+      setMenu(false);
+      setReporting(true);
+    } }, "Report")), open && /* @__PURE__ */ React.createElement(PeopleModal, { title: open === "followers" ? "Followers" : "Following", uids: lists[open], ctx, onClose: () => setOpen(null) }), reporting && /* @__PURE__ */ React.createElement(ReportModal, { person, ctx, onClose: () => setReporting(false), onToast }));
+  }
+  function FeedPost({ ev, person, ctx, onMovieClick, timeAgo: timeAgo2 }) {
+    const label = ev.isTV ? "TV show" : "movie";
+    const name = /* @__PURE__ */ React.createElement("strong", null, person ? person.displayName : ev.displayName);
+    const ending = (n) => n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th";
+    const text = ev.type === "ranked" && ev.movie ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " ranked ", /* @__PURE__ */ React.createElement("strong", null, ev.movie.title), " at #", ev.rank, ev.isTV ? " (TV)" : "") : ev.type === "top10" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, "\u2019s top 10 ", ev.isTV ? "TV shows" : "movies", " changed") : ev.type === "milestone" ? /* @__PURE__ */ React.createElement(React.Fragment, null, "\u{1F389} ", name, " ranked their ", ev.count, ending(ev.count), " ", label, "!") : ev.type === "joined" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " joined Movi!") : null;
+    if (!text) return null;
+    const open = ev.type === "ranked" && ev.movie ? () => onMovieClick(ev.movie, !!ev.isTV) : () => ctx.onViewProfile(ev.uid);
+    return /* @__PURE__ */ React.createElement("div", { className: "activity-item clickable", role: "button", tabIndex: 0, onClick: open, onKeyDown: (e) => {
+      if (e.key === "Enter" && e.target === e.currentTarget) open();
+    } }, /* @__PURE__ */ React.createElement("button", { className: "feed-avatar", "aria-label": `See ${person ? person.displayName : ev.displayName}'s profile`, onClick: (e) => {
+      e.stopPropagation();
+      ctx.onViewProfile(ev.uid);
+    } }, /* @__PURE__ */ React.createElement(Avatar, { person: person || ev, size: 34 })), /* @__PURE__ */ React.createElement("div", { className: "activity-text" }, text), ev.type === "ranked" && ev.movie && ev.movie.poster && /* @__PURE__ */ React.createElement("img", { src: "https://image.tmdb.org/t/p/w92" + ev.movie.poster, alt: "", className: "activity-poster" }), /* @__PURE__ */ React.createElement("div", { className: "activity-time" }, timeAgo2(ev.timestamp)));
+  }
+  function Feed({ ctx, onMovieClick, timeAgo: timeAgo2, onFind }) {
+    const { social: social2, uid, connections } = ctx;
+    const uids = useMemo(() => [...connections.following.keys(), uid].sort(), [connections.following, uid]);
+    const key = uids.join();
+    const [posts, setPosts] = useState(null);
+    const [people, setPeople] = useState(/* @__PURE__ */ new Map());
+    const [shown, setShown] = useState(20);
+    useEffect(() => {
+      if (!connections.ready) return;
+      let on = true;
+      social2.feed(uids, 60).then(async (p) => {
+        const cards = await social2.getCards([...new Set(p.map((e) => e.uid))]);
+        if (on) {
+          setPeople(cards);
+          setPosts(p);
+        }
+      }).catch((e) => {
+        console.error("Feed couldn't load:", e);
+        if (on) setPosts([]);
+      });
+      return () => {
+        on = false;
+      };
+    }, [key, connections.ready]);
+    if (!posts) return /* @__PURE__ */ React.createElement(Loading, null);
+    const others = posts.filter((p) => p.uid !== uid);
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, connections.following.size === 0 && /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Your feed shows what people you follow are ranking."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: onFind }, "Find people")), connections.following.size > 0 && others.length === 0 && /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Nothing yet from the people you follow.")), /* @__PURE__ */ React.createElement("div", { className: "activity-feed" }, posts.slice(0, shown).map((ev) => /* @__PURE__ */ React.createElement(FeedPost, { key: ev._id, ev, person: people.get(ev.uid), ctx, onMovieClick, timeAgo: timeAgo2 })), posts.length > shown && /* @__PURE__ */ React.createElement("button", { className: "activity-more", onClick: () => setShown((s) => s + 20) }, "Show more")));
+  }
+  function Requests({ ctx }) {
+    const uids = [...ctx.connections.requests.keys()];
+    const people = usePeople(ctx, uids);
+    if (!uids.length) return null;
+    return /* @__PURE__ */ React.createElement("div", { className: "social-card" }, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Follow requests"), !people ? /* @__PURE__ */ React.createElement(Loading, null) : people.map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: p, ctx, actions: /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "follow-btn small primary", onClick: (e) => {
+      e.stopPropagation();
+      ctx.act.approve(p);
+    } }, "Approve"), /* @__PURE__ */ React.createElement("button", { className: "follow-btn small", onClick: (e) => {
+      e.stopPropagation();
+      ctx.act.removeFollower(p, true);
+    } }, "Decline")) })));
+  }
+  function NewFollowers({ ctx, since }) {
+    const uids = [...ctx.connections.followers].filter(([, at]) => at > since).sort((a, b) => b[1] - a[1]).map(([u]) => u).slice(0, 5);
+    const people = usePeople(ctx, uids);
+    if (!uids.length || !people || !people.length) return null;
+    return /* @__PURE__ */ React.createElement("div", { className: "social-card" }, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "New followers"), people.map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: p, ctx })));
+  }
+  function Following({ ctx, myMovies, myTv, me, tools, onFind }) {
+    const { social: social2, connections } = ctx;
+    const uids = useMemo(() => [...connections.following.keys()], [connections.following]);
+    const people = usePeople(ctx, connections.ready ? uids : null);
+    const [profiles, setProfiles] = useState(null);
+    const key = uids.join();
+    useEffect(() => {
+      let on = true;
+      social2.visibleProfiles(uids.slice(0, 50)).then((p) => {
+        if (on) setProfiles(p);
+      });
+      return () => {
+        on = false;
+      };
+    }, [key]);
+    const extra = useMemo(() => {
+      if (!profiles || !people) return null;
+      const named = new Map(people.map((p) => [p.uid, p]));
+      const all = [
+        ...profiles.map((p) => ({ ...p, displayName: named.has(p.uid) ? named.get(p.uid).displayName : p.displayName })),
+        { uid: ctx.uid, ...me, movies: myMovies, tvShows: myTv, movieCount: myMovies.length, tvShowCount: myTv.length }
+      ];
+      return {
+        trophies: tools.computeTrophies(all),
+        badges: tools.computePersonalBadges(all),
+        scores: new Map(profiles.map((p) => [p.uid, tools.computeCompatibility(myMovies, myTv, p.movies || [], p.tvShows || [])]))
+      };
+    }, [profiles, people, myMovies, myTv]);
+    if (!people) return /* @__PURE__ */ React.createElement(Loading, null);
+    if (!people.length) return /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "You aren't following anyone yet."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: onFind }, "Find people"));
+    const score = (p) => extra && extra.scores.get(p.uid) != null ? extra.scores.get(p.uid) : null;
+    const sorted = [...people].sort((a, b) => (score(b) ?? -1) - (score(a) ?? -1) || a.displayName.localeCompare(b.displayName));
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, extra && /* @__PURE__ */ React.createElement(tools.TrophyShelf, { title: "Awards among people you follow", trophies: extra.trophies, onViewProfile: ctx.onViewProfile }), /* @__PURE__ */ React.createElement("div", { className: "person-list" }, sorted.map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: p, ctx, score: score(p), badge: extra && extra.badges.get(p.uid) }))));
+  }
+  function FindPeople({ ctx, library, onInvite }) {
+    const { social: social2, uid, connections } = ctx;
+    const [text, setText] = useState("");
+    const [found, setFound] = useState(null);
+    const [friends, setFriends] = useState(null);
+    const [taste, setTaste] = useState(null);
+    useEffect(() => {
+      if (text.trim().length < 2) return setFound(null);
+      let on = true;
+      const t = setTimeout(() => social2.search(text).then((r) => {
+        if (on) setFound(r);
+      }, (e) => {
+        console.error(e);
+        if (on) setFound([]);
+      }), 300);
+      return () => {
+        on = false;
+        clearTimeout(t);
+      };
+    }, [text]);
+    useEffect(() => {
+      if (!connections.ready) return;
+      let on = true;
+      const load = (promise, set) => promise.then(async (list) => {
+        const cards = await social2.getCards([...new Set(list.flatMap((s) => [s.uid, ...s.via || []]))]);
+        if (on) set(list.filter((s) => cards.get(s.uid)).map((s) => ({ ...s, person: cards.get(s.uid), names: (s.via || []).map((v) => cards.get(v) && cards.get(v).displayName).filter(Boolean) })));
+      }).catch((e) => {
+        console.error("Suggestions couldn't load:", e);
+        if (on) set([]);
+      });
+      load(social2.suggestFriends(uid, connections), setFriends);
+      load(social2.suggestTaste(uid, library, connections), setTaste);
+      return () => {
+        on = false;
+      };
+    }, [connections.ready]);
+    const visible = (p) => p.uid !== uid && !connections.blocked.has(p.uid);
+    const mutual = (names) => names.length === 1 ? `Followed by ${names[0]}` : names.length === 2 ? `Followed by ${names[0]} and ${names[1]}` : `Followed by ${names[0]} and ${names.length - 1} others`;
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "find-row" }, /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "search", placeholder: "Search by name or @username", "aria-label": "Search for people", value: text, onChange: (e) => setText(e.target.value) }), /* @__PURE__ */ React.createElement("button", { className: "follow-btn primary", onClick: onInvite }, "Invite")), found ? found.filter(visible).length ? /* @__PURE__ */ React.createElement("div", { className: "person-list" }, found.filter(visible).map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: p, ctx }))) : /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "No one found. Check the spelling, or invite them.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, !friends || !taste ? /* @__PURE__ */ React.createElement(Loading, null) : /* @__PURE__ */ React.createElement(React.Fragment, null, friends.filter((s) => visible(s.person)).length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Friends of friends"), /* @__PURE__ */ React.createElement("div", { className: "person-list" }, friends.filter((s) => visible(s.person)).map((s) => /* @__PURE__ */ React.createElement(PersonRow, { key: s.uid, person: s.person, ctx, note: mutual(s.names) })))), taste.filter((s) => visible(s.person)).length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Similar taste"), /* @__PURE__ */ React.createElement("div", { className: "person-list" }, taste.filter((s) => visible(s.person)).map((s) => /* @__PURE__ */ React.createElement(PersonRow, { key: s.uid, person: s.person, ctx, note: `${s.shared} shared ${s.shared === 1 ? "favorite" : "favorites"}` })))), !friends.length && !taste.length && /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "No suggestions yet. Search for friends, or invite them.")))));
+  }
+  function FeedTab({ ctx, user, account, library, tools, onMovieClick, onInvite, onSignIn, onPickUsername, seenAt, adminPanel }) {
+    const [view, setView] = useState("feed");
+    if (!user) return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Sign in to follow friends and see what they're ranking."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: onSignIn }, "Sign in")));
+    if (account.failed) return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Your feed couldn't load. Check your connection and reload the page.")));
+    if (account.card === void 0) return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement(Loading, null));
+    if (account.card === null) return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Pick a username to follow friends and be found."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: onPickUsername }, "Pick a username")));
+    const n = ctx.connections;
+    const tabs = [["feed", "Feed"], ["following", `Following${n.ready ? ` (${n.following.size})` : ""}`], ["find", "Find people"]];
+    return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement("div", { className: "profile-subtabs", role: "tablist" }, tabs.map(([id, label]) => /* @__PURE__ */ React.createElement("button", { key: id, role: "tab", "aria-selected": view === id, className: "profile-subtab" + (view === id ? " active" : ""), onClick: () => setView(id) }, label))), view === "feed" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Requests, { ctx }), /* @__PURE__ */ React.createElement(NewFollowers, { ctx, since: seenAt }), /* @__PURE__ */ React.createElement(Feed, { ctx, onMovieClick, timeAgo: tools.timeAgo, onFind: () => setView("find") })), view === "following" && /* @__PURE__ */ React.createElement(Following, { ctx, myMovies: library.movies, myTv: library.tvShows, me: account.card, tools, onFind: () => setView("find") }), view === "find" && /* @__PURE__ */ React.createElement(FindPeople, { ctx, library, onInvite }), adminPanel);
+  }
+  function AdminPanel({ db: db2, ctx, loadProfiles, deleteProfile: deleteProfile2 }) {
+    const [open, setOpen] = useState(false);
+    const [reports, setReports] = useState(null);
+    const [profiles, setProfiles] = useState(null);
+    useEffect(() => {
+      if (!open) return;
+      db2.collection("reports").get().then((s) => setReports(s.docs.map((d) => ({ id: d.id, ...d.data() }))), (e) => {
+        console.error(e);
+        setReports([]);
+      });
+      loadProfiles().then(setProfiles);
+    }, [open]);
+    const person = (p) => ({ uid: p.uid, displayName: p.displayName || "Anonymous", username: p.uid.slice(0, 6), photoURL: p.photoURL, isPrivate: p.isPrivate });
+    return /* @__PURE__ */ React.createElement("div", { className: "social-card" }, /* @__PURE__ */ React.createElement("button", { className: "activity-more", "aria-expanded": open, onClick: () => setOpen((o) => !o) }, "Admin"), open && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Reports"), !reports ? /* @__PURE__ */ React.createElement(Loading, null) : reports.length === 0 ? /* @__PURE__ */ React.createElement("p", { className: "person-username" }, "None.") : reports.map((r) => /* @__PURE__ */ React.createElement("div", { key: r.id, className: "person-row", role: "button", tabIndex: 0, onClick: () => ctx.onViewProfile(r.reported) }, /* @__PURE__ */ React.createElement("div", { className: "person-info" }, /* @__PURE__ */ React.createElement("div", { className: "person-name" }, r.reason), /* @__PURE__ */ React.createElement("div", { className: "person-username" }, r.details || "No details")), /* @__PURE__ */ React.createElement("button", { className: "follow-btn small", onClick: (e) => {
+      e.stopPropagation();
+      db2.collection("reports").doc(r.id).delete().then(() => setReports((list) => list.filter((x) => x.id !== r.id)));
+    } }, "Done"))), /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Everyone"), !profiles ? /* @__PURE__ */ React.createElement(Loading, null) : profiles.map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: person(p), ctx, actions: p.uid === ctx.uid ? /* @__PURE__ */ React.createElement("span", null) : /* @__PURE__ */ React.createElement("button", { className: "follow-btn small", onClick: (e) => {
+      e.stopPropagation();
+      if (window.confirm(`Delete ${p.displayName || "this user"}'s profile?`)) deleteProfile2(p.uid).then(() => setProfiles((list) => list.filter((x) => x.uid !== p.uid)));
+    } }, "Delete") }))));
+  }
+
+  // src/app.jsx
+  var { useState: useState2, useEffect: useEffect2, useRef: useRef2, useMemo: useMemo2, useCallback: useCallback2 } = React;
   var FIREBASE_READY = typeof FIREBASE_CONFIG !== "undefined" && FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.apiKey !== "YOUR_API_KEY_HERE";
   var db = null;
   var auth = null;
@@ -666,6 +1601,11 @@
     if (movieId && /^\d+$/.test(movieId)) return { id: Number(movieId), isTV: false };
     if (tvId && /^\d+$/.test(tvId)) return { id: Number(tvId), isTV: true };
     return null;
+  }
+  function readUserRoute() {
+    var path = window.location.pathname.match(/^\/u\/@?([A-Za-z0-9_]{3,20})\/?$/);
+    var name = path ? path[1] : new URLSearchParams(window.location.search).get("user");
+    return name && /^[A-Za-z0-9_]{3,20}$/.test(name) ? name.toLowerCase() : null;
   }
   function titlePath(id, isTV) {
     return "/" + (isTV ? "tv" : "movie") + "/" + id;
@@ -1320,21 +2260,25 @@
     }
   }
   var _lastActivityWrite = 0;
+  var social = db && createSocial({ db, firebase });
+  var myCard = null;
   var cloud = db && createCloud({
     db,
     firebase,
+    hasCard: (uid) => !!myCard && myCard.uid === uid,
     identity: () => ({
-      displayName: auth.currentUser && auth.currentUser.displayName || "Anonymous",
+      displayName: myCard && myCard.displayName || auth.currentUser && auth.currentUser.displayName || "Anonymous",
       photoURL: auth.currentUser && auth.currentUser.photoURL || null
     })
   });
   function writeActivity(user, { edits, library, created }) {
-    if (!user || library.isPrivate) return;
+    if (!user) return;
     if (Date.now() - _lastActivityWrite < 3e4) return;
     const event = (fields) => writeActivityEvent({
       uid: user.uid,
-      displayName: user.displayName || "Anonymous",
+      displayName: myCard && myCard.displayName || user.displayName || "Anonymous",
       photoURL: user.photoURL || null,
+      visibility: library.isPrivate ? "followers" : "public",
       timestamp: firebase.firestore.FieldValue.serverTimestamp(),
       movie: null,
       rank: null,
@@ -1365,20 +2309,6 @@
     if (ranked(library.movies, edits.added.movies)) return;
     if (ranked(library.tvShows, edits.added.tvShows, { isTV: true })) return;
     if (edits.top10.tvShows) event({ type: "top10", isTV: true });
-  }
-  async function loadActivityFeed(limit) {
-    if (!db) return [];
-    try {
-      var snap = await db.collection("activity").orderBy("timestamp", "desc").limit(limit || 20).get();
-      return snap.docs.map(function(d) {
-        var data = d.data();
-        data._id = d.id;
-        return data;
-      });
-    } catch (e) {
-      console.error("Failed to load activity feed:", e);
-      return [];
-    }
   }
   async function fetchProfile(uid) {
     if (!db) return null;
@@ -1426,24 +2356,12 @@
       console.error("Failed to delete profile:", e);
     }
   }
-  async function loadCommunityProfiles() {
-    if (!db) return [];
+  async function loadAllProfiles() {
     try {
-      const snap = await db.collection("profiles").orderBy("updatedAt", "desc").limit(50).get();
-      const all = snap.docs.map((d) => ({ uid: d.id, ...d.data() })).filter((p) => (p.movieCount || 0) > 0 || (p.tvShowCount || 0) > 0);
-      const byName = /* @__PURE__ */ new Map();
-      all.forEach((p) => {
-        const name = (p.displayName || "").toLowerCase().trim();
-        const existing = byName.get(name);
-        const total = (p.movieCount || 0) + (p.tvShowCount || 0);
-        const existingTotal = existing ? (existing.movieCount || 0) + (existing.tvShowCount || 0) : 0;
-        if (!existing || total > existingTotal) {
-          byName.set(name, p);
-        }
-      });
-      return Array.from(byName.values());
+      const snap = await db.collection("profiles").orderBy("updatedAt", "desc").limit(200).get();
+      return snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
     } catch (e) {
-      console.error("Failed to load community:", e);
+      console.error("Failed to load profiles:", e);
       return [];
     }
   }
@@ -1527,11 +2445,11 @@
   }
   function Recommendations({ onSelect, onBookmark, rankedIds, watchlistIds, rankedList, localDb, mode }) {
     const isTV = mode === "tv";
-    const [tmdbCats, setTmdbCats] = useState({});
-    const [expandedCat, setExpandedCat] = useState(null);
-    const rankedCountRef = useRef(0);
-    const endpointsRef = useRef({});
-    useEffect(() => {
+    const [tmdbCats, setTmdbCats] = useState2({});
+    const [expandedCat, setExpandedCat] = useState2(null);
+    const rankedCountRef = useRef2(0);
+    const endpointsRef = useRef2({});
+    useEffect2(() => {
       if (!TMDB_API_KEY) return;
       const base = "https://api.themoviedb.org/3";
       const type = isTV ? "tv" : "movie";
@@ -1628,7 +2546,7 @@
       });
       rankedCountRef.current = rankedIds.size;
     }, [isTV, rankedIds.size]);
-    useEffect(function() {
+    useEffect2(function() {
       function handleKey(e) {
         if (e.key === "Escape") setExpandedCat(null);
       }
@@ -1637,7 +2555,7 @@
         document.removeEventListener("keydown", handleKey);
       };
     }, []);
-    var loadThrottleRef = useRef({});
+    var loadThrottleRef = useRef2({});
     function loadMoreMovies(catKey) {
       var now = Date.now();
       if (loadThrottleRef.current[catKey] && now - loadThrottleRef.current[catKey] < 800) return;
@@ -1684,7 +2602,7 @@
       if (!d) return [];
       return d.movies || d;
     }
-    const categories = useMemo(() => {
+    const categories = useMemo2(() => {
       const db2 = localDb;
       const genre1 = isTV ? "Drama" : "Horror";
       const genre2 = isTV ? "Comedy" : "Animation";
@@ -1782,7 +2700,7 @@
     }
     var ROW_INITIAL = 20;
     var ROW_STEP = 20;
-    var [rowLimits, setRowLimits] = useState({});
+    var [rowLimits, setRowLimits] = useState2({});
     function getRowLimit(catKey) {
       return rowLimits[catKey] || ROW_INITIAL;
     }
@@ -1862,13 +2780,13 @@
     }), isLoadingExpanded && /* @__PURE__ */ React.createElement("div", { className: "expanded-cat-loader" }, /* @__PURE__ */ React.createElement("div", { className: "recs-spinner" })), !isLoadingExpanded && !hasMoreExpanded && /* @__PURE__ */ React.createElement("div", { className: "expanded-cat-end" }, "That's all!")))));
   }
   function SearchBar({ onSelect, onBookmark, onRerank, rankedIds, watchlistIds, localDb, searchFn, placeholder, customLabel, dupeLabel }) {
-    const [query, setQuery] = useState("");
-    const [open, setOpen] = useState(false);
-    const [tmdbResults, setTmdbResults] = useState([]);
-    const [searching, setSearching] = useState(false);
-    const containerRef = useRef(null);
-    const debounceRef = useRef(null);
-    const localResults = useMemo(() => {
+    const [query, setQuery] = useState2("");
+    const [open, setOpen] = useState2(false);
+    const [tmdbResults, setTmdbResults] = useState2([]);
+    const [searching, setSearching] = useState2(false);
+    const containerRef = useRef2(null);
+    const debounceRef = useRef2(null);
+    const localResults = useMemo2(() => {
       if (!query.trim()) return [];
       const q = query.toLowerCase();
       return (localDb || MOVIE_DB).filter(
@@ -1876,7 +2794,7 @@
       ).slice(0, 10);
     }, [query, localDb]);
     const activeFn = searchFn || searchTMDB;
-    useEffect(() => {
+    useEffect2(() => {
       if (!TMDB_API_KEY || !query.trim() || query.trim().length < 2) {
         setTmdbResults([]);
         setSearching(false);
@@ -1891,15 +2809,15 @@
       }, 350);
       return () => clearTimeout(debounceRef.current);
     }, [query, activeFn]);
-    const results = useMemo(() => {
+    const results = useMemo2(() => {
       const localIds = new Set(localResults.map((m) => m.id));
       const extra = tmdbResults.filter((m) => !localIds.has(m.id));
       return [...localResults, ...extra].slice(0, 15);
     }, [localResults, tmdbResults]);
-    useEffect(() => {
+    useEffect2(() => {
       setOpen(results.length > 0 || query.trim().length > 0);
     }, [results, query]);
-    useEffect(() => {
+    useEffect2(() => {
       function handleClick(e) {
         if (containerRef.current && !containerRef.current.contains(e.target)) setOpen(false);
       }
@@ -1967,11 +2885,11 @@
     }), searching && /* @__PURE__ */ React.createElement("div", { style: { textAlign: "center", padding: "10px", color: "var(--text-muted)", fontSize: "0.85rem" } }, "Searching TMDB..."), query.trim() && /* @__PURE__ */ React.createElement("div", { className: "search-add-custom", onClick: handleAddCustom }, /* @__PURE__ */ React.createElement("div", { className: "search-add-icon" }, "+"), /* @__PURE__ */ React.createElement("div", null, 'Add "', query.trim(), '" as custom ', customLabel || "movie"))));
   }
   function ComparisonView({ session, onChoice, onCancel, onWatchlist, onSkip, itemLabel }) {
-    const [picked, setPicked] = useState(null);
-    useEffect(() => {
+    const [picked, setPicked] = useState2(null);
+    useEffect2(() => {
       setPicked(null);
     }, [session && session.step, session && session.newMovie && session.newMovie.id]);
-    useEffect(() => {
+    useEffect2(() => {
       if (!session || session.done) return;
       function handleKey(e) {
         if (e.key === "Escape") onCancel();
@@ -2053,33 +2971,33 @@
     ), /* @__PURE__ */ React.createElement("button", { className: "comparison-cancel", onClick: onCancel, style: { marginTop: 0 } }, "Cancel"))));
   }
   function RankedList({ list, onRemove, onClear, onShare, onShareCard, onMove, readOnly, user, onAddMovie, onBookmark, rankedIds, watchlistIds, itemLabel, onMovieClick, isPrivate, onTogglePrivate, onImport, onUndoImport }) {
-    const [confirmClear, setConfirmClear] = useState(false);
-    const [confirmUndo, setConfirmUndo] = useState(false);
-    const [genreFilter, setGenreFilter] = useState(null);
-    const [dragIndex, setDragIndex] = useState(null);
-    const [overIndex, setOverIndex] = useState(null);
-    const [rankShowAll, setRankShowAll] = useState(false);
+    const [confirmClear, setConfirmClear] = useState2(false);
+    const [confirmUndo, setConfirmUndo] = useState2(false);
+    const [genreFilter, setGenreFilter] = useState2(null);
+    const [dragIndex, setDragIndex] = useState2(null);
+    const [overIndex, setOverIndex] = useState2(null);
+    const [rankShowAll, setRankShowAll] = useState2(false);
     const RANK_INITIAL_LIMIT = 50;
-    const listRef = useRef(null);
-    const isDraggingRef = useRef(false);
-    const startPosRef = useRef({ x: 0, y: 0, index: null });
-    const cloneRef = useRef(null);
-    const scrollIntervalRef = useRef(null);
-    const itemRectsRef = useRef([]);
-    const lastClientYRef = useRef(0);
+    const listRef = useRef2(null);
+    const isDraggingRef = useRef2(false);
+    const startPosRef = useRef2({ x: 0, y: 0, index: null });
+    const cloneRef = useRef2(null);
+    const scrollIntervalRef = useRef2(null);
+    const itemRectsRef = useRef2([]);
+    const lastClientYRef = useRef2(0);
     const total = list.length;
-    const indexMap = useMemo(() => {
+    const indexMap = useMemo2(() => {
       var m = /* @__PURE__ */ new Map();
       list.forEach(function(movie, idx) {
         m.set(movie.id, idx);
       });
       return m;
     }, [list]);
-    const genres = useMemo(() => [...new Set(list.map((m) => m.genre).filter(Boolean))].sort(), [list]);
+    const genres = useMemo2(() => [...new Set(list.map((m) => m.genre).filter(Boolean))].sort(), [list]);
     const filteredList = genreFilter ? list.filter((m) => m.genre === genreFilter) : list;
     const displayList = !rankShowAll && filteredList.length > RANK_INITIAL_LIMIT ? filteredList.slice(0, RANK_INITIAL_LIMIT) : filteredList;
     const hasMoreRanked = filteredList.length > RANK_INITIAL_LIMIT && !rankShowAll;
-    useEffect(() => {
+    useEffect2(() => {
       return () => {
         if (cloneRef.current) {
           cloneRef.current.remove();
@@ -2277,11 +3195,11 @@
     } }, "Yes, Undo Import"), /* @__PURE__ */ React.createElement("button", { className: "confirm-no", onClick: () => setConfirmUndo(false) }, "Cancel")))));
   }
   function LetterboxdImport({ onImport, onClose, existingCount }) {
-    const [step, setStep] = useState("upload");
-    const [progress, setProgress] = useState({ current: 0, total: 0 });
-    const [matched, setMatched] = useState([]);
-    const [failed, setFailed] = useState([]);
-    const [showFailed, setShowFailed] = useState(false);
+    const [step, setStep] = useState2("upload");
+    const [progress, setProgress] = useState2({ current: 0, total: 0 });
+    const [matched, setMatched] = useState2([]);
+    const [failed, setFailed] = useState2([]);
+    const [showFailed, setShowFailed] = useState2(false);
     function handleFile(e) {
       var file = e.target.files[0];
       if (!file) return;
@@ -2380,83 +3298,6 @@
     if (days < 30) return days + "d ago";
     var months = Math.floor(days / 30);
     return months + "mo ago";
-  }
-  function ActivityFeed({ onMovieClick }) {
-    const [events, setEvents] = useState([]);
-    const [expanded, setExpanded] = useState(false);
-    const [loading, setLoading] = useState(true);
-    useEffect(function() {
-      loadActivityFeed(20).then(function(feed) {
-        setEvents(feed);
-        setLoading(false);
-      });
-    }, []);
-    if (loading || events.length === 0) return null;
-    var visible = expanded ? events : events.slice(0, 5);
-    function renderEvent(ev) {
-      var text = "";
-      var label = ev.isTV ? "TV show" : "movie";
-      if (ev.type === "ranked" && ev.movie) {
-        text = React.createElement(
-          "span",
-          null,
-          React.createElement("strong", null, ev.displayName),
-          " ranked ",
-          React.createElement("strong", null, ev.movie.title),
-          " at #" + ev.rank + (ev.isTV ? " (TV)" : "")
-        );
-      } else if (ev.type === "top10") {
-        text = React.createElement(
-          "span",
-          null,
-          React.createElement("strong", null, ev.displayName),
-          "\u2019s top 10 " + (ev.isTV ? "TV shows" : "movies") + " changed"
-        );
-      } else if (ev.type === "milestone") {
-        text = React.createElement(
-          "span",
-          null,
-          "\u{1F389} ",
-          React.createElement("strong", null, ev.displayName),
-          " ranked their " + ev.count + (ev.count === 1 ? "st" : ev.count === 2 ? "nd" : ev.count === 3 ? "rd" : "th") + " " + label + "!"
-        );
-      } else if (ev.type === "joined") {
-        text = React.createElement(
-          "span",
-          null,
-          React.createElement("strong", null, ev.displayName),
-          " joined MOVI!"
-        );
-      }
-      var clickable = ev.type === "ranked" && ev.movie && !!onMovieClick;
-      return React.createElement(
-        "div",
-        {
-          key: ev._id,
-          className: "activity-item" + (clickable ? " clickable" : ""),
-          onClick: clickable ? function() {
-            onMovieClick(ev.movie, !!ev.isTV);
-          } : void 0,
-          title: clickable ? "See where you ranked " + ev.movie.title : void 0
-        },
-        ev.photoURL ? React.createElement("img", { src: ev.photoURL, className: "activity-avatar", referrerPolicy: "no-referrer" }) : React.createElement("div", { className: "activity-avatar-ph" }, (ev.displayName || "?")[0]),
-        React.createElement("div", { className: "activity-text" }, text),
-        ev.type === "ranked" && ev.movie && ev.movie.poster ? React.createElement("img", { src: "https://image.tmdb.org/t/p/w92" + ev.movie.poster, className: "activity-poster" }) : null,
-        React.createElement("div", { className: "activity-time" }, timeAgo(ev.timestamp))
-      );
-    }
-    return React.createElement(
-      "div",
-      { className: "activity-feed" },
-      React.createElement("div", { className: "activity-feed-title" }, "Recent Activity"),
-      visible.map(renderEvent),
-      !expanded && events.length > 5 ? React.createElement("button", { className: "activity-more", onClick: function() {
-        setExpanded(true);
-      } }, "Show more") : null,
-      expanded && events.length > 5 ? React.createElement("button", { className: "activity-more", onClick: function() {
-        setExpanded(false);
-      } }, "Show less") : null
-    );
   }
   function computeTrophies(allProfiles) {
     if (!allProfiles || allProfiles.length < 2) return [];
@@ -3198,8 +4039,8 @@
     });
     return result;
   }
-  function TrophyShelf({ trophies, onViewProfile }) {
-    const [selected, setSelected] = useState(null);
+  function TrophyShelf({ title, trophies, onViewProfile }) {
+    const [selected, setSelected] = useState2(null);
     if (!trophies || trophies.length === 0) return null;
     function renderAvatar(p) {
       if (!p) return null;
@@ -3208,7 +4049,7 @@
     return React.createElement(
       "div",
       null,
-      React.createElement("div", { className: "trophy-section-title" }, "\u{1F3C6} Community Awards"),
+      React.createElement("div", { className: "trophy-section-title" }, "\u{1F3C6} " + title),
       selected !== null && trophies[selected] ? React.createElement(
         "div",
         { className: "trophy-explainer" },
@@ -3256,142 +4097,37 @@
       )
     );
   }
-  function CommunityView({ onViewProfile, currentUid, currentDisplayName, currentPhotoURL, isAdmin, myMovies, myTv, onMovieClick }) {
-    const [profiles, setProfiles] = useState([]);
-    const [me, setMe] = useState(null);
-    const [trophies, setTrophies] = useState([]);
-    const [badges, setBadges] = useState(/* @__PURE__ */ new Map());
-    const [loading, setLoading] = useState(true);
-    const [showExplainer, setShowExplainer] = useState(false);
-    const [badgeModal, setBadgeModal] = useState(null);
-    useEffect(() => {
-      loadCommunityProfiles().then((p) => {
-        setTrophies(computeTrophies(p.filter((pr) => !pr.isPrivate)));
-        let mine = currentUid ? p.find((pr) => pr.uid === currentUid) : null;
-        if (!mine && currentUid && (myMovies && myMovies.length > 0 || myTv && myTv.length > 0)) {
-          mine = {
-            uid: currentUid,
-            displayName: currentDisplayName || "You",
-            photoURL: currentPhotoURL || null,
-            movies: myMovies || [],
-            tvShows: myTv || [],
-            movieCount: (myMovies || []).length,
-            tvShowCount: (myTv || []).length
-          };
-        }
-        setMe(mine || null);
-        const allForBadges = mine && !p.find((pr) => pr.uid === currentUid) ? [...p, mine] : p;
-        setBadges(computePersonalBadges(allForBadges));
-        let filtered = p.filter((pr) => pr.uid !== currentUid);
-        const hasMyRankings = myMovies && myMovies.length > 0 || myTv && myTv.length > 0;
-        if (hasMyRankings) {
-          filtered = filtered.map((pr) => ({
-            ...pr,
-            compatibility: computeCompatibility(myMovies || [], myTv || [], pr.movies || [], pr.tvShows || [])
-          }));
-          filtered.sort((a, b) => {
-            if (a.compatibility !== null && b.compatibility !== null) return b.compatibility - a.compatibility;
-            if (a.compatibility !== null) return -1;
-            if (b.compatibility !== null) return 1;
-            return 0;
-          });
-        }
-        setProfiles(filtered);
-        setLoading(false);
-      });
-    }, [currentUid, currentDisplayName, currentPhotoURL, myMovies, myTv]);
-    function renderCard(p, opts) {
-      opts = opts || {};
-      const isYou = !!opts.isYou;
-      const badge = badges.get(p.uid);
-      return /* @__PURE__ */ React.createElement("div", { key: p.uid, className: "community-card" + (isYou ? " community-card-you" : ""), onClick: () => onViewProfile(p.uid) }, p.photoURL ? /* @__PURE__ */ React.createElement("img", { src: p.photoURL, alt: "", className: "community-card-avatar", referrerPolicy: "no-referrer" }) : /* @__PURE__ */ React.createElement("div", { className: "community-card-avatar-ph" }, (p.displayName || "?")[0]), /* @__PURE__ */ React.createElement("div", { className: "community-card-info" }, /* @__PURE__ */ React.createElement("div", { className: "community-card-name-row" }, /* @__PURE__ */ React.createElement("span", { className: "community-card-name" }, p.displayName || "Anonymous", isAdmin && p.isPrivate ? " \u{1F512}" : ""), isYou && /* @__PURE__ */ React.createElement("span", { className: "community-you-tag" }, "You")), /* @__PURE__ */ React.createElement("div", { className: "community-card-meta" }, (p.movieCount || 0) > 0 && `${p.movieCount} movies`, (p.movieCount || 0) > 0 && (p.tvShowCount || 0) > 0 && " \xB7 ", (p.tvShowCount || 0) > 0 && `${p.tvShowCount} shows`, (p.movieCount || 0) === 0 && (p.tvShowCount || 0) === 0 && "No rankings yet", " ranked"), badge && /* @__PURE__ */ React.createElement(
-        "div",
-        {
-          className: "personal-badge",
-          title: badge.tooltip,
-          onClick: (e) => {
-            e.stopPropagation();
-            setBadgeModal({ ...badge, ownerName: p.displayName || "Anonymous", isYou });
-          }
-        },
-        /* @__PURE__ */ React.createElement("span", { className: "personal-badge-emoji" }, badge.emoji),
-        /* @__PURE__ */ React.createElement("span", { className: "personal-badge-label" }, badge.label)
-      ), p.movies && p.movies.length > 0 && (!p.isPrivate || isAdmin || isYou) && /* @__PURE__ */ React.createElement("div", { className: "community-card-top" }, p.movies.slice(0, 5).map((m) => /* @__PURE__ */ React.createElement(
-        Poster,
-        {
-          key: m.id,
-          poster: m.poster,
-          title: m.title,
-          style: { width: 28, height: 42, borderRadius: 4 }
-        }
-      )))), !isYou && p.compatibility !== void 0 && p.compatibility !== null && /* @__PURE__ */ React.createElement(
-        "div",
-        {
-          className: `compatibility-badge ${p.compatibility >= 70 ? "compatibility-high" : p.compatibility >= 40 ? "compatibility-mid" : "compatibility-low"}`,
-          onClick: (e) => {
-            e.stopPropagation();
-            setShowExplainer((prev) => !prev);
-          }
-        },
-        p.compatibility,
-        "%"
-      ), !isYou && p.compatibility === null && (myMovies && myMovies.length > 0 || myTv && myTv.length > 0) && /* @__PURE__ */ React.createElement(
-        "div",
-        {
-          className: "compatibility-badge compatibility-low",
-          onClick: (e) => {
-            e.stopPropagation();
-            setShowExplainer((prev) => !prev);
-          }
-        },
-        "\u2014"
-      ), /* @__PURE__ */ React.createElement("div", { className: "community-card-arrow" }, "\u203A"), !isYou && isAdmin && /* @__PURE__ */ React.createElement(
-        "button",
-        {
-          className: "community-delete-btn",
-          onClick: (e) => {
-            e.stopPropagation();
-            if (confirm(`Delete ${p.displayName || "this user"}'s profile?`)) {
-              deleteProfile(p.uid).then(() => {
-                setProfiles((prev) => prev.filter((pr) => pr.uid !== p.uid));
-              });
-            }
-          },
-          title: "Delete profile"
-        },
-        "\u{1F5D1}"
-      ));
-    }
-    if (!FIREBASE_READY) {
-      return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement("div", { className: "community-empty" }, /* @__PURE__ */ React.createElement("p", { style: { fontSize: "2rem", marginBottom: 10 } }, "\u{1F465}"), /* @__PURE__ */ React.createElement("p", null, "Set up Firebase to see other users' rankings."), /* @__PURE__ */ React.createElement("p", { style: { fontSize: "0.8rem", marginTop: 8 } }, "See firebase-config.js for instructions.")));
-    }
-    if (loading) {
-      return /* @__PURE__ */ React.createElement("div", { className: "community-section", style: { textAlign: "center", padding: 40 } }, /* @__PURE__ */ React.createElement("div", { className: "spinner" }), /* @__PURE__ */ React.createElement("p", { style: { color: "var(--text-muted)", marginTop: 12, fontSize: "0.85rem" } }, "Loading community..."));
-    }
-    if (profiles.length === 0 && !me) {
-      return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement("div", { className: "community-empty" }, /* @__PURE__ */ React.createElement("p", { style: { fontSize: "2rem", marginBottom: 10 } }, "\u{1F465}"), /* @__PURE__ */ React.createElement("p", null, "No other users yet. Share your link with friends!")));
-    }
-    return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, showExplainer && /* @__PURE__ */ React.createElement("div", { className: "compat-explainer" }, /* @__PURE__ */ React.createElement("button", { className: "compat-explainer-close", onClick: () => setShowExplainer(false) }, "\xD7"), "Compatibility % is based on how many movies you have in common and how similarly you ranked them. Higher % = more similar taste!"), /* @__PURE__ */ React.createElement(TrophyShelf, { trophies, onViewProfile }), /* @__PURE__ */ React.createElement(ActivityFeed, { onMovieClick }), me && /* @__PURE__ */ React.createElement("div", { className: "community-you-block" }, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Your Profile"), renderCard(me, { isYou: true })), profiles.length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, me && /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Community"), /* @__PURE__ */ React.createElement("div", { className: "community-list" }, profiles.map((p) => renderCard(p)))), badgeModal && /* @__PURE__ */ React.createElement("div", { className: "badge-modal-backdrop", onClick: () => setBadgeModal(null) }, /* @__PURE__ */ React.createElement("div", { className: "badge-modal", onClick: (e) => e.stopPropagation() }, /* @__PURE__ */ React.createElement("button", { className: "badge-modal-close", onClick: () => setBadgeModal(null) }, "\xD7"), /* @__PURE__ */ React.createElement("div", { className: "badge-modal-emoji" }, badgeModal.emoji), /* @__PURE__ */ React.createElement("div", { className: "badge-modal-label" }, badgeModal.label), /* @__PURE__ */ React.createElement("div", { className: "badge-modal-who" }, badgeModal.isYou ? "Your trophy" : badgeModal.ownerName + "'s trophy"), /* @__PURE__ */ React.createElement("div", { className: "badge-modal-tooltip" }, badgeModal.tooltip), /* @__PURE__ */ React.createElement("button", { className: "badge-modal-action", onClick: () => setBadgeModal(null) }, "Got it"))));
-  }
-  function ProfileView({ uid, onBack, onAddMovie, onBookmark, rankedIds, tvRankedIds, watchlistIds, tvWatchlistIds, defaultTab, isAdmin, onTabChange, onMovieClick }) {
-    const [profile, setProfile] = useState(null);
-    const [loading, setLoading] = useState(true);
-    const [profileTab, setProfileTab] = useState(defaultTab || "movies");
-    const [editedMovies, setEditedMovies] = useState(null);
-    const [editedTv, setEditedTv] = useState(null);
-    const [saving, setSaving] = useState(false);
-    useEffect(() => {
-      loadProfile(uid).then((p) => {
+  function ProfileView({ uid, onBack, onAddMovie, onBookmark, rankedIds, tvRankedIds, watchlistIds, tvWatchlistIds, defaultTab, isAdmin, onTabChange, onMovieClick, ctx, myMovies, myTv, onToast }) {
+    const [profile, setProfile] = useState2(null);
+    const [card, setCard] = useState2(null);
+    const [loading, setLoading] = useState2(true);
+    const [profileTab, setProfileTab] = useState2(defaultTab || "movies");
+    const [editedMovies, setEditedMovies] = useState2(null);
+    const [editedTv, setEditedTv] = useState2(null);
+    const [saving, setSaving] = useState2(false);
+    const connected = ctx.connections.following.has(uid);
+    useEffect2(() => {
+      let on = true;
+      Promise.all([
+        social.visibleProfiles([uid]).then((list) => list[0] || null),
+        social.getCards([uid], { fresh: true }).then((m) => m.get(uid) || null).catch(() => null)
+      ]).then(([p, c]) => {
+        if (!on) return;
         setProfile(p);
-        if (p) {
-          setEditedMovies(p.movies || []);
-          setEditedTv(p.tvShows || []);
-        }
+        setCard(c);
+        setEditedMovies(p ? p.movies || [] : null);
+        setEditedTv(p ? p.tvShows || [] : null);
         setLoading(false);
       });
-    }, [uid]);
+      return () => {
+        on = false;
+      };
+    }, [uid, connected]);
     if (loading) {
       return /* @__PURE__ */ React.createElement("div", { style: { textAlign: "center", padding: 60 } }, /* @__PURE__ */ React.createElement("div", { className: "spinner" }), /* @__PURE__ */ React.createElement("p", { style: { color: "var(--text-muted)", marginTop: 12 } }, "Loading rankings..."));
+    }
+    if (!profile && card) {
+      return /* @__PURE__ */ React.createElement("div", { className: "profile-banner" }, card.photoURL ? /* @__PURE__ */ React.createElement("img", { src: card.photoURL, alt: "", className: "profile-avatar", referrerPolicy: "no-referrer" }) : /* @__PURE__ */ React.createElement("div", { className: "profile-avatar-ph" }, card.displayName[0]), /* @__PURE__ */ React.createElement("div", { className: "profile-name" }, card.displayName), /* @__PURE__ */ React.createElement(ProfileHeader, { person: card, ctx, onToast }), /* @__PURE__ */ React.createElement("p", { className: "profile-locked" }, card.isPrivate ? ctx.connections.requested.has(uid) ? "Your request is waiting for approval." : "\u{1F512} This account is private. Follow to see their rankings." : "These rankings aren't available."), /* @__PURE__ */ React.createElement("button", { className: "profile-back", onClick: onBack }, "\u2190 Back"));
     }
     if (!profile) {
       return /* @__PURE__ */ React.createElement("div", { style: { textAlign: "center", padding: 60 } }, /* @__PURE__ */ React.createElement("p", { style: { color: "var(--text-muted)" } }, "Profile not found."), /* @__PURE__ */ React.createElement("button", { className: "profile-back", onClick: onBack }, "Go Back"));
@@ -3440,7 +4176,15 @@
       }
     }
     const hasChanges = isAdmin && (JSON.stringify(editedMovies) !== JSON.stringify(profile.movies || []) || JSON.stringify(editedTv) !== JSON.stringify(profile.tvShows || []));
-    return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "profile-banner" }, profile.photoURL ? /* @__PURE__ */ React.createElement("img", { src: profile.photoURL, alt: "", className: "profile-avatar", referrerPolicy: "no-referrer" }) : /* @__PURE__ */ React.createElement("div", { className: "profile-avatar-ph" }, (profile.displayName || "?")[0]), /* @__PURE__ */ React.createElement("div", { className: "profile-name" }, profile.displayName || "Anonymous"), isAdmin && /* @__PURE__ */ React.createElement("div", { style: { color: "var(--gold)", fontSize: "0.75rem", fontWeight: 600, marginBottom: 4 } }, "ADMIN MODE", profile.isPrivate ? " \u{1F512} Private" : ""), /* @__PURE__ */ React.createElement("div", { className: "profile-count" }, movieList.length > 0 && `${movieList.length} movies`, movieList.length > 0 && tvList.length > 0 && " \xB7 ", tvList.length > 0 && `${tvList.length} shows`, " ranked"), /* @__PURE__ */ React.createElement("div", { className: "profile-subtabs" }, /* @__PURE__ */ React.createElement(
+    return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "profile-banner" }, profile.photoURL ? /* @__PURE__ */ React.createElement("img", { src: profile.photoURL, alt: "", className: "profile-avatar", referrerPolicy: "no-referrer" }) : /* @__PURE__ */ React.createElement("div", { className: "profile-avatar-ph" }, (profile.displayName || "?")[0]), /* @__PURE__ */ React.createElement("div", { className: "profile-name" }, card && card.displayName || profile.displayName || "Anonymous"), card && /* @__PURE__ */ React.createElement(
+      ProfileHeader,
+      {
+        person: card,
+        ctx,
+        onToast,
+        score: ctx.uid && ctx.uid !== uid ? computeCompatibility(myMovies, myTv, movieList, tvList) : null
+      }
+    ), isAdmin && /* @__PURE__ */ React.createElement("div", { style: { color: "var(--gold)", fontSize: "0.75rem", fontWeight: 600, marginBottom: 4 } }, "ADMIN MODE", profile.isPrivate ? " \u{1F512} Private" : ""), /* @__PURE__ */ React.createElement("div", { className: "profile-count" }, movieList.length > 0 && `${movieList.length} movies`, movieList.length > 0 && tvList.length > 0 && " \xB7 ", tvList.length > 0 && `${tvList.length} shows`, " ranked"), /* @__PURE__ */ React.createElement("div", { className: "profile-subtabs" }, /* @__PURE__ */ React.createElement(
       "button",
       {
         className: `profile-subtab ${profileTab === "movies" ? "active" : ""}`,
@@ -3488,7 +4232,7 @@
         onMovieClick,
         itemLabel: profileTab === "tv" ? "TV show" : "movie"
       }
-    ) : profile.isPrivate ? /* @__PURE__ */ React.createElement("div", { style: { textAlign: "center", padding: "60px 20px", color: "var(--text-muted)" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: "2.5rem", marginBottom: 12 } }, "\u{1F512}"), /* @__PURE__ */ React.createElement("div", { style: { fontSize: "1rem", fontWeight: 600, marginBottom: 6 } }, "Rankings are private"), /* @__PURE__ */ React.createElement("div", { style: { fontSize: "0.8rem" } }, "This user has chosen to keep their rankings hidden.")) : /* @__PURE__ */ React.createElement(
+    ) : /* @__PURE__ */ React.createElement(
       RankedList,
       {
         list: activeList,
@@ -3504,7 +4248,9 @@
   }
   function AuthBar({
     user,
+    card,
     syncStatus,
+    onAccount,
     onRestore,
     onSignIn,
     onSignOut,
@@ -3581,12 +4327,12 @@
     if (!user) {
       return /* @__PURE__ */ React.createElement("div", { className: "auth-bar", style: { flexDirection: "column", alignItems: "stretch", gap: "8px" } }, /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signin", onClick: onSignIn }, "Sign in with Google"), /* @__PURE__ */ React.createElement("div", { className: "auth-divider" }, "or"), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-email", onClick: () => setAuthMode("signin") }, "Sign in with Email"));
     }
-    return /* @__PURE__ */ React.createElement("div", { className: "auth-bar" }, /* @__PURE__ */ React.createElement("div", { className: "auth-sync" }, /* @__PURE__ */ React.createElement("span", { className: "auth-sync-dot" + (syncStatus === "synced" ? "" : " pending") }), " ", { synced: "Synced", saving: "Saving\u2026", loading: "Syncing\u2026", blocked: "Sync off" }[syncStatus] || "Waiting to sync"), /* @__PURE__ */ React.createElement("div", { className: "auth-user" }, user.photoURL ? /* @__PURE__ */ React.createElement("img", { src: user.photoURL, alt: "", className: "auth-avatar", referrerPolicy: "no-referrer" }) : /* @__PURE__ */ React.createElement("div", { className: "auth-avatar-placeholder" }, (user.displayName || "?")[0]), /* @__PURE__ */ React.createElement("span", { className: "auth-name" }, user.displayName)), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signout", onClick: onRestore }, "Backups"), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signout", onClick: onSignOut }, "Sign Out"));
+    return /* @__PURE__ */ React.createElement("div", { className: "auth-bar" }, /* @__PURE__ */ React.createElement("div", { className: "auth-sync" }, /* @__PURE__ */ React.createElement("span", { className: "auth-sync-dot" + (syncStatus === "synced" ? "" : " pending") }), " ", { synced: "Synced", saving: "Saving\u2026", loading: "Syncing\u2026", blocked: "Sync off" }[syncStatus] || "Waiting to sync"), /* @__PURE__ */ React.createElement("div", { className: "auth-user" }, user.photoURL ? /* @__PURE__ */ React.createElement("img", { src: user.photoURL, alt: "", className: "auth-avatar", referrerPolicy: "no-referrer" }) : /* @__PURE__ */ React.createElement("div", { className: "auth-avatar-placeholder" }, (user.displayName || "?")[0]), /* @__PURE__ */ React.createElement("span", { className: "auth-name" }, card ? card.displayName : user.displayName, card && /* @__PURE__ */ React.createElement("small", { className: "person-username" }, " @", card.username))), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signout", onClick: card ? onAccount : onRestore }, card ? "Account" : "Backups"), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signout", onClick: onSignOut }, "Sign Out"));
   }
   function Backups({ uid, onRestore, onClose }) {
-    const [items, setItems] = useState(null);
-    const [failed, setFailed] = useState(false);
-    useEffect(() => {
+    const [items, setItems] = useState2(null);
+    const [failed, setFailed] = useState2(false);
+    useEffect2(() => {
       cloud.listBackups(uid).then(setItems, (e) => {
         console.error("Failed to load backups:", e);
         setFailed(true);
@@ -3675,21 +4421,21 @@
     return /* @__PURE__ */ React.createElement("div", { className: "toast" }, /* @__PURE__ */ React.createElement("span", null, message), actionLabel && onAction && /* @__PURE__ */ React.createElement("button", { className: "toast-action", onClick: onAction }, actionLabel));
   }
   function ShareCard({ item, user, isPrivate, onClose, onToast, onMakePublic }) {
-    var [format, setFormat] = useState(function() {
+    var [format, setFormat] = useState2(function() {
       try {
         return localStorage.getItem("movi-share-format") === "story" ? "story" : "feed";
       } catch (e) {
         return "feed";
       }
     });
-    var [previewUrl, setPreviewUrl] = useState(null);
-    var [busy, setBusy] = useState(false);
-    var [error, setError] = useState(null);
-    var blobRef = useRef(null);
-    var canvasRef = useRef(null);
+    var [previewUrl, setPreviewUrl] = useState2(null);
+    var [busy, setBusy] = useState2(false);
+    var [error, setError] = useState2(null);
+    var blobRef = useRef2(null);
+    var canvasRef = useRef2(null);
     var canShareFiles = typeof navigator !== "undefined" && !!navigator.canShare && !!navigator.share;
     var canCopyImage = typeof ClipboardItem !== "undefined" && typeof navigator !== "undefined" && !!navigator.clipboard && !!navigator.clipboard.write;
-    useEffect(function() {
+    useEffect2(function() {
       function onKey(e) {
         if (e.key === "Escape") onClose();
       }
@@ -3698,13 +4444,13 @@
         document.removeEventListener("keydown", onKey);
       };
     }, [item, onClose]);
-    useEffect(function() {
+    useEffect2(function() {
       try {
         localStorage.setItem("movi-share-format", format);
       } catch (e) {
       }
     }, [format]);
-    useEffect(function() {
+    useEffect2(function() {
       if (!item) {
         setPreviewUrl(null);
         blobRef.current = null;
@@ -3852,10 +4598,10 @@
     ), /* @__PURE__ */ React.createElement("button", { className: "sharecard-btn ig", disabled: busy || !previewUrl, onClick: handleInstagram }, /* @__PURE__ */ React.createElement("span", null, "\u{1F4F7}"), " ", canShareFiles ? "Instagram" : "Save for Instagram"), /* @__PURE__ */ React.createElement("button", { className: "sharecard-btn", disabled: busy || !previewUrl, onClick: handleX }, /* @__PURE__ */ React.createElement("span", null, "\u{1D54F}"), " Post on X"), /* @__PURE__ */ React.createElement("button", { className: "sharecard-btn", disabled: busy || !previewUrl, onClick: downloadImage }, /* @__PURE__ */ React.createElement("span", null, "\u2B07"), " Download"), canCopyImage && /* @__PURE__ */ React.createElement("button", { className: "sharecard-btn", disabled: busy || !previewUrl, onClick: handleCopyImage }, /* @__PURE__ */ React.createElement("span", null, "\u{1F5BC}"), " Copy image"), /* @__PURE__ */ React.createElement("button", { className: "sharecard-btn", onClick: copyCaption }, /* @__PURE__ */ React.createElement("span", null, "\u{1F4CB}"), " Copy caption")), /* @__PURE__ */ React.createElement("div", { className: "sharecard-caption" }, caption)));
   }
   function useTmdbDetail(id, isTV) {
-    var [detail, setDetail] = useState(null);
-    var [loading, setLoading] = useState(id != null);
-    var [failed, setFailed] = useState(false);
-    useEffect(function() {
+    var [detail, setDetail] = useState2(null);
+    var [loading, setLoading] = useState2(id != null);
+    var [failed, setFailed] = useState2(false);
+    useEffect2(function() {
       setDetail(null);
       setFailed(false);
       if (id == null || !TMDB_API_KEY || isCustomTitle(id)) {
@@ -3915,7 +4661,7 @@
     return { detail, loading, failed };
   }
   function TitlePage({ id, isTV, rankedList, watchlistIds, onRank, onWatchlist, onRerank, onShareCard, onToast, onHome }) {
-    var catalogEntry = useMemo(function() {
+    var catalogEntry = useMemo2(function() {
       return (isTV ? TV_DB : MOVIE_DB).find(function(m) {
         return m.id === id;
       }) || null;
@@ -3931,7 +4677,7 @@
       movie = { id, title: detail.title, year: detail.year, genre: detail.genre, poster: detail.poster, rating: detail.tmdbRating };
     }
     var pageTitle = movie ? movie.title + (movie.year ? " (" + movie.year + ")" : "") + " \xB7 Movi" : null;
-    useEffect(function() {
+    useEffect2(function() {
       if (!pageTitle) return;
       var previous = document.title;
       document.title = pageTitle;
@@ -3966,7 +4712,7 @@
     var tmdb = useTmdbDetail(movie ? movie.id : null, isTV);
     var tmdbDetail = tmdb.detail;
     var detailLoading = tmdb.loading;
-    useEffect(function() {
+    useEffect2(function() {
       if (!movie) return;
       function handleKey(e) {
         if (e.key === "Escape") onClose();
@@ -4013,63 +4759,72 @@
     return /* @__PURE__ */ React.createElement("button", { className: "theme-toggle", onClick: onToggle, title: label, "aria-label": label }, nightMode ? /* @__PURE__ */ React.createElement("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round" }, /* @__PURE__ */ React.createElement("circle", { cx: "12", cy: "12", r: "4" }), /* @__PURE__ */ React.createElement("path", { d: "M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" })) : /* @__PURE__ */ React.createElement("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round" }, /* @__PURE__ */ React.createElement("path", { d: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" })));
   }
   function App() {
-    const [titleRoute, setTitleRoute] = useState(readTitleRoute);
-    const [mode, setMode] = useState(() => {
+    const [titleRoute, setTitleRoute] = useState2(readTitleRoute);
+    const [mode, setMode] = useState2(() => {
       if (titleRoute) return titleRoute.isTV ? "tv" : "movies";
       const params = new URLSearchParams(window.location.search);
       return params.get("type") === "tv" ? "tv" : "movies";
     });
-    const [nightMode, setNightMode] = useState(() => localStorage.getItem("movi-theme") === "dark");
-    const [isPrivate, setIsPrivate] = useState(() => localStorage.getItem("movi-private") === "true");
-    const [rankedList, setRankedList] = useState(() => {
+    const [nightMode, setNightMode] = useState2(() => localStorage.getItem("movi-theme") === "dark");
+    const [isPrivate, setIsPrivate] = useState2(() => localStorage.getItem("movi-private") === "true");
+    const [rankedList, setRankedList] = useState2(() => {
       try {
         return JSON.parse(localStorage.getItem("movi-ranked-list")) || [];
       } catch {
         return [];
       }
     });
-    const [tvRankedList, setTvRankedList] = useState(() => {
+    const [tvRankedList, setTvRankedList] = useState2(() => {
       try {
         return JSON.parse(localStorage.getItem("movi-tv-ranked-list")) || [];
       } catch {
         return [];
       }
     });
-    const [watchlist, setWatchlist] = useState(() => {
+    const [watchlist, setWatchlist] = useState2(() => {
       try {
         return JSON.parse(localStorage.getItem("movi-watchlist")) || [];
       } catch {
         return [];
       }
     });
-    const [tvWatchlist, setTvWatchlist] = useState(() => {
+    const [tvWatchlist, setTvWatchlist] = useState2(() => {
       try {
         return JSON.parse(localStorage.getItem("movi-tv-watchlist")) || [];
       } catch {
         return [];
       }
     });
-    const [session, setSession] = useState(null);
-    const [tvSession, setTvSession] = useState(null);
-    const [toast, setToast] = useState("");
-    const [justRanked, setJustRanked] = useState(null);
-    const [shareCard, setShareCard] = useState(null);
-    const [detailMovie, setDetailMovie] = useState(null);
-    const [showImport, setShowImport] = useState(false);
-    const [showBackups, setShowBackups] = useState(false);
-    const [user, setUser] = useState(null);
-    const [authLoading, setAuthLoading] = useState(FIREBASE_READY);
-    const [authMode, setAuthMode] = useState(null);
-    const [authEmail, setAuthEmail] = useState("");
-    const [authPassword, setAuthPassword] = useState("");
-    const [authDisplayName, setAuthDisplayName] = useState("");
-    const [authError, setAuthError] = useState("");
-    const [tab, setTab] = useState("rank");
-    const [viewingUid, setViewingUid] = useState(null);
-    const [statsOpen, setStatsOpen] = useState(false);
-    const [syncStatus, setSyncStatus] = useState("synced");
-    const syncHandlers = useRef({});
-    const [sync] = useState(() => db && createSync({
+    const [session, setSession] = useState2(null);
+    const [tvSession, setTvSession] = useState2(null);
+    const [toast, setToast] = useState2("");
+    const [justRanked, setJustRanked] = useState2(null);
+    const [shareCard, setShareCard] = useState2(null);
+    const [detailMovie, setDetailMovie] = useState2(null);
+    const [showImport, setShowImport] = useState2(false);
+    const [showBackups, setShowBackups] = useState2(false);
+    const [user, setUser] = useState2(null);
+    const [authLoading, setAuthLoading] = useState2(FIREBASE_READY);
+    const [authMode, setAuthMode] = useState2(null);
+    const [authEmail, setAuthEmail] = useState2("");
+    const [authPassword, setAuthPassword] = useState2("");
+    const [authDisplayName, setAuthDisplayName] = useState2("");
+    const [authError, setAuthError] = useState2("");
+    const [tab, setTab] = useState2("rank");
+    const [viewingUid, setViewingUid] = useState2(null);
+    const [showAccount, setShowAccount] = useState2(false);
+    const [showInvite, setShowInvite] = useState2(false);
+    const [pickUsername, setPickUsername] = useState2(null);
+    const account = useSocial(social, user);
+    myCard = account.card || null;
+    const { connections } = account;
+    const seenKey = user ? "movi-seen-follows-" + user.uid : null;
+    const [seenAt, setSeenAt] = useState2(Infinity);
+    const [countedAt, setCountedAt] = useState2(0);
+    const [statsOpen, setStatsOpen] = useState2(false);
+    const [syncStatus, setSyncStatus] = useState2("synced");
+    const syncHandlers = useRef2({});
+    const [sync] = useState2(() => db && createSync({
       backend: cloud,
       storage: { get: (k) => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v) },
       library: { movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist, isPrivate },
@@ -4087,7 +4842,7 @@
       onSaved: (info) => writeActivity(auth.currentUser, info),
       onStatus: (state, error) => syncHandlers.current.status(state, error)
     }));
-    const toastTimerRef = useRef(null);
+    const toastTimerRef = useRef2(null);
     function recordRemoved(name, ids) {
       if (sync) sync.removed(name, ids);
     }
@@ -4095,6 +4850,66 @@
       const keep = new Set(kept.map((m) => m.id));
       return list.filter((m) => !keep.has(m.id)).map((m) => m.id);
     };
+    const tellFailed = (e) => {
+      console.error(e);
+      showToast("That didn't work. Check your connection and try again.");
+    };
+    const act = {
+      follow: (p) => social.follow(user.uid, p.uid).then((s) => showToast(s === "active" ? `Following ${p.displayName}` : `Asked to follow ${p.displayName}`), tellFailed),
+      unfollow: (p) => social.unfollow(user.uid, p.uid).catch(tellFailed),
+      approve: (p) => social.approve(user.uid, p.uid).then(() => showToast(`${p.displayName} now follows you`), tellFailed),
+      removeFollower: (p, declined) => social.removeFollower(user.uid, p.uid).then(() => showToast(declined ? "Request declined" : `${p.displayName} no longer follows you`), tellFailed),
+      block: (p) => social.block(user.uid, p.uid, connections).then(() => showToast(`Blocked ${p.displayName}`), tellFailed),
+      unblock: (p) => social.unblock(user.uid, p.uid).then(() => showToast(`Unblocked ${p.displayName}`), tellFailed)
+    };
+    const needUsername = () => {
+      if (account.card) return false;
+      if (account.card === null) setPickUsername("Pick a username so people know who's following them.");
+      return true;
+    };
+    const ctx = { social, uid: account.uid, connections, act, needUsername, onSignIn: () => {
+      handleGoHome();
+      setAuthMode("signin");
+    }, onViewProfile: handleViewProfile };
+    useEffect2(() => {
+      if (!seenKey) return;
+      let at = 0;
+      try {
+        at = Number(localStorage.getItem(seenKey)) || 0;
+      } catch {
+      }
+      setSeenAt(at || Date.now());
+      if (!at) try {
+        localStorage.setItem(seenKey, String(Date.now()));
+      } catch {
+      }
+    }, [seenKey]);
+    const newFollowers = [...connections.followers.values()].filter((at) => at > Math.max(seenAt, countedAt)).length;
+    const feedCount = connections.requests.size + newFollowers;
+    useEffect2(() => {
+      if (account.card !== null || !user || syncStatus !== "synced") return;
+      try {
+        if (sessionStorage.getItem("movi-username-later")) return;
+      } catch {
+      }
+      setPickUsername("");
+    }, [account.card, user, syncStatus]);
+    const settledRef = useRef2("");
+    useEffect2(() => {
+      if (!user || !account.card || !connections.ready || syncStatus !== "synced" || sync.pending()) return;
+      const key = user.uid + isPrivate;
+      const library = { movies: rankedList, tvShows: tvRankedList };
+      social.refreshCard(account.card, library, isPrivate).then((changed) => {
+        if (changed) account.reloadCard();
+      }, (e) => console.error("Card not updated:", e));
+      if (settledRef.current === key) return;
+      settledRef.current = key;
+      social.matchPostsToPrivacy(user.uid, isPrivate).catch((e) => {
+        settledRef.current = "";
+        console.error("Older posts not updated:", e);
+      });
+      if (!isPrivate && connections.requests.size) social.approveAll(user.uid, [...connections.requests.keys()]).catch((e) => console.error(e));
+    }, [user, account.card, connections.ready, syncStatus, isPrivate]);
     const isTV = mode === "tv";
     const activeList = isTV ? tvRankedList : rankedList;
     const setActiveList = isTV ? setTvRankedList : setRankedList;
@@ -4108,7 +4923,7 @@
     const watchlistIds = new Set(watchlist.map((m) => m.id));
     const tvWatchlistIds = new Set(tvWatchlist.map((m) => m.id));
     const activeWatchlistIds = isTV ? tvWatchlistIds : watchlistIds;
-    useEffect(() => {
+    useEffect2(() => {
       document.body.style.background = "";
       document.body.style.backgroundColor = nightMode ? isTV ? "#0D120F" : "#0F0E0D" : isTV ? "#EEF0E5" : "#F5EFE4";
     }, [isTV, nightMode]);
@@ -4149,18 +4964,28 @@
         return { ...m, rating: r };
       }));
     }
-    useEffect(() => {
+    useEffect2(() => {
       if (titleRoute) window.history.replaceState({}, "", titlePath(titleRoute.id, titleRoute.isTV));
     }, []);
-    useEffect(() => {
+    useEffect2(() => {
       const params = new URLSearchParams(window.location.search);
       const sharedUid = params.get("u");
       if (sharedUid && FIREBASE_READY) {
         setViewingUid(sharedUid);
       }
+      const sharedName = readUserRoute();
+      if (sharedName && FIREBASE_READY) {
+        social.uidFor(sharedName).then((uid) => {
+          if (uid) setViewingUid(uid);
+          else {
+            showToast(`There's no @${sharedName} on Movi.`, 4e3);
+            handleGoHome();
+          }
+        }, tellFailed);
+      }
       if (params.get("type") === "tv") setMode("tv");
     }, []);
-    const backfilledFor = useRef(null);
+    const backfilledFor = useRef2(null);
     syncHandlers.current.status = (state, error) => {
       setSyncStatus(state);
       if (state === "waiting") {
@@ -4176,7 +5001,7 @@
         backfillRatings(library.tvShows, setTvRankedList, "tv");
       }
     };
-    useEffect(() => {
+    useEffect2(() => {
       if (!auth) return;
       return auth.onAuthStateChanged((firebaseUser) => {
         setUser(firebaseUser);
@@ -4195,7 +5020,7 @@
     React.useLayoutEffect(() => {
       if (sync) sync.update({ movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist, isPrivate });
     }, [rankedList, tvRankedList, watchlist, tvWatchlist, isPrivate]);
-    useEffect(() => {
+    useEffect2(() => {
       if (!sync) return;
       const now = () => {
         if (document.visibilityState === "hidden" || navigator.onLine) sync.flush();
@@ -4207,7 +5032,7 @@
         document.removeEventListener("visibilitychange", now);
       };
     }, []);
-    useEffect(() => {
+    useEffect2(() => {
       if (!auth) return;
       auth.getRedirectResult().then((result) => {
         if (result && result.user) {
@@ -4215,19 +5040,19 @@
         }
       }).catch((e) => console.error("Redirect sign-in error:", e));
     }, []);
-    useEffect(() => {
+    useEffect2(() => {
       localStorage.setItem("movi-ranked-list", JSON.stringify(rankedList));
     }, [rankedList]);
-    useEffect(() => {
+    useEffect2(() => {
       localStorage.setItem("movi-tv-ranked-list", JSON.stringify(tvRankedList));
     }, [tvRankedList]);
-    useEffect(() => {
+    useEffect2(() => {
       localStorage.setItem("movi-watchlist", JSON.stringify(watchlist));
     }, [watchlist]);
-    useEffect(() => {
+    useEffect2(() => {
       localStorage.setItem("movi-tv-watchlist", JSON.stringify(tvWatchlist));
     }, [tvWatchlist]);
-    useEffect(() => {
+    useEffect2(() => {
       localStorage.setItem("movi-private", isPrivate ? "true" : "false");
     }, [isPrivate]);
     function undoLastImport() {
@@ -4446,8 +5271,8 @@
         showToast("Sign in to share your rankings!");
         return;
       }
-      let url = SHARE_SITE_URL + "/?u=" + user.uid;
-      if (isTV) url += "&type=tv";
+      let url = account.card ? profileLink(account.card) : SHARE_SITE_URL + "/?u=" + user.uid;
+      if (isTV) url += (account.card ? "?" : "&") + "type=tv";
       navigator.clipboard.writeText(url).then(() => {
         showToast("Share link copied to clipboard!");
       }).catch(() => {
@@ -4634,8 +5459,8 @@
     function handleBackFromProfile() {
       setViewingUid(null);
       const url = new URL(window.location);
-      url.searchParams.delete("u");
-      url.searchParams.delete("type");
+      if (url.pathname.startsWith("/u/")) url.pathname = "/";
+      ["u", "user", "type"].forEach((k) => url.searchParams.delete(k));
       window.history.replaceState({}, "", url);
     }
     function handleGoHome() {
@@ -4644,10 +5469,63 @@
       setTab("rank");
       const url = new URL(window.location);
       url.pathname = "/";
-      url.searchParams.delete("u");
-      url.searchParams.delete("type");
+      ["u", "user", "type"].forEach((k) => url.searchParams.delete(k));
       window.history.replaceState({}, "", url);
     }
+    function openFeed() {
+      setTab("community");
+      if (!seenKey) return;
+      setCountedAt(Date.now());
+      try {
+        localStorage.setItem(seenKey, String(Date.now()));
+      } catch {
+      }
+    }
+    const socialModals = user && /* @__PURE__ */ React.createElement(React.Fragment, null, pickUsername !== null && account.card === null && /* @__PURE__ */ React.createElement(
+      UsernameModal,
+      {
+        ctx,
+        user,
+        library: { movies: rankedList, tvShows: tvRankedList },
+        isPrivate,
+        reason: pickUsername,
+        onDone: (card, choice, created) => {
+          setPickUsername(null);
+          myCard = card;
+          if (created) writeActivity(user, { created, library: { isPrivate: card.isPrivate } });
+          if (choice !== null) setIsPrivate(choice);
+          account.setCard(card);
+          showToast(`You're @${card.username}`);
+        },
+        onLater: () => {
+          try {
+            sessionStorage.setItem("movi-username-later", "1");
+          } catch {
+          }
+          setPickUsername(null);
+        }
+      }
+    ), showAccount && account.card && /* @__PURE__ */ React.createElement(
+      AccountModal,
+      {
+        ctx,
+        user,
+        card: account.card,
+        isPrivate,
+        onTogglePrivate: handleTogglePrivate,
+        onInvite: () => {
+          setShowAccount(false);
+          setShowInvite(true);
+        },
+        onBackups: () => {
+          setShowAccount(false);
+          setShowBackups(true);
+        },
+        onCard: account.reloadCard,
+        onToast: showToast,
+        onClose: () => setShowAccount(false)
+      }
+    ), showInvite && account.card && /* @__PURE__ */ React.createElement(InviteModal, { card: account.card, onToast: showToast, onClose: () => setShowInvite(false) }));
     if (viewingUid && FIREBASE_READY) {
       if (user && viewingUid === user.uid) {
         handleBackFromProfile();
@@ -4656,6 +5534,8 @@
           AuthBar,
           {
             user,
+            card: account.card,
+            onAccount: () => setShowAccount(true),
             syncStatus,
             onRestore: () => setShowBackups(true),
             onSignIn: handleSignIn,
@@ -4687,9 +5567,13 @@
             defaultTab: isTV ? "tv" : "movies",
             isAdmin: user && user.uid === ADMIN_UID,
             onTabChange: (tab2) => setMode(tab2 === "tv" ? "tv" : "movies"),
-            onMovieClick: setDetailMovie
+            onMovieClick: setDetailMovie,
+            ctx,
+            myMovies: rankedList,
+            myTv: tvRankedList,
+            onToast: showToast
           }
-        ), /* @__PURE__ */ React.createElement(
+        ), socialModals, /* @__PURE__ */ React.createElement(
           ComparisonView,
           {
             session: activeSession,
@@ -4735,6 +5619,8 @@
       AuthBar,
       {
         user,
+        card: account.card,
+        onAccount: () => setShowAccount(true),
         syncStatus,
         onRestore: () => setShowBackups(true),
         onSignIn: handleSignIn,
@@ -4766,7 +5652,7 @@
         onToast: showToast,
         onHome: handleGoHome
       }
-    ), !titleRoute && /* @__PURE__ */ React.createElement(React.Fragment, null, FIREBASE_READY && !user && !authLoading && !authMode && activeList.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "signin-prompt" }, /* @__PURE__ */ React.createElement("p", null, "Sign in to save your rankings to the cloud and share them with friends."), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signin", onClick: handleSignIn }, "Sign in with Google"), /* @__PURE__ */ React.createElement("div", { className: "auth-divider", style: { margin: "8px 0" } }, "or"), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-email", onClick: () => setAuthMode("signin") }, "Sign in with Email")), /* @__PURE__ */ React.createElement("div", { className: "nav-tabs" }, /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "rank" ? "active" : ""}`, onClick: () => setTab("rank") }, "My Rankings"), /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "watchlist" ? "active" : ""}`, onClick: () => setTab("watchlist") }, "Watchlist ", activeWatchlist.length > 0 ? `(${activeWatchlist.length})` : ""), FIREBASE_READY && /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "community" ? "active" : ""}`, onClick: () => setTab("community") }, "Community")), tab === "rank" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+    ), !titleRoute && /* @__PURE__ */ React.createElement(React.Fragment, null, FIREBASE_READY && !user && !authLoading && !authMode && activeList.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "signin-prompt" }, /* @__PURE__ */ React.createElement("p", null, "Sign in to save your rankings to the cloud and share them with friends."), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-signin", onClick: handleSignIn }, "Sign in with Google"), /* @__PURE__ */ React.createElement("div", { className: "auth-divider", style: { margin: "8px 0" } }, "or"), /* @__PURE__ */ React.createElement("button", { className: "auth-btn auth-btn-email", onClick: () => setAuthMode("signin") }, "Sign in with Email")), /* @__PURE__ */ React.createElement("div", { className: "nav-tabs" }, /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "rank" ? "active" : ""}`, onClick: () => setTab("rank") }, "My Rankings"), /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "watchlist" ? "active" : ""}`, onClick: () => setTab("watchlist") }, "Watchlist ", activeWatchlist.length > 0 ? `(${activeWatchlist.length})` : ""), FIREBASE_READY && /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "community" ? "active" : ""}`, onClick: openFeed }, "Feed", feedCount > 0 && /* @__PURE__ */ React.createElement("span", { className: "nav-count", "aria-label": `${feedCount} new` }, feedCount))), tab === "rank" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
       SearchBar,
       {
         onSelect: handleSelectMovie,
@@ -4842,16 +5728,19 @@
       },
       "\u2715"
     )))))), tab === "community" && /* @__PURE__ */ React.createElement(
-      CommunityView,
+      FeedTab,
       {
-        onViewProfile: handleViewProfile,
-        currentUid: user ? user.uid : null,
-        currentDisplayName: user ? user.displayName : null,
-        currentPhotoURL: user ? user.photoURL : null,
-        isAdmin: user && user.uid === ADMIN_UID,
-        myMovies: rankedList,
-        myTv: tvRankedList,
-        onMovieClick: handleActivityMovieClick
+        ctx,
+        user,
+        account,
+        library: { movies: rankedList, tvShows: tvRankedList },
+        tools: { TrophyShelf, computeTrophies, computePersonalBadges, computeCompatibility, timeAgo },
+        onMovieClick: handleActivityMovieClick,
+        onInvite: () => setShowInvite(true),
+        onSignIn: () => setAuthMode("signin"),
+        onPickUsername: () => setPickUsername(""),
+        seenAt,
+        adminPanel: user && user.uid === ADMIN_UID ? /* @__PURE__ */ React.createElement(AdminPanel, { db, ctx, loadProfiles: loadAllProfiles, deleteProfile }) : null
       }
     )), /* @__PURE__ */ React.createElement(
       ComparisonView,
@@ -4885,7 +5774,7 @@
         onToast: showToast,
         onMakePublic: isPrivate ? handleTogglePrivate : null
       }
-    ), showBackups && user && /* @__PURE__ */ React.createElement(Backups, { uid: user.uid, onRestore: handleRestore, onClose: () => setShowBackups(false) }), showImport && /* @__PURE__ */ React.createElement(
+    ), socialModals, showBackups && user && /* @__PURE__ */ React.createElement(Backups, { uid: user.uid, onRestore: handleRestore, onClose: () => setShowBackups(false) }), showImport && /* @__PURE__ */ React.createElement(
       LetterboxdImport,
       {
         onImport: handleLetterboxdImport,

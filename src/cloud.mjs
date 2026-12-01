@@ -1,8 +1,12 @@
 // The Firestore side of the sync engine (src/core/sync.mjs). `firebase` and the
 // database are passed in, so tests can point this at the emulator.
+import { cardFields } from "./core/people.mjs";
+
 const KEEP_BACKUPS = 30;
 
-export function createCloud({ db, firebase, identity }) {
+// hasCard(uid): this account has picked a username, so its public card is kept in
+// step with its lists and privacy.
+export function createCloud({ db, firebase, identity, hasCard = () => false }) {
   const profile = uid => db.collection("profiles").doc(uid);
   const backups = uid => profile(uid).collection("backups");
 
@@ -16,9 +20,10 @@ export function createCloud({ db, firebase, identity }) {
       }, onError);
     },
 
-    transact(uid, update) {
-      return db.runTransaction(async tx => {
+    async transact(uid, update) {
+      const run = withCard => db.runTransaction(async tx => {
         const snap = await tx.get(profile(uid));
+        const card = withCard ? await tx.get(db.collection("users").doc(uid)) : null;
         const fields = update(snap.exists ? snap.data() : null);
         if (!fields) return;
         tx.set(profile(uid), {
@@ -26,7 +31,19 @@ export function createCloud({ db, firebase, identity }) {
           ...fields,
           updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
         }, { merge: true });
+        if (card && card.exists) {
+          tx.set(card.ref, { ...cardFields(fields, fields.isPrivate), photoURL: identity().photoURL }, { merge: true });
+        }
       });
+      if (!hasCard(uid)) return run(false);
+      try {
+        await run(true);
+      } catch (e) {
+        if (e.code !== "permission-denied") throw e;
+        // Never let a card that can't be written hold up someone's rankings. (It
+        // may also have been another device saving first; either way, go again.)
+        await run(false);
+      }
     },
 
     // Labels are dates, or dates with a time, so they sort oldest first. The

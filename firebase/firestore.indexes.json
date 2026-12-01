@@ -1,0 +1,15 @@
+{
+  "indexes": [
+    { "collectionGroup": "activity", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "uid", "order": "ASCENDING" },
+      { "fieldPath": "visibility", "order": "ASCENDING" },
+      { "fieldPath": "timestamp", "order": "DESCENDING" } ] },
+    { "collectionGroup": "activity", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "uid", "order": "ASCENDING" },
+      { "fieldPath": "timestamp", "order": "DESCENDING" } ] },
+    { "collectionGroup": "users", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "isPrivate", "order": "ASCENDING" },
+      { "fieldPath": "top", "arrayConfig": "CONTAINS" } ] }
+  ],
+  "fieldOverrides": []
+}
