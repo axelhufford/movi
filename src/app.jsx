@@ -9,7 +9,8 @@
     import { TROPHY_DESCRIPTIONS, computePersonalBadges, computeTrophies } from "./core/awards.mjs";
     import { createEraser, rankingsCopy } from "./account.mjs";
     import { deleteAccount, finishDeletion } from "./core/deletion.mjs";
-    import { AccountModal, AdminPanel, DeleteAccountModal, FeedTab, InviteModal, ProfileHeader, UsernameModal, profileLink, useSocial } from "./social-ui.jsx";
+    import { accountProof, joinExisting } from "./core/joining.mjs";
+    import { AddAppleModal, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, FeedTab, InviteModal, ProfileHeader, UsernameModal, profileLink, useSocial } from "./social-ui.jsx";
 
     const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -2276,7 +2277,16 @@
     }
 
     // ─── Auth Bar ───────────────────────────────────────────────
-    function AuthBar({ user, card, syncStatus, onAccount, onRestore, onSignIn, onSignOut, authLoading, authMode, setAuthMode,
+    function AppleButton({ onClick }) {
+      return (
+        <button className="auth-btn auth-btn-apple" onClick={onClick}>
+          <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701" /></svg>
+          Sign in with Apple
+        </button>
+      );
+    }
+
+    function AuthBar({ user, onAppleSignIn, card, syncStatus, onAccount, onRestore, onSignIn, onSignOut, authLoading, authMode, setAuthMode,
       authEmail, setAuthEmail, authPassword, setAuthPassword, authDisplayName, setAuthDisplayName,
       authError, onEmailSignIn, onEmailSignUp, onForgotPassword }) {
       if (!FIREBASE_READY) return null;
@@ -2340,6 +2350,7 @@
             <button className="auth-btn auth-btn-signin" onClick={onSignIn}>
               Sign in with Google
             </button>
+            <AppleButton onClick={onAppleSignIn} />
             <div className="auth-divider">or</div>
             <button className="auth-btn auth-btn-email" onClick={() => setAuthMode("signin")}>
               Sign in with Email
@@ -3080,6 +3091,7 @@
       const [showImport, setShowImport] = useState(false);
       const [showBackups, setShowBackups] = useState(false);
       const [showDelete, setShowDelete] = useState(false);
+      const [addApple, setAddApple] = useState(false);
       const [user, setUser] = useState(null);
       const [authLoading, setAuthLoading] = useState(FIREBASE_READY);
       const [authMode, setAuthMode] = useState(null); // null, "signin", "signup"
@@ -3288,9 +3300,26 @@
       };
       useEffect(() => {
         if (!auth) return;
-        return auth.onAuthStateChanged(firebaseUser => {
-          setUser(firebaseUser);
+        return auth.onAuthStateChanged(authChanged);
+      }, []);
+
+      // Signing in with Apple takes several steps, which aren't to be acted on one by one.
+      // An account it has just made waits, unsynced, until they say whether they already
+      // have one. That is kept, so closing the page doesn't answer for them.
+      const holdRef = useRef((() => { try { return sessionStorage.getItem("movi-apple-redirect") === "1"; } catch { return false; } })());
+      const [undecided, setUndecided] = useState(null);
+      const lastUid = useRef(undefined);
+
+      function authChanged(signedIn) {
+          if (holdRef.current) return;
+          const waits = !!signedIn && signedIn.uid === localStorage.getItem("movi-undecided-account");
+          setUndecided(waits ? signedIn : null);
+          const firebaseUser = waits ? null : signedIn;
           setAuthLoading(false);
+          const uid = firebaseUser ? firebaseUser.uid : null;
+          if (lastUid.current === uid) return;
+          lastUid.current = uid;
+          setUser(firebaseUser);
           if (firebaseUser) {
             sync.signIn(firebaseUser.uid);
             finishDeleting(firebaseUser);
@@ -3302,8 +3331,15 @@
             backfillRatings(library.movies, setRankedList, "movie");
             backfillRatings(library.tvShows, setTvRankedList, "tv");
           }
-        });
-      }, []);
+      }
+
+      async function holding(steps) {
+        holdRef.current = true;
+        try { return await steps(); } finally {
+          holdRef.current = false;
+          authChanged(auth.currentUser);
+        }
+      }
 
       // Every edit goes to the sync engine, which saves it a moment later
       React.useLayoutEffect(() => {
@@ -3327,9 +3363,15 @@
         if (!auth) return;
         auth.getRedirectResult().then(result => {
           if (result && result.user) {
-            showToast("Signed in! Your rankings will sync to the cloud.");
+            if (holdRef.current) noteNewcomer(result);
+            else showToast("Signed in! Your rankings will sync to the cloud.");
           }
-        }).catch(e => console.error("Redirect sign-in error:", e));
+        }).catch(e => { console.error("Redirect sign-in error:", e); if (holdRef.current) showToast(appleProblem(e), 8000); }).finally(() => {
+          if (!holdRef.current) return;
+          sessionStorage.removeItem("movi-apple-redirect");
+          holdRef.current = false;
+          authChanged(auth.currentUser);
+        });
       }, []);
 
       // Save to localStorage
@@ -3486,6 +3528,98 @@
         }
       }
 
+      // ─── Sign in with Apple ─────────────────────────────────────
+      function appleProvider() {
+        const provider = new firebase.auth.OAuthProvider("apple.com");
+        provider.addScope("email");
+        provider.addScope("name");
+        return provider;
+      }
+
+      function noteNewcomer(result) {
+        if (result.additionalUserInfo && result.additionalUserInfo.isNewUser) localStorage.setItem("movi-undecided-account", result.user.uid);
+      }
+
+      const appleProblem = e => e.code === "auth/account-exists-with-different-credential"
+        ? "You already have a Movi account with that email. Sign in the way you did before, then add Apple under Account."
+        : "Couldn't sign in with Apple. Please try again.";
+
+      async function handleAppleSignIn() {
+        if (!auth) return;
+        let redirecting = false;
+        try {
+          await holding(async () => {
+            try {
+              noteNewcomer(await auth.signInWithPopup(appleProvider()));
+            } catch (e) {
+              if (e.code !== "auth/popup-blocked") throw e;
+              sessionStorage.setItem("movi-apple-redirect", "1");
+              redirecting = true;
+              await auth.signInWithRedirect(appleProvider());
+            }
+          });
+        } catch (e) {
+          if (redirecting) sessionStorage.removeItem("movi-apple-redirect");
+          if (["auth/popup-closed-by-user", "auth/cancelled-popup-request", "auth/user-cancelled"].includes(e.code)) return;
+          console.error("Apple sign-in error:", e);
+          showToast(appleProblem(e), 8000);
+        }
+      }
+
+      function handleStartNew() {
+        localStorage.removeItem("movi-undecided-account");
+        authChanged(auth.currentUser);
+      }
+
+      // Throws an Error whose message is shown. True once they're in their own account,
+      // with Apple free to be added to it.
+      async function handleJoin(email, password) {
+        const fresh = auth.currentUser;
+        let outcome;
+        try {
+          await holding(async () => {
+            outcome = await joinExisting({
+              isEmpty: async () => !(await db.collection("profiles").doc(fresh.uid).get({ source: "server" })).exists,
+              signIn: async () => {
+                const result = email ? await auth.signInWithEmailAndPassword(email, password) : await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
+                return !(result.additionalUserInfo && result.additionalUserInfo.isNewUser);
+              },
+              undo: async () => {
+                await auth.currentUser.delete().catch(() => {});
+                await auth.updateCurrentUser(fresh).catch(() => {});
+              },
+              // Deleting any user signs out, so go back to theirs.
+              removeEmpty: async () => {
+                const theirs = auth.currentUser;
+                try { await fresh.delete(); } finally { await auth.updateCurrentUser(theirs); }
+              },
+            });
+            if (outcome !== "not-found") localStorage.removeItem("movi-undecided-account");
+          });
+        } catch (e) {
+          if (["auth/popup-closed-by-user", "auth/cancelled-popup-request"].includes(e.code)) throw new Error("");
+          throw new Error(e.code === "auth/popup-blocked" ? "Your browser blocked the Google window. Allow popups for this site and try again." : getAuthErrorMessage(e.code));
+        }
+        if (outcome === "not-found") throw new Error("That account isn't on Movi yet. Choose another, or start new.");
+        if (outcome === "in-use") showToast("This Apple Account has been used on Movi since, so you're signed in with it.", 8000);
+        return outcome === "joined";
+      }
+
+      // Throws an Error whose message is shown. False if they closed the window.
+      async function handleAddMethod(kind) {
+        try {
+          await auth.currentUser.linkWithPopup(kind === "apple" ? appleProvider() : new firebase.auth.GoogleAuthProvider());
+          showToast(`You can now sign in with ${kind === "apple" ? "Apple" : "Google"}.`);
+          return true;
+        } catch (e) {
+          if (["auth/popup-closed-by-user", "auth/cancelled-popup-request", "auth/user-cancelled"].includes(e.code)) return false;
+          console.error("Couldn't add a way to sign in:", e);
+          throw new Error(["auth/credential-already-in-use", "auth/email-already-in-use"].includes(e.code)
+            ? "That already belongs to another Movi account, so it can't be added to this one."
+            : e.code === "auth/popup-blocked" ? "Your browser blocked the window. Allow popups for this site and try again." : "Couldn't add it. Please try again.");
+        }
+      }
+
       async function handleSignOut() {
         if (!auth) return;
         // Give unsaved changes a moment; what doesn't make it waits here for
@@ -3496,7 +3630,17 @@
       }
 
       // ─── Deleting an account ────────────────────────────────────
-      // `here`: the account is being deleted on this device just now.
+      async function revokeApple(target, token) {
+        const response = await fetch(`https://identitytoolkit.googleapis.com/v2/accounts:revokeToken?key=${FIREBASE_CONFIG.apiKey}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ providerId: "apple.com", tokenType: "ACCESS_TOKEN", token, idToken: await target.getIdToken() }),
+        });
+        if (!response.ok) throw new Error("Revoking answered " + response.status);
+      }
+
+      // `here` is set when the account is being deleted on this device just now, and
+      // holds Apple's token for one that signs in with Apple.
       function deletionSteps(target, reauthenticate, here) {
         const uid = target.uid, eraser = createEraser({ db, firebase, uid });
         return {
@@ -3504,10 +3648,15 @@
           reauthenticate,
           pause: () => sync.signOut(),
           resume: () => { if (auth.currentUser && auth.currentUser.uid === uid) sync.signIn(uid); },
-          removeLogin: () => target.delete().catch(e => {
-            // Another device finished it first.
-            if (!here || !["auth/user-not-found", "auth/user-token-expired", "auth/invalid-user-token"].includes(e.code)) throw e;
-          }),
+          removeLogin: async () => {
+            // Ends Apple's side. If Apple can't be reached the account still goes, and Movi
+            // can still be taken off the list in Apple Account settings.
+            if (here && here.appleToken) await revokeApple(target, here.appleToken).catch(e => console.error("Couldn't end Apple's side:", e));
+            await target.delete().catch(e => {
+              // Another device finished it first.
+              if (!here || !["auth/user-not-found", "auth/user-token-expired", "auth/invalid-user-token"].includes(e.code)) throw e;
+            });
+          },
           forget: () => {
             // Only this account's: lists of anyone else who uses this browser stay.
             if (sync.forget(uid)) ["movi-import-backup", "movi-import-backup-time"].forEach(k => localStorage.removeItem(k));
@@ -3528,24 +3677,26 @@
       // Throws an Error whose message is shown, when the account is still there.
       async function handleDeleteAccount(password) {
         const target = auth.currentUser;
+        const proof = accountProof(target.providerData.map(p => p.providerId)), provider = proof === "apple" ? "Apple" : "Google", here = {};
         deletingRef.current = true;
         const reauthenticate = async () => {
           try {
-            if (password) await target.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(target.email, password));
+            if (proof === "apple") here.appleToken = ((await target.reauthenticateWithPopup(appleProvider())).credential || {}).accessToken;
+            else if (password) await target.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(target.email, password));
             else await target.reauthenticateWithPopup(new firebase.auth.GoogleAuthProvider());
           } catch (e) {
             const why = {
               "auth/wrong-password": "That password isn't right.", "auth/invalid-credential": "That password isn't right.", "auth/invalid-login-credentials": "That password isn't right.",
-              "auth/user-mismatch": "That's a different Google account. Choose the one you use here.",
-              "auth/popup-closed-by-user": "Sign in with Google to continue. Nothing was deleted.", "auth/cancelled-popup-request": "Sign in with Google to continue. Nothing was deleted.",
-              "auth/popup-blocked": "Your browser blocked the Google window. Allow popups for this site and try again.",
+              "auth/user-mismatch": `That's a different ${provider} account. Choose the one you use here.`,
+              "auth/popup-closed-by-user": `Sign in with ${provider} to continue. Nothing was deleted.`, "auth/cancelled-popup-request": `Sign in with ${provider} to continue. Nothing was deleted.`, "auth/user-cancelled": `Sign in with ${provider} to continue. Nothing was deleted.`,
+              "auth/popup-blocked": `Your browser blocked the ${provider} window. Allow popups for this site and try again.`,
               "auth/too-many-requests": "Too many attempts. Please try again later.",
             }[e.code];
             throw new Error(why || "Couldn't confirm it's you. Check your connection and try again. Nothing was deleted.");
           }
         };
         let checked = false;
-        const steps = deletionSteps(target, async () => { await reauthenticate(); checked = true; }, true);
+        const steps = deletionSteps(target, async () => { await reauthenticate(); checked = true; }, here);
         try {
           await afterDeletion(await deleteAccount(steps), true);
         } catch (e) {
@@ -3919,6 +4070,7 @@
         try { localStorage.setItem(seenKey, String(Date.now())); } catch { /* private window */ }
       }
 
+      const newcomerModal = undecided && <NewcomerModal onStartNew={handleStartNew} onJoin={handleJoin} onCancel={() => auth.signOut()} onJoined={() => setAddApple(true)} />;
       const socialModals = user && <>
         {pickUsername !== null && account.card === null && (
           <UsernameModal ctx={ctx} user={user} library={{ movies: rankedList, tvShows: tvRankedList }} isPrivate={isPrivate} reason={pickUsername}
@@ -3940,8 +4092,9 @@
             onInvite={() => { setShowAccount(false); setShowInvite(true); }}
             onBackups={() => { setShowAccount(false); setShowBackups(true); }}
             onDelete={() => { setShowAccount(false); setShowDelete(true); }}
-            onCard={account.reloadCard} onToast={showToast} onClose={() => setShowAccount(false)} />
+            onAddMethod={handleAddMethod} onCard={account.reloadCard} onToast={showToast} onClose={() => setShowAccount(false)} />
         )}
+        {addApple && user && <AddAppleModal onAdd={() => handleAddMethod("apple")} onClose={() => setAddApple(false)} />}
         {showDelete && (
           <DeleteAccountModal username={account.card ? account.card.username : null} providers={user.providerData.map(p => p.providerId)}
             counts={{ ranked: rankedList.length + tvRankedList.length }}
@@ -3974,7 +4127,7 @@
                 authEmail={authEmail} setAuthEmail={setAuthEmail}
                 authPassword={authPassword} setAuthPassword={setAuthPassword}
                 authDisplayName={authDisplayName} setAuthDisplayName={setAuthDisplayName}
-                authError={authError} onEmailSignIn={handleEmailSignIn} onEmailSignUp={handleEmailSignUp} onForgotPassword={handleForgotPassword} />
+                authError={authError} onEmailSignIn={handleEmailSignIn} onEmailSignUp={handleEmailSignUp} onAppleSignIn={handleAppleSignIn} onForgotPassword={handleForgotPassword} />
               <ProfileView uid={viewingUid} onBack={handleBackFromProfile} onAddMovie={handleSelectMovie}
                 onBookmark={handleAddToWatchlist}
                 rankedIds={rankedIds} tvRankedIds={tvRankedIds}
@@ -3984,7 +4137,7 @@
                 onTabChange={(tab) => setMode(tab === "tv" ? "tv" : "movies")}
                 onMovieClick={setDetailMovie}
                 ctx={ctx} myMovies={rankedList} myTv={tvRankedList} onToast={showToast} />
-              {socialModals}
+              {newcomerModal}{socialModals}
               <ComparisonView session={activeSession} onChoice={handleChoice} onCancel={handleCancelSession}
                 onWatchlist={handleAddToWatchlistFromComparison}
                 onSkip={handleCantDecide}
@@ -4041,7 +4194,7 @@
                 authEmail={authEmail} setAuthEmail={setAuthEmail}
                 authPassword={authPassword} setAuthPassword={setAuthPassword}
                 authDisplayName={authDisplayName} setAuthDisplayName={setAuthDisplayName}
-                authError={authError} onEmailSignIn={handleEmailSignIn} onEmailSignUp={handleEmailSignUp} onForgotPassword={handleForgotPassword} />
+                authError={authError} onEmailSignIn={handleEmailSignIn} onEmailSignUp={handleEmailSignUp} onAppleSignIn={handleAppleSignIn} onForgotPassword={handleForgotPassword} />
 
           {titleRoute && (
             <TitlePage id={titleRoute.id} isTV={titleRoute.isTV} rankedList={activeList}
@@ -4058,6 +4211,8 @@
               <button className="auth-btn auth-btn-signin" onClick={handleSignIn}>
                 Sign in with Google
               </button>
+              <div style={{height: 8}} />
+              <AppleButton onClick={handleAppleSignIn} />
               <div className="auth-divider" style={{margin:"8px 0"}}>or</div>
               <button className="auth-btn auth-btn-email" onClick={() => setAuthMode("signin")}>
                 Sign in with Email
@@ -4175,7 +4330,7 @@
           <ShareCard item={shareCard} user={user} isPrivate={isPrivate}
             onClose={() => setShareCard(null)} onToast={showToast}
             onMakePublic={isPrivate ? handleTogglePrivate : null} />
-          {socialModals}
+          {newcomerModal}{socialModals}
           {showBackups && user && (
             <Backups uid={user.uid} onRestore={handleRestore} onClose={() => setShowBackups(false)}
               // With a username, this is in Account instead.

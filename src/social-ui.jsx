@@ -1,6 +1,7 @@
 // Feed, following, finding people, and account settings.
 import { cleanUsername, displayNameProblem, suggestUsernames, usernameProblem } from "./core/people.mjs";
 import { confirmsDeletion, deletionPhrase } from "./core/deletion.mjs";
+import { accountProof } from "./core/joining.mjs";
 import { qr } from "./core/qr.mjs";
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
@@ -209,7 +210,7 @@ export function UsernameModal({ ctx, user, library, isPrivate, onDone, onLater, 
 }
 
 // ─── Account settings ───────────────────────────────────────
-export function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onInvite, onBackups, onDelete, onClose, onToast, onCard }) {
+export function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onInvite, onBackups, onDelete, onAddMethod, onClose, onToast, onCard }) {
   const { social } = ctx;
   const [view, setView] = useState("main");
   const [name, setName] = useState(card.username);
@@ -234,6 +235,12 @@ export function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onIn
     }
     setBusy(false);
   }
+  const [, setAdded] = useState(0);
+  const methods = user.providerData.map(p => p.providerId);
+  async function add(kind) {
+    setError("");
+    try { if (await onAddMethod(kind)) setAdded(n => n + 1); } catch (e) { setError(e.message); }
+  }
   if (view === "blocked") return <BlockedModal ctx={ctx} onClose={() => setView("main")} />;
   return (
     <Modal title="Account" onClose={onClose}>
@@ -247,6 +254,8 @@ export function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onIn
       </label>
       <div className="social-links">
         <button onClick={onInvite}>Invite friends</button>
+        {!methods.includes("apple.com") && <button onClick={() => add("apple")}>Add Sign in with Apple</button>}
+        {!methods.includes("google.com") && <button onClick={() => add("google")}>Add Google sign-in</button>}
         <button onClick={() => setView("blocked")}>Blocked people{ctx.connections.blocked.size ? ` (${ctx.connections.blocked.size})` : ""}</button>
         <button onClick={onBackups}>Backups</button>
         <button className="social-danger" onClick={onDelete}>Delete account</button>
@@ -289,15 +298,62 @@ export function InviteModal({ card, onClose, onToast }) {
   );
 }
 
-// `providers` are how this account signs in; one with a password proves itself by it,
-// and any other by its Google popup. onConfirm(password) throws when the account is
+// For an Apple Account that is new to Movi. onJoin throws an Error whose message is
+// shown, empty when they only closed the window; true once Apple can be added.
+export function NewcomerModal({ onStartNew, onJoin, onJoined, onCancel }) {
+  const [view, setView] = useState("ask");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function join(...how) {
+    setBusy(true);
+    setError("");
+    try { if (await onJoin(...how)) onJoined(); } catch (e) { setError(e.message); setPassword(""); setBusy(false); }
+  }
+  return (
+    <Modal title="Have you used Movi before?" onClose={busy ? null : onCancel} closeLabel="Cancel">
+      <p>This Apple Account is new to Movi. If you have an account here or in the app, sign in to it so your rankings stay together.</p>
+      {view === "ask" ? <>
+        <button className="import-btn import-btn-primary social-wide" onClick={() => setView("join")}>I already have an account</button>
+        <button className="import-btn import-btn-secondary social-wide" onClick={onStartNew}>I'm new here</button>
+      </> : <>
+        <button className="import-btn import-btn-primary social-wide" disabled={busy} onClick={() => join()}>Sign in with Google</button>
+        <form onSubmit={e => { e.preventDefault(); if (email && password && !busy) join(email, password); }}>
+          <label className="social-field"><span>Email</span><input className="auth-input" type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} disabled={busy} /></label>
+          <label className="social-field"><span>Password</span><input className="auth-input" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} disabled={busy} /></label>
+          <button type="submit" className="import-btn import-btn-secondary social-wide" disabled={busy || !email || !password}>Sign in with email</button>
+        </form>
+        {error && <div className="auth-error" role="alert">{error}</div>}
+      </>}
+    </Modal>
+  );
+}
+
+// After joining. A button, as browsers open Apple's window only from a tap.
+export function AddAppleModal({ onAdd, onClose }) {
+  const [error, setError] = useState("");
+  async function add() {
+    setError("");
+    try { if (await onAdd()) onClose(); } catch (e) { setError(e.message); }
+  }
+  return (
+    <Modal title="You're signed in" onClose={onClose} closeLabel="Not now">
+      <p>Add Apple to your account to sign in with it from now on.</p>
+      {error && <div className="auth-error" role="alert">{error}</div>}
+      <button className="import-btn import-btn-primary social-wide" onClick={add}>Add Sign in with Apple</button>
+    </Modal>
+  );
+}
+
+// `providers` are how this account signs in, which decides how it proves itself. onConfirm(password) throws when the account is
 // still there.
 export function DeleteAccountModal({ username, providers, counts, onSaveCopy, onConfirm, onClose }) {
   const [typed, setTyped] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const hasPassword = providers.includes("password");
+  const proof = accountProof(providers), hasPassword = proof === "password";
   const ready = confirmsDeletion(typed, username) && (!hasPassword || password);
   async function go(e) {
     e.preventDefault();
@@ -323,7 +379,7 @@ export function DeleteAccountModal({ username, providers, counts, onSaveCopy, on
           <input className="auth-input" value={typed} onChange={e => setTyped(e.target.value)} autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} disabled={busy} /></label>
         {hasPassword
           ? <label className="social-field"><span>Your password</span><input className="auth-input" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} disabled={busy} /></label>
-          : <p><small>You'll be asked to sign in with Google once more.</small></p>}
+          : <p><small>You'll be asked to sign in with {proof === "apple" ? "Apple" : "Google"} once more.</small></p>}
         {error && <div className="auth-error" role="alert">{error}</div>}
         <button type="submit" className="import-btn social-wide social-delete" disabled={!ready || busy}>{busy ? "Deleting…" : "Delete my account"}</button>
       </form>

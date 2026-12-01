@@ -13,6 +13,7 @@ struct AccountView: View {
     @State private var isBusy = false
     @State private var sheet: Sheet?
     @State private var isGoingPublic = false
+    @State private var hasAccount = false
 
     private enum Sheet: String, Identifiable {
         case username, invite, delete
@@ -26,6 +27,8 @@ struct AccountView: View {
                     Section { Text("Sign-in isn't set up in this build. Your rankings are saved on this phone.") }
                 } else if account.uid != nil {
                     signedIn
+                } else if account.isUndecided {
+                    undecided
                 } else {
                     signedOut
                 }
@@ -34,6 +37,11 @@ struct AccountView: View {
             .navigationTitle("Account")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
+            .onChange(of: account.uid) { _, uid in
+                guard uid == nil else { return }
+                problem = nil
+                hasAccount = false
+            }
             .sheet(item: $sheet) { sheet in
                 switch sheet {
                 case .username: UsernameView(current: social.me)
@@ -91,6 +99,7 @@ struct AccountView: View {
                 Button("Pick a username", systemImage: "at") { sheet = .username }
             }
         }
+        methods
         Section {
             Button("Sign Out", role: .destructive) {
                 isBusy = true
@@ -107,6 +116,11 @@ struct AccountView: View {
 
     @ViewBuilder private var signedOut: some View {
         if let notice = account.notice { Section { Text(notice) } }
+        Section {
+            AppleButton { run { try await account.signInWithApple() } }
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+        }
+        .listSectionSpacing(.compact)
         Section {
             if account.canUseGoogle {
                 Button("Sign in with Google") { run { try await account.signInWithGoogle() } }
@@ -135,6 +149,60 @@ struct AccountView: View {
         .disabled(isBusy)
     }
 
+    /// For an Apple Account that is new to Movi.
+    @ViewBuilder private var undecided: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Have you used Movi before?").font(.headline)
+                Text("This Apple Account is new to Movi. If you have an account here or on movirank.com, sign in to it so your rankings stay together.").font(.subheadline).foregroundStyle(.secondary)
+            }
+            Button("I'm new here") { account.startNew() }
+            Button("I already have an account") { withAnimation { hasAccount = true } }
+        } footer: {
+            if !hasAccount, let problem { Text(problem).foregroundStyle(.red) }
+        }
+        .disabled(isBusy)
+        if hasAccount {
+            Section {
+                if account.canUseGoogle {
+                    Button("Sign in with Google") { run { try await account.join(.google) } }
+                }
+                TextField("Email", text: $email)
+                    .textContentType(.username).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField("Password", text: $password).textContentType(.password)
+                Button("Sign In") { run { try await account.join(.email(email, password: password)) } }.disabled(email.isEmpty || password.isEmpty)
+            } header: {
+                Text("Sign in to your account")
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let problem { Text(problem).foregroundStyle(.red) }
+                    Text("Apple then asks once more, to add it to your account.")
+                }
+            }
+            .disabled(isBusy)
+        }
+        Section { Button("Cancel", role: .cancel) { account.leaveUndecided() }.disabled(isBusy) }
+    }
+
+    /// How they can sign in, and adding another way.
+    private var methods: some View {
+        Section {
+            ForEach(account.providers, id: \.self) { provider in
+                Label(provider == "apple.com" ? "Apple" : provider == "google.com" ? "Google" : "Email and password", systemImage: "checkmark.circle.fill")
+            }
+            if !account.providers.contains("apple.com") { Button("Add Apple") { run { try await account.addApple() } } }
+            if !account.providers.contains("google.com"), account.canUseGoogle { Button("Add Google") { run { try await account.addGoogle() } } }
+        } header: {
+            Text("Sign-in methods")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                if let problem { Text(problem).foregroundStyle(.red) }
+                if let notice = account.notice { Text(notice) }
+            }
+        }
+        .disabled(isBusy)
+    }
+
     private func run(_ action: @escaping () async throws -> Void) {
         isBusy = true
         problem = nil
@@ -146,6 +214,14 @@ struct AccountView: View {
     }
 
     private static func describe(_ error: any Error) -> String? {
+        switch error {
+        case is AppleSignIn.Cancelled: return nil
+        case is AppleSignIn.Failed: return "Couldn't sign in with Apple. Please try again."
+        case Account.JoinProblem.notFound: return "That account isn't on Movi yet. Choose another, or start new."
+        case Account.JoinProblem.inUse: return "This Apple Account has been used on Movi since, so you're signed in with it."
+        case Account.AddProblem.taken: return "That already belongs to another Movi account, so it can't be added to this one."
+        default: break
+        }
         let error = error as NSError
         if error.domain == "com.google.GIDSignIn" && error.code == -5 { return nil } // cancelled
         guard error.domain == AuthErrorDomain, let code = AuthErrorCode(rawValue: error.code) else { return "Something went wrong. Please try again." }
@@ -153,6 +229,7 @@ struct AccountView: View {
         case .wrongPassword, .invalidCredential, .userNotFound: return "Incorrect email or password."
         case .invalidEmail: return "Please enter a valid email address."
         case .tooManyRequests: return "Too many attempts. Please try again later."
+        case .accountExistsWithDifferentCredential: return "You already have a Movi account with that email. Sign in the way you did before, then add Apple under Sign-in methods."
         case .networkError: return "Couldn't connect. Check your connection and try again."
         default: return "Something went wrong. Please try again."
         }

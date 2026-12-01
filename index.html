@@ -249,6 +249,10 @@
       background: var(--surface2); color: var(--text);
     }
     .auth-btn-email:hover { background: var(--border-strong); }
+    .auth-btn-apple {
+      background: #000; color: #fff; display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%;
+    }
+    .night-mode .auth-btn-apple { background: #fff; color: #000; }
     .auth-divider {
       display: flex; align-items: center; gap: 12px; margin: 10px 0;
       color: var(--text-muted); font-size: 0.8rem;
@@ -344,6 +348,7 @@
     .social-switch input { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
     .social-links button.social-danger { color: #B3261E; }
     .night-mode .social-links button.social-danger { color: #F2867E; }
+    .social-wide + .social-wide { margin-top: 8px; }
     .social-wide + form { margin-top: 18px; }
     .social-delete { background: #B3261E; color: #fff; }
     .social-delete:disabled { opacity: 0.5; cursor: default; }
@@ -1665,6 +1670,6 @@
   <script src="/nyt-lists.js?v=f06f95b2d8"></script>
   <script src="/firebase-config.js?v=265ac4fcf9"></script>
 
-  <script src="/app.js?v=81e1929226"></script>
+  <script src="/app.js?v=a8836e7a38"></script>
 </body>
 </html>
