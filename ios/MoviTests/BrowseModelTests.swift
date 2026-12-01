@@ -11,12 +11,20 @@ private actor FakeSource: TitleSource {
 
     init(pages: Int = 3) { self.pages = pages }
     func go(down: Bool) { isDown = down }
+    func failIfDown() throws { if isDown { throw URLError(.notConnectedToInternet) } }
     func count(_ path: String) -> Int { asked.count { $0.hasPrefix(path) } }
 
     func page(_ endpoint: TMDBEndpoint, _ page: Int, isTV: Bool) throws -> TMDBPage {
         asked.append("\(endpoint.path)#\(page)")
         if isDown { throw URLError(.notConnectedToInternet) }
         return TMDBPage(titles: (0..<5).map { Title(id: .tmdb(page * 100 + $0), title: "T", poster: "/p") }, totalPages: pages)
+    }
+}
+
+extension FakeSource {
+    func details(_ id: Int, isTV: Bool) throws -> Title {
+        try failIfDown()
+        return Title(id: .tmdb(id), title: "Full", year: "1999", genre: "Drama", poster: "/p", rating: 7)
     }
 }
 
@@ -85,6 +93,15 @@ struct BrowseModelTests {
         await source.go(down: true)
         await model.loadMore(popular, ranked: [])
         #expect(model.shelves["Popular"]?.titles.count == 35)
+    }
+
+    @Test func aTitleKnownOnlyByItsIdIsCompleted() async {
+        let model = BrowseModel(kind: .movies, source: source)
+        #expect(await model.details(12)?.title == "Full")
+        #expect(await model.details("custom_1") == nil)
+        await source.go(down: true)
+        #expect(await model.details(12)?.title == "Finding Nemo") // bundled
+        #expect(await model.details(999_999_999) == nil)
     }
 
     @Test func aListEndsAtTheLastPage() async {

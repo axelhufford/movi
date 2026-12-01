@@ -98,6 +98,8 @@ public struct TMDBEndpoint: Hashable, Sendable {
     /// TMDB's "recommendations" are much closer in taste than its "similar" list.
     public static func recommended(for id: Int, isTV: Bool) -> TMDBEndpoint { TMDBEndpoint("\(isTV ? "tv" : "movie")/\(id)/recommendations") }
 
+    public static func details(_ id: Int, isTV: Bool) -> TMDBEndpoint { TMDBEndpoint("\(isTV ? "tv" : "movie")/\(id)") }
+
     public static func search(_ text: String, isTV: Bool) -> TMDBEndpoint {
         TMDBEndpoint("search/\(isTV ? "tv" : "movie")", ["query": text, "include_adult": "false"])
     }
@@ -142,6 +144,23 @@ public struct TMDBPage: Sendable {
                          genre: entry.genre_ids?.first.flatMap { genres[$0] } ?? "Drama", poster: poster, rating: rating)
         }
         totalPages = page.total_pages ?? 1
+    }
+
+    /// One title in full, for when only its id is known.
+    public static func details(_ data: Data, isTV: Bool) throws -> Title {
+        struct Genre: Decodable { let id: Int; let name: String }
+        struct Entry: Decodable {
+            let id: Int
+            let title, name, release_date, first_air_date, poster_path: String?
+            let genres: [Genre]?
+            let vote_average: Double?
+        }
+        let entry = try JSONDecoder().decode(Entry.self, from: data)
+        guard let title = isTV ? entry.name : entry.title else { throw CocoaError(.coderReadCorrupt) }
+        let genre = entry.genres?.first
+        return Title(id: .tmdb(entry.id), title: title, year: String(((isTV ? entry.first_air_date : entry.release_date) ?? "").prefix(4)),
+                     genre: genre.map { tmdbGenres(isTV: isTV)[$0.id] ?? $0.name } ?? "Drama", poster: entry.poster_path,
+                     rating: entry.vote_average.flatMap { $0 == 0 ? nil : $0 })
     }
 }
 

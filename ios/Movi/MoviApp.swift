@@ -11,6 +11,7 @@ struct MoviApp: App {
             RootView(store: account.store)
                 .environment(account)
                 .environment(account.store)
+                .environment(account.social)
                 .onOpenURL { GIDSignIn.sharedInstance.handle($0) }
         }
         .onChange(of: scenePhase) { _, phase in

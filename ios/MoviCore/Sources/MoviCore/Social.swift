@@ -1,0 +1,137 @@
+import Foundation
+
+/// The card others see, from users/{uid}.
+public struct Person: Hashable, Sendable, Identifiable {
+    public let uid: String
+    public var username: String
+    public var displayName: String
+    public var photo: URL?
+    public var isPrivate: Bool
+    public var movieCount: Int
+    public var tvShowCount: Int
+    public var id: String { uid }
+
+    public init(uid: String, username: String = "", displayName: String, photo: URL? = nil, isPrivate: Bool = false, movieCount: Int = 0, tvShowCount: Int = 0) {
+        self.uid = uid
+        self.username = username
+        self.displayName = displayName
+        self.photo = photo
+        self.isPrivate = isPrivate
+        self.movieCount = movieCount
+        self.tvShowCount = tvShowCount
+    }
+}
+
+/// Only photos from Google accounts, where they all come from. People can write any
+/// address on their own card, and opening one would tell its server who looked.
+public func safePhoto(_ address: String?) -> URL? {
+    guard let address, let url = URL(string: address), url.scheme == "https", let host = url.host(),
+          host == "googleusercontent.com" || host.hasSuffix(".googleusercontent.com") else { return nil }
+    return url
+}
+
+/// Something someone did, from activity/{id}.
+public struct Post: Hashable, Sendable, Identifiable {
+    public enum Event: Hashable, Sendable {
+        case joined
+        case milestone(Int)
+        case topTen
+        /// Posts keep a title's name and poster but not its year or genre.
+        case ranked(Title, rank: Int)
+    }
+
+    public let id: String
+    public let uid: String
+    public let displayName: String
+    public let photo: URL?
+    public let event: Event
+    public let isTV: Bool
+    public let date: Date
+
+    public init(id: String, uid: String, displayName: String, photo: URL? = nil, event: Event, isTV: Bool = false, date: Date) {
+        self.id = id
+        self.uid = uid
+        self.displayName = displayName
+        self.photo = photo
+        self.event = event
+        self.isTV = isTV
+        self.date = date
+    }
+}
+
+/// The stored fields. Anything that isn't a post this version knows is left out.
+public struct StoredPost: Decodable, Sendable {
+    let uid: String
+    let type: String
+    let displayName, photoURL: String?
+    let timestamp: Date?
+    let movie: Title?
+    let rank, count: Int?
+    let isTV: Bool?
+
+    public func post(id: String) -> Post? {
+        let event: Post.Event
+        switch type {
+        case "joined": event = .joined
+        case "milestone":
+            guard let count else { return nil }
+            event = .milestone(count)
+        case "top10": event = .topTen
+        case "ranked":
+            guard let movie, let rank else { return nil }
+            event = .ranked(movie, rank: rank)
+        default: return nil
+        }
+        return Post(id: id, uid: uid, displayName: displayName ?? "Someone", photo: safePhoto(photoURL), event: event, isTV: isTV ?? false, date: timestamp ?? .distantPast)
+    }
+}
+
+/// The stored fields of a card.
+public struct StoredPerson: Decodable, Sendable {
+    let username, displayName, photoURL: String?
+    let isPrivate: Bool?
+    let movieCount, tvShowCount: Int?
+
+    public func person(uid: String) -> Person {
+        Person(uid: uid, username: username ?? "", displayName: displayName ?? "Someone", photo: safePhoto(photoURL),
+               isPrivate: isPrivate ?? false, movieCount: movieCount ?? 0, tvShowCount: tvShowCount ?? 0)
+    }
+}
+
+/// Which queries a feed needs. The rules allow one for many people only when it asks
+/// for public posts, so each private person needs their own. As on the website.
+public struct FeedPlan: Equatable, Sendable {
+    /// Public people, 30 to a query.
+    public let open: [[String]]
+    public let closed: [String]
+
+    public init(_ uids: [String], people: [String: Person]) {
+        let isClosed: (String) -> Bool = { people[$0]?.isPrivate ?? false }
+        let openUIDs = uids.filter { !isClosed($0) }
+        open = stride(from: 0, to: openUIDs.count, by: 30).map { Array(openUIDs[$0..<min($0 + 30, openUIDs.count)]) }
+        closed = uids.filter(isClosed)
+    }
+}
+
+/// Newest first, each once.
+public func newest(_ posts: [Post], limit: Int) -> [Post] {
+    var seen = Set<String>()
+    return Array(posts.filter { seen.insert($0.id).inserted }.sorted { ($0.date, $0.id) > ($1.date, $1.id) }.prefix(limit))
+}
+
+/// The website's timeAgo.
+public func timeAgo(_ date: Date, now: Date = .now) -> String {
+    let minutes = Int(now.timeIntervalSince(date) / 60)
+    if minutes < 1 { return "just now" }
+    if minutes < 60 { return "\(minutes)m ago" }
+    let hours = minutes / 60
+    if hours < 24 { return "\(hours)h ago" }
+    let days = hours / 24
+    return days < 30 ? "\(days)d ago" : "\(days / 30)mo ago"
+}
+
+/// 1st, 2nd, 3rd, 11th.
+public func ordinal(_ number: Int) -> String {
+    let ending = (11...13).contains(number % 100) ? "th" : [1: "st", 2: "nd", 3: "rd"][number % 10] ?? "th"
+    return "\(number)\(ending)"
+}

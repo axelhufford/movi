@@ -1,10 +1,10 @@
 import MoviCore
 import SwiftUI
 
-/// Three tabs, for movies or for TV shows: titles to choose from, your ranking, and
-/// what you want to watch.
+/// For movies or for TV shows: titles to choose from, your ranking, and what you want
+/// to watch. Then what the people you follow are ranking.
 struct RootView: View {
-    private enum Screen { case browse, ranking, watchlist }
+    private enum Screen { case browse, ranking, watchlist, feed }
 
     @State private var screen = Screen.browse
     @State private var ranker: Ranker
@@ -28,6 +28,9 @@ struct RootView: View {
             Tab("Watchlist", systemImage: "bookmark", value: Screen.watchlist) {
                 WatchlistView(model: model) { screen = .browse }.id(ranker.kind)
             }
+            Tab("Feed", systemImage: "person.2", value: Screen.feed) {
+                FeedView(movies: movies, tv: tv)
+            }
         }
         .environment(ranker)
         .tint(Theme.of(ranker.kind).accent)
@@ -35,7 +38,7 @@ struct RootView: View {
         .task { await Catalog.warmUp() }
         .fullScreenCover(item: $ranker.matchup) { matchup in
             let title = matchup.session.newTitle
-            let canWait = !ranker.isRanked(title) && !ranker.isOnWatchlist(title)
+            let canWait = !ranker.isRanked(title.id, in: matchup.kind) && !ranker.isOnWatchlist(title.id, in: matchup.kind)
             MatchupView(session: matchup.session, theme: .of(matchup.kind),
                         onWatchLater: canWait ? { ranker.watchLater(title, in: matchup.kind) } : nil) { title, index in
                 ranker.finish(title, at: index, in: matchup.kind)
@@ -50,14 +53,18 @@ struct RootView: View {
 }
 
 extension View {
-    /// What both tabs share: the account button and the movies or TV switch.
-    func mainToolbar() -> some View { modifier(MainToolbar()) }
+    /// What the tabs share: the account button and the movies or TV switch.
+    func mainToolbar() -> some View { modifier(MainToolbar(hasKinds: true)) }
+
+    /// The same without the switch.
+    func accountToolbar() -> some View { modifier(MainToolbar(hasKinds: false)) }
 
     /// Says what was just done, above the tab bar.
     func noticeBar() -> some View { modifier(NoticeBar()) }
 }
 
 private struct MainToolbar: ViewModifier {
+    let hasKinds: Bool
     @Environment(Ranker.self) private var ranker
     @Environment(LibraryStore.self) private var store
     @State private var showAccount = false
@@ -81,13 +88,13 @@ private struct MainToolbar: ViewModifier {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Account", systemImage: accountIcon) { showAccount = true }
                 }
-                ToolbarItem(placement: .principal) {
+                if hasKinds { ToolbarItem(placement: .principal) {
                     Picker("List", selection: $ranker.kind) {
                         ForEach(MediaKind.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .fixedSize()
-                }
+                } }
             }
             .sheet(isPresented: $showAccount) { AccountView() }
     }

@@ -4,6 +4,7 @@ import MoviCore
 /// Where the browsing lists come from; tests supply their own.
 nonisolated protocol TitleSource: Sendable {
     func page(_ endpoint: TMDBEndpoint, _ page: Int, isTV: Bool) async throws -> TMDBPage
+    func details(_ id: Int, isTV: Bool) async throws -> Title
 }
 
 /// TMDB, asked for the same lists as the website. Nothing about the person using
@@ -18,11 +19,19 @@ nonisolated struct TMDB: TitleSource {
     }()
 
     func page(_ endpoint: TMDBEndpoint, _ page: Int, isTV: Bool) async throws -> TMDBPage {
+        try TMDBPage(await data(endpoint.url(key: Self.key, page: page)), isTV: isTV)
+    }
+
+    func details(_ id: Int, isTV: Bool) async throws -> Title {
+        try TMDBPage.details(await data(TMDBEndpoint.details(id, isTV: isTV).url(key: Self.key)), isTV: isTV)
+    }
+
+    private func data(_ url: URL) async throws -> Data {
         #if DEBUG
         if ProcessInfo.processInfo.environment["MOVI_OFFLINE"] == "1" { throw URLError(.notConnectedToInternet) }
         #endif
-        let (data, response) = try await Self.session.data(from: endpoint.url(key: Self.key, page: page))
+        let (data, response) = try await Self.session.data(from: url)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return try TMDBPage(data, isTV: isTV)
+        return data
     }
 }
