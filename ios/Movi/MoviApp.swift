@@ -4,15 +4,18 @@ import SwiftUI
 @main
 struct MoviApp: App {
     @State private var account = Account()
+    @State private var link: WidgetLink?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
-            RootView(store: account.store)
+            RootView(store: account.store, link: $link)
                 .environment(account)
                 .environment(account.store)
                 .environment(account.social)
-                .onOpenURL { GIDSignIn.sharedInstance.handle($0) }
+                .onOpenURL { url in
+                    if let opened = WidgetLink(url) { link = opened } else { GIDSignIn.sharedInstance.handle(url) }
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase != .inactive else { return }
