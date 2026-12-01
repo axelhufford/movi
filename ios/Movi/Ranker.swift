@@ -1,0 +1,44 @@
+import MoviCore
+import Observation
+import SwiftUI
+
+/// Ranking a title, from whichever screen it was chosen on.
+@Observable
+final class Ranker {
+    struct Matchup: Identifiable {
+        let id = UUID()
+        let kind: MediaKind
+        let session: RankingSession
+    }
+
+    var kind = MediaKind.movies
+    var matchup: Matchup?
+    var notice: String?
+    /// Counts finished rankings, so a search can close after one.
+    private(set) var finished = 0
+    private let store: LibraryStore
+
+    init(store: LibraryStore) { self.store = store }
+
+    func start(_ title: Title) {
+        guard store.loadError == nil else { return }
+        let ranked = store.ranked(kind)
+        // The list without this title, so re-ranking compares it with the rest.
+        // Nothing is stored until the last choice, so cancelling changes nothing.
+        let others = ranked.filter { $0.id != title.id }
+        if others.isEmpty && !ranked.isEmpty {
+            withAnimation { notice = "That's your only ranked \(kind.noun)." }
+            return
+        }
+        let session = RankingSession(newTitle: title, list: others)
+        if let index = session.insertIndex { finish(title, at: index, in: kind) } else { matchup = Matchup(kind: kind, session: session) }
+    }
+
+    func finish(_ title: Title, at index: Int, in kind: MediaKind) {
+        store.place(title, at: index, in: kind)
+        matchup = nil
+        finished += 1
+        let value = score(index: index, total: store.ranked(kind).count)
+        withAnimation { notice = "\(title.title) ranked #\(index + 1) (\(value.formatted(.number.precision(.fractionLength(1)))))" }
+    }
+}

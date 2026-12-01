@@ -8,7 +8,7 @@ struct MoviApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RankView()
+            RootView(store: account.store)
                 .environment(account)
                 .environment(account.store)
                 .onOpenURL { GIDSignIn.sharedInstance.handle($0) }
