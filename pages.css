@@ -1,0 +1,28 @@
+/* The plain pages: privacy.html and support.html. Colors match index.html. */
+:root { --bg: #F5EFE4; --surface: #FFFBF3; --text: #1C1A17; --muted: #6A635A; --accent: #B8321F; --line: rgba(28,26,23,0.16); color-scheme: light dark; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0F0E0D; --surface: #1C1A18; --text: #F5EFE4; --muted: #A39A8C; --accent: #F0725A; --line: rgba(245,239,228,0.16); } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 'Instrument Sans', -apple-system, BlinkMacSystemFont, sans-serif; }
+header, main, footer { max-width: 720px; margin: 0 auto; padding: 0 20px; }
+header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding-top: 24px; padding-bottom: 8px; }
+.logo { display: inline-flex; align-items: center; gap: 12px; font: 800 30px/1 Fraunces, Georgia, serif; letter-spacing: -1px; color: var(--text); text-decoration: none; }
+.strip { display: inline-flex; align-items: center; letter-spacing: 0; }
+.strip i, .strip b { display: inline-flex; align-items: center; justify-content: center; width: 23px; height: 29px; border: 1.5px solid var(--line); font: 600 12px/1 Fraunces, Georgia, serif; color: var(--muted); }
+.strip b { border: 2px solid var(--accent); background: var(--surface); color: var(--accent); font-weight: 800; transform: scale(1.14); }
+nav a { margin-left: 18px; color: var(--muted); text-decoration: none; }
+nav a[aria-current] { color: var(--text); font-weight: 600; }
+h1, h2, h3 { font-family: Fraunces, Georgia, serif; line-height: 1.2; text-wrap: balance; }
+h1 { font-size: 40px; font-weight: 800; margin: 28px 0 4px; }
+h2 { font-size: 25px; font-weight: 700; margin: 40px 0 8px; }
+h3 { font-size: 18px; font-weight: 700; margin: 22px 0 0; }
+h3 + p { margin-top: 4px; }
+p, li { max-width: 65ch; }
+.when { margin: 0; color: var(--muted); }
+.lead { font-size: 19px; }
+a { color: var(--accent); }
+ul { padding-left: 22px; }
+li { margin: 6px 0; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; margin: 12px 0; }
+th, td { text-align: left; vertical-align: top; padding: 9px 10px 9px 0; border-bottom: 1px solid var(--line); font-weight: 400; }
+tr:first-child th, th:first-child { font-weight: 600; }
+footer { margin-top: 56px; padding-top: 18px; padding-bottom: 48px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
