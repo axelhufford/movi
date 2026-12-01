@@ -3,3 +3,4 @@ build/
 .DS_Store
 Movi/GoogleService-Info.plist
 Support/Local.xcconfig
+Support/Team.xcconfig
