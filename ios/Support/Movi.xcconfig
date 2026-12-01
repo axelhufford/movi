@@ -1,3 +1,8 @@
 // Filled in by setup-firebase.sh. Without it the app builds and works, signed out.
 GOOGLE_URL_SCHEME = com.movirank.movi.no-google
 #include? "Local.xcconfig"
+
+// Who signs the app for a real iPhone: DEVELOPMENT_TEAM = your Team ID, in a file
+// that isn't committed. The simulator needs no team.
+CODE_SIGN_STYLE = Automatic
+#include? "Team.xcconfig"

@@ -41,6 +41,7 @@ targets:
     type: app-extension
     platform: iOS
     # No Firebase: it only reads the copy the app leaves for it.
+    configFiles: { Debug: Support/Movi.xcconfig, Release: Support/Movi.xcconfig }
     sources: [MoviWidget, Shared, Movi/MediaKind.swift, Movi/Theme.swift, Movi/Views/Logo.swift]
     dependencies:
       - package: MoviCore
