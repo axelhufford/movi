@@ -3,7 +3,7 @@ import SwiftUI
 
 struct MatchupView: View {
     @State var session: RankingSession
-    let theme: Theme
+    let kind: MediaKind
     /// Nil when the title is ranked or on the watchlist already.
     let onWatchLater: (() -> Void)?
     let onDone: (Title, Int) -> Void
@@ -13,13 +13,19 @@ struct MatchupView: View {
     @State private var picked: TitleID?
     @State private var choices = 0
 
+    private var theme: Theme { .of(kind) }
+
     var body: some View {
         VStack(spacing: 20) {
-            HStack {
-                Button("Cancel") { dismiss() }
-                Spacer()
-                Text("Matchup \(min(session.step + 1, max(session.maxSteps, 1))) of \(max(session.maxSteps, 1))")
-                    .font(.subheadline.monospacedDigit()).foregroundStyle(theme.muted)
+            ZStack {
+                Logo(kind: kind, size: 26)
+                HStack {
+                    Button("Cancel") { dismiss() }
+                    Spacer()
+                    Text("\(min(session.step + 1, max(session.maxSteps, 1))) of \(max(session.maxSteps, 1))")
+                        .font(.subheadline.monospacedDigit()).foregroundStyle(theme.muted)
+                        .accessibilityLabel("Matchup \(min(session.step + 1, max(session.maxSteps, 1))) of \(max(session.maxSteps, 1))")
+                }
             }
             filmStrip
             // Scrolls only when large text makes the cards too tall to fit.

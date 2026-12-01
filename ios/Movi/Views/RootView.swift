@@ -42,7 +42,7 @@ struct RootView: View {
         .fullScreenCover(item: $ranker.matchup) { matchup in
             let title = matchup.session.newTitle
             let canWait = !ranker.isRanked(title.id, in: matchup.kind) && !ranker.isOnWatchlist(title.id, in: matchup.kind)
-            MatchupView(session: matchup.session, theme: .of(matchup.kind),
+            MatchupView(session: matchup.session, kind: matchup.kind,
                         onWatchLater: canWait ? { ranker.watchLater(title, in: matchup.kind) } : nil) { title, index in
                 ranker.finish(title, at: index, in: matchup.kind)
             }
@@ -60,18 +60,30 @@ struct RootView: View {
 }
 
 extension View {
-    /// What the tabs share: the account button and the movies or TV switch.
-    func mainToolbar() -> some View { modifier(MainToolbar(hasKinds: true)) }
+    /// What the tabs share: the logo, the account button and the movies or TV switch.
+    func mainToolbar() -> some View { modifier(MainToolbar { KindSwitch() }) }
 
-    /// The same without the switch.
-    func accountToolbar() -> some View { modifier(MainToolbar(hasKinds: false)) }
+    /// The same with another switch, or none.
+    func mainToolbar(@ViewBuilder switcher: @escaping () -> some View) -> some View { modifier(MainToolbar(switcher: switcher)) }
 
     /// Says what was just done, above the tab bar.
     func noticeBar() -> some View { modifier(NoticeBar()) }
 }
 
-private struct MainToolbar: ViewModifier {
-    let hasKinds: Bool
+private struct KindSwitch: View {
+    @Environment(Ranker.self) private var ranker
+
+    var body: some View {
+        @Bindable var ranker = ranker
+        Picker("List", selection: $ranker.kind) {
+            ForEach(MediaKind.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+    }
+}
+
+private struct MainToolbar<Switcher: View>: ViewModifier {
+    @ViewBuilder let switcher: () -> Switcher
     @Environment(Ranker.self) private var ranker
     @Environment(LibraryStore.self) private var store
     @State private var showAccount = false
@@ -85,9 +97,11 @@ private struct MainToolbar: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        @Bindable var ranker = ranker
         let theme = Theme.of(ranker.kind)
         content
+            .safeAreaInset(edge: .top, spacing: 0) {
+                switcher().padding(.horizontal).padding(.bottom, 8).background(theme.background)
+            }
             .background { theme.background.ignoresSafeArea(.all) }
             .foregroundStyle(theme.text)
             .navigationBarTitleDisplayMode(.inline)
@@ -95,14 +109,9 @@ private struct MainToolbar: ViewModifier {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Account", systemImage: accountIcon) { showAccount = true }
                 }
-                if hasKinds { ToolbarItem(placement: .principal) {
-                    Picker("List", selection: $ranker.kind) {
-                        ForEach(MediaKind.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .fixedSize()
-                } }
+                ToolbarItem(placement: .principal) { Logo(kind: ranker.kind) }
             }
+            .toolbarBackground(theme.background, for: .navigationBar)
             .sheet(isPresented: $showAccount) { AccountView() }
     }
 }

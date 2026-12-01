@@ -34,13 +34,10 @@ struct FeedView: View {
                 }
             }
             .navigationTitle("Feed")
-            .accountToolbar()
-            .toolbar {
+            .mainToolbar {
                 if social.state == .ready {
-                    ToolbarItem(placement: .principal) {
-                        Picker("Show", selection: $page) { ForEach(Page.allCases, id: \.self) { Text($0.rawValue) } }
-                            .pickerStyle(.segmented).fixedSize()
-                    }
+                    Picker("Show", selection: $page) { ForEach(Page.allCases, id: \.self) { Text($0.rawValue) } }
+                        .pickerStyle(.segmented)
                 }
             }
             .navigationDestination(for: Person.ID.self) { ProfileView(uid: $0) }

@@ -129,7 +129,7 @@ final class Social {
     func loadFeed(force: Bool = false) async {
         guard state == .ready, let uid, let backend else { return }
         let uids = following.union([uid])
-        if !force, let feedFor, feedFor.uids == uids, feedFor.at.timeIntervalSinceNow > -120, !feedFailed { return }
+        if !force, let feedFor, feedFor.uids == uids, feedFor.at.timeIntervalSinceNow > -30, !feedFailed { return }
         // Asked for before a follow or sign-out: what comes back is out of date.
         let mine = generation
         do {

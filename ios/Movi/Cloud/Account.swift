@@ -106,7 +106,11 @@ final class Account {
         guard let uid, let backend, Date().timeIntervalSince(lastPost) > 30,
               let news = Announcement(edits: saved.edits, library: saved.library, created: saved.created) else { return }
         lastPost = Date()
-        Task { try? await backend.post(news, by: uid, isPrivate: saved.library.isPrivate) }
+        Task {
+            guard (try? await backend.post(news, by: uid, isPrivate: saved.library.isPrivate)) != nil else { return }
+            // Your own news shows at once.
+            if social.posts != nil { await social.loadFeed(force: true) }
+        }
     }
 
     // MARK: Signing in and out
