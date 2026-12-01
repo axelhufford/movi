@@ -125,3 +125,27 @@ func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
         #expect(similarTaste(c.mine, people, me: c.me, following: Set(c.following), hidden: Set(c.hidden)) == c.taste.map { TasteSuggestion(uid: $0.uid, shared: $0.shared) })
     }
 }
+
+/// Ranked against a list that another device then changed.
+@Test func aPlaceIsFoundInTheListAsItIsNow() {
+    func title(_ id: Int) -> Title { Title(id: .tmdb(id), title: "T\(id)") }
+    let list = [1, 2, 3, 4].map(title)
+    var session = RankingSession(newTitle: title(9), list: list)
+    #expect(session.position(in: list) == nil) // not decided yet
+    // Better than 3 and worse than 2.
+    while let opponent = session.opponent { session.choose(preferNew: opponent.id == 3 || opponent.id == 4) }
+    #expect(session.insertIndex == 2)
+    func place(_ ids: [Int]) -> [Int] {
+        var now = ids.map(title).filter { $0.id != 9 }
+        now.insert(title(9), at: session.position(in: ids.map(title))!)
+        return now.map { Int($0.id.description)! }
+    }
+    #expect(place([1, 2, 3, 4]) == [1, 2, 9, 3, 4])
+    #expect(place([8, 7, 1, 2, 3, 4]) == [8, 7, 1, 2, 9, 3, 4])
+    #expect(place([1, 3, 4]) == [1, 9, 3, 4]) // 2 was removed
+    #expect(place([3, 4]) == [9, 3, 4])
+    #expect(place([4, 2, 1, 3]) == [4, 2, 9, 1, 3])
+    #expect(place([5]) == [5, 9])
+    #expect(place([]) == [9])
+    #expect(place([9, 1, 2, 3, 4]) == [1, 2, 9, 3, 4]) // being re-ranked
+}

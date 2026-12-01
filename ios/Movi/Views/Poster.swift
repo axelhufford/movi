@@ -10,9 +10,7 @@ struct Poster: View {
             .aspectRatio(2 / 3, contentMode: .fit)
             .overlay {
                 if let path = title.poster {
-                    AsyncImage(url: URL(string: "https://image.tmdb.org/t/p/\(size)\(path)")) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: { placeholder }
+                    Picture(url: URL(string: "https://image.tmdb.org/t/p/\(size)\(path)")) { placeholder }
                 } else {
                     placeholder
                 }

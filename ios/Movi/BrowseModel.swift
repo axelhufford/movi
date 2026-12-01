@@ -42,21 +42,25 @@ final class BrowseModel {
     /// Gets lists that are missing or an hour old, and new suggestions when the top
     /// of the ranking has changed.
     func load(ranked: [Title], force: Bool = false) async {
-        if let loading {
+        var hasWaited = false
+        while let loading {
+            hasWaited = true
             await loading.value
-            if !force { return }
         }
         let isFresh = loadedAt.map { $0.timeIntervalSinceNow > -3600 } ?? false
         let favorites = BrowseList.favorites(ranked)
         let wanted = lists.filter { list in
-            force || !isFresh || (list.source == .forYou && favorites != self.favorites)
+            // After waiting, only what the last load didn't cover.
+            force || (!isFresh && !hasWaited) || (list.source == .forYou && favorites != self.favorites)
         }
         guard !wanted.isEmpty else { return }
         // Its own task, so leaving the screen doesn't look like losing the connection.
-        let task = Task { await fetch(wanted, ranked: ranked, favorites: favorites, everything: wanted.count == lists.count) }
+        let task = Task {
+            await fetch(wanted, ranked: ranked, favorites: favorites, everything: wanted.count == lists.count)
+            loading = nil
+        }
         loading = task
         await task.value
-        loading = nil
     }
 
     private func fetch(_ wanted: [BrowseList], ranked: [Title], favorites: [Int], everything: Bool) async {

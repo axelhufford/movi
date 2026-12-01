@@ -62,19 +62,25 @@ struct RootView: View {
             let title = matchup.session.newTitle
             let canWait = !ranker.isRanked(title.id, in: matchup.kind) && !ranker.isOnWatchlist(title.id, in: matchup.kind)
             MatchupView(session: matchup.session, kind: matchup.kind,
-                        onWatchLater: canWait ? { ranker.watchLater(title, in: matchup.kind) } : nil) { title, index in
-                ranker.finish(title, at: index, in: matchup.kind)
+                        onWatchLater: canWait ? { ranker.watchLater(title, in: matchup.kind) } : nil) { session in
+                ranker.finish(session, in: matchup.kind)
             }
         }
         .sheet(item: $ranker.sharing) { ShareCardView(item: $0) }
         .environment(ranker)
-        .task(id: store.status) { if store.status == .waiting { await account.stopIfDeleted() } }
+        .task(id: store.status) {
+            switch store.status {
+            case .waiting: await account.stopIfDeleted()
+            case .synced: account.reconnected()
+            default: break
+            }
+        }
         // Once a change of privacy is saved, what follows from it.
         .task(id: [store.status == .synced, store.library.isPrivate, social.state == .ready]) {
             if store.status == .synced, !store.isPending { await social.settlePrivacy(isPrivate: store.library.isPrivate) }
         }
-        .sensoryFeedback(.success, trigger: ranker.notice) { $1 != nil }
-        .task(id: ranker.notice) {
+        .sensoryFeedback(.success, trigger: ranker.said)
+        .task(id: ranker.said) {
             guard ranker.notice != nil, (try? await Task.sleep(for: .seconds(ranker.shareable == nil ? 4 : 6))) != nil else { return }
             withAnimation { ranker.notice = nil }
         }

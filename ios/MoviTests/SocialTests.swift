@@ -10,6 +10,8 @@ private final class FakeCloud: SocialBackend {
     var isDown = false, refused: Set<String> = []
     var asked: [(uids: [String], publicOnly: Bool)] = []
     var watching: [String: (Connections) -> Void] = [:]
+    var fail: ((any Error) -> Void)?
+    var unreachable: Set<String> = []
     var sent: [String] = []
     /// Who the rules know to be private, when the cards are behind.
     var reallyPrivate: Set<String> = []
@@ -20,6 +22,7 @@ private final class FakeCloud: SocialBackend {
 
     func watchConnections(_ uid: String, onChange: @escaping @MainActor (Connections) -> Void, onError: @escaping @MainActor (any Error) -> Void) -> @MainActor () -> Void {
         watching[uid] = onChange
+        fail = onError
         return { [weak self] in self?.stopped.append(uid) }
     }
     func people(_ uids: [String]) async throws -> [Person] {
@@ -33,7 +36,10 @@ private final class FakeCloud: SocialBackend {
         if isDown || !refused.isDisjoint(with: uids) { throw URLError(.noPermissionsToReadFile) }
         return found
     }
-    func rankings(_ uid: String) async throws -> Rankings? { lists[uid] }
+    func rankings(_ uid: String) async throws -> Rankings? {
+        if unreachable.contains(uid) { throw URLError(.timedOut) }
+        return lists[uid]
+    }
     var followedBy: [String: [String]] = [:]
     func follows(of uid: String, _ side: FollowSide) async throws -> [String]? { refused.contains(uid) ? nil : followedBy[uid] ?? [] }
     func search(_ text: String, limit: Int) async throws -> [Person] {
@@ -100,6 +106,28 @@ struct SocialTests {
         // Private people are asked for alone; a request still waiting isn't asked for.
         #expect(cloud.asked.filter(\.publicOnly).map(\.uids) == [["ann", "me"]])
         #expect(cloud.asked.filter { !$0.publicOnly }.map(\.uids) == [["pat"]])
+    }
+
+    @Test func aFailedListenerTakesTheOthersWithIt() async {
+        let social = await signedIn(following: ["ann": true])
+        cloud.fail?(URLError(.networkConnectionLost))
+        #expect(social.state == .failed)
+        #expect(cloud.stopped == ["me"])
+        social.retry()
+        cloud.watching["me"]?(connected(["ann": true]))
+        await settle()
+        #expect(social.state == .ready)
+    }
+
+    @Test func listsThatCouldNotBeHadAreAskedForAgain() async {
+        let social = await signedIn(following: ["ann": true, "cat": true])
+        cloud.lists = ["ann": Rankings(), "cat": Rankings()]
+        cloud.unreachable = ["cat"]
+        await social.loadFollowing()
+        #expect(social.rankings.map { Set($0.keys) } == ["ann"])
+        cloud.unreachable = []
+        await social.loadFollowing()
+        #expect(social.rankings.map { Set($0.keys) } == ["ann", "cat"])
     }
 
     @Test func onePersonRefusingKeepsTheRest() async {

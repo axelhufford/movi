@@ -345,12 +345,7 @@ extension ShareCard.Posters {
     }
 
     private static func image(_ path: String?, _ size: String) async -> UIImage? {
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["MOVI_OFFLINE"] == "1" { return nil }
-        #endif
         guard let path, let url = URL(string: "https://image.tmdb.org/t/p/\(size)\(path)") else { return nil }
-        guard let (data, response) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 8)),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return UIImage(data: data)
+        return try? await Pictures.fetch(url, timeout: 8)
     }
 }

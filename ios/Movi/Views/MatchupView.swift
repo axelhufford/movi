@@ -6,13 +6,15 @@ struct MatchupView: View {
     let kind: MediaKind
     /// Nil when the title is ranked or on the watchlist already.
     let onWatchLater: (() -> Void)?
-    let onDone: (Title, Int) -> Void
+    let onDone: (RankingSession) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var picked: TitleID?
     @State private var choices = 0
     @State private var glance: TitleRef?
+    /// A choice being shown before it counts.
+    @State private var settling: Task<Void, Never>?
 
     private var theme: Theme { .of(kind) }
 
@@ -21,7 +23,10 @@ struct MatchupView: View {
             ZStack {
                 Logo(kind: kind, size: 26)
                 HStack {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") {
+                        settling?.cancel()
+                        dismiss()
+                    }
                     Spacer()
                     Text("\(min(session.step + 1, max(session.maxSteps, 1))) of \(max(session.maxSteps, 1))")
                         .font(.subheadline.monospacedDigit()).foregroundStyle(theme.muted)
@@ -69,7 +74,12 @@ struct MatchupView: View {
 
     @ViewBuilder private var otherChoices: some View {
         Button("Can't decide", systemImage: "dice") { choose(Bool.random()) }
-        if let onWatchLater { Button("Add to Watchlist", systemImage: "bookmark", action: onWatchLater) }
+        if let onWatchLater {
+            Button("Add to Watchlist", systemImage: "bookmark") {
+                settling?.cancel()
+                onWatchLater()
+            }
+        }
     }
 
     private var filmStrip: some View {
@@ -120,13 +130,13 @@ struct MatchupView: View {
         guard picked == nil, let opponent = session.opponent else { return }
         picked = preferNew ? session.newTitle.id : opponent.id
         choices += 1
-        Task {
-            try? await Task.sleep(for: .milliseconds(220))
+        settling = Task {
+            guard (try? await Task.sleep(for: .milliseconds(220))) != nil else { return }
             withAnimation(.snappy) {
                 session.choose(preferNew: preferNew)
                 picked = nil
             }
-            if let index = session.insertIndex { onDone(session.newTitle, index) }
+            if session.isDone { onDone(session) }
         }
     }
 }

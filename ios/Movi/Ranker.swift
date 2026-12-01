@@ -13,7 +13,14 @@ final class Ranker {
 
     var kind = MediaKind.movies
     var matchup: Matchup?
-    var notice: String? { didSet { shareable = nil } }
+    var notice: String? {
+        didSet {
+            shareable = nil
+            if notice != nil { said += 1 }
+        }
+    }
+    /// Tells one notice from the same words said again.
+    private(set) var said = 0
     /// What the notice offers to share. Gone as soon as anything else is said.
     private(set) var shareable: ShareItem?
     var sharing: ShareItem?
@@ -36,7 +43,13 @@ final class Ranker {
             return
         }
         let session = RankingSession(newTitle: title, list: others)
-        if let index = session.insertIndex { finish(title, at: index, in: kind) } else { matchup = Matchup(kind: kind, session: session) }
+        if session.isDone { finish(session, in: kind) } else { matchup = Matchup(kind: kind, session: session) }
+    }
+
+    /// The list may have changed meanwhile, from another device.
+    func finish(_ session: RankingSession, in kind: MediaKind) {
+        guard let index = session.position(in: store.ranked(kind)) else { return }
+        finish(session.newTitle, at: index, in: kind)
     }
 
     func finish(_ title: Title, at index: Int, in kind: MediaKind) {

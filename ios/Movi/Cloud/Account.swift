@@ -25,6 +25,8 @@ final class Account {
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private var lastPost = Date.distantPast
     @ObservationIgnored private var isDeleting = false
+    @ObservationIgnored private var loadingCard: Task<Void, Never>?
+    @ObservationIgnored private var posting: Task<Void, Never>?
 
     var canUseGoogle: Bool { isAvailable && FirebaseApp.app()?.options.clientID != nil }
 
@@ -50,7 +52,7 @@ final class Account {
             guard path.status == .satisfied else { return }
             Task { @MainActor in
                 await self?.store.flush()
-                if self?.social.state == .failed { self?.social.retry() }
+                self?.reconnected()
             }
         }
         monitor.start(queue: .main)
@@ -61,6 +63,7 @@ final class Account {
         uid = user?.uid
         name = user?.displayName ?? user?.email ?? ""
         username = nil
+        loadingCard = nil
         backend?.identity = .init(displayName: user?.displayName ?? "Anonymous", photoURL: user?.photoURL?.absoluteString)
         guard let user else {
             social.signOut()
@@ -68,14 +71,34 @@ final class Account {
         }
         store.signIn(user.uid)
         social.signIn(user.uid)
-        Task { await loadCard(user.uid) }
+        Task { await findCard() }
         Task { await finishDeletion(user.uid) }
+    }
+
+    /// What couldn't be had without a connection.
+    func reconnected() {
+        if social.state == .failed { social.retry() }
+        Task { await findCard() }
+    }
+
+    /// The public card, unless it is already known whether there is one.
+    private func findCard() async {
+        guard let uid, backend?.identity.hasCard == nil else { return }
+        if let loadingCard { return await loadingCard.value }
+        let task = Task { await loadCard(uid) }
+        loadingCard = task
+        await task.value
+        if loadingCard == task { loadingCard = nil }
     }
 
     /// The public card, if this account has picked a username.
     private func loadCard(_ uid: String) async {
         guard let card = try? await Firestore.firestore().collection("users").document(uid).getDocument(source: .server),
-              card.exists, self.uid == uid else { return }
+              self.uid == uid else { return }
+        guard card.exists else {
+            backend?.identity.hasCard = false
+            return
+        }
         username = card.get("username") as? String
         if let shown = card.get("displayName") as? String {
             name = shown
@@ -110,11 +133,19 @@ final class Account {
         guard let uid, let backend, Date().timeIntervalSince(lastPost) > 30,
               let news = Announcement(edits: saved.edits, library: saved.library, created: saved.created) else { return }
         lastPost = Date()
-        Task {
+        posting = Task {
+            // The post carries the name on it.
+            await findCard()
             guard (try? await backend.post(news, by: uid, isPrivate: saved.library.isPrivate)) != nil else { return }
             // Your own news shows at once.
             if social.posts != nil { await social.loadFeed(force: true) }
         }
+    }
+
+    /// Saves what is waiting, and what it has to say.
+    func settle() async {
+        await store.flush()
+        await posting?.value
     }
 
     // MARK: Signing in and out

@@ -157,6 +157,20 @@ struct LibraryStoreTests {
         }
     }
 
+    /// The same answers as comparing the text itself, which is too slow to do on typing.
+    @Test(arguments: ["th", "godfather", "amelie", "AMÉLIE", "spider-man", "wall·e", "2001", "l'av", "zzzz", "é", "a ", "the "])
+    func fastSearchFindsTheSame(_ query: String) {
+        let text = query.trimmingCharacters(in: .whitespaces), options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        var starts: [Title] = [], contains: [Title] = []
+        if text.count >= 2 {
+            for title in Catalog.movies {
+                guard let range = title.title.range(of: text, options: options) else { continue }
+                if range.lowerBound == title.title.startIndex { starts.append(title) } else { contains.append(title) }
+            }
+        }
+        #expect(Catalog.search(query, in: .movies).map(\.id) == (starts + contains).prefix(30).map(\.id))
+    }
+
     @Test func theBundledCatalogLoads() {
         #expect(Catalog.movies.count > 5000)
         #expect(Catalog.tv.count > 2000)

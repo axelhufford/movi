@@ -455,6 +455,46 @@ func cloud(_ ids: [Int], rev: Int = 0) -> CloudProfile { CloudProfile(library: l
         #expect(b.saves.isEmpty)
     }
 
+    // Leaving the app during a save has to wait for it, and for what came after.
+    @Test func flushWaitsForTheSaveUnderWay() async {
+        let w = World()
+        w.docs["u"] = cloud([1])
+        let a = Device(w, "u")
+        a.boot()
+        await w.run(5)
+        a.slow = 10
+        a.add(2)
+        await w.run(3)
+        #expect(a.engine.status == .saving)
+        a.add(3)
+        var isBack = false
+        let flush = Task { await a.engine.flush(); isBack = true }
+        await w.run(3)
+        #expect(!isBack)
+        await w.run(30)
+        await flush.value
+        #expect(isBack && !a.engine.isPending)
+        #expect(Set(cloudMovies(w)) == [1, 2, 3])
+    }
+
+    @Test func aSaveFromAnEarlierSignInNeverRunsInTheNext() async {
+        let w = World()
+        w.docs["u"] = cloud([1])
+        w.docs["v"] = cloud([7])
+        let a = Device(w, "u")
+        a.boot()
+        await w.run(5)
+        a.slow = 5
+        a.add(2)
+        await w.run(2)
+        a.engine.signOut()
+        a.engine.signIn("v")
+        await w.run(60)
+        #expect(a.movies == [7])
+        #expect(cloudMovies(w, "v") == [7])
+        #expect(Set(cloudMovies(w)) == [1, 2])
+    }
+
     @Test func stateSurvivesARestart() throws {
         var state = SyncEngine.State()
         state.owner = "u"

@@ -132,6 +132,7 @@ public struct SyncEdits: Equatable, Sendable {
     private var edits = SyncEdits(), isQuiet = false
     /// The newest profile seen while saving. Outer nil: none.
     private var held: CloudProfile??
+    private var saving: Task<Void, Never>?
     private var cancelSave: (@MainActor () -> Void)?
     private var cancelRewatch: (@MainActor () -> Void)?
     private var cancelPatience: (@MainActor () -> Void)?
@@ -236,8 +237,10 @@ public struct SyncEdits: Equatable, Sendable {
         return isCurrent
     }
 
-    /// Saves what is waiting now, e.g. when back online or leaving the app.
+    /// Saves what is waiting now, e.g. when back online or leaving the app. Back once
+    /// any save already under way is through, too.
     public func flush() async {
+        if isSaving { await saving?.value }
         guard let cancelSave else { return }
         cancelSave()
         self.cancelSave = nil
@@ -333,6 +336,13 @@ public struct SyncEdits: Equatable, Sendable {
         guard let owner = uid, isReady, !isSaving else { return }
         isSaving = true
         let mine = generation
+        let task = Task { await save(owner, mine) }
+        saving = task
+        await task.value
+    }
+
+    private func save(_ owner: String, _ mine: Int) async {
+        guard mine == generation else { return } // signed out before it began
         let sent = library, base = state.base, removed = state.removed, sentEdits = edits
         edits = SyncEdits()
         status = .saving
