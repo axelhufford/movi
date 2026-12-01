@@ -84,7 +84,11 @@ function makeWorld(rand = () => 0.99) {
     d.move = (id, to, name = "movies") => { const l = d.ui[name].filter(m => m.id !== id); l.splice(to, 0, T(id)); d.edit(name, l); };
     return d;
   }
-  return { device, run, docs, backups, put, writes: () => writes };
+  function remove(uid) {
+    delete docs[uid];
+    watchers.filter(w => w.uid === uid).forEach(deliver);
+  }
+  return { device, run, docs, backups, put, remove, writes: () => writes };
 }
 
 test("reorder on the web, rank offline on the phone: both survive", async () => {
@@ -221,6 +225,66 @@ test("another account on the same browser doesn't mix lists, and unsaved edits w
   await w.run(20000);
   assert.deepEqual(ids(d.ui.movies), [3, 1, 2]);
   assert.deepEqual(ids(w.docs.ann.movies), [3, 1, 2]);
+});
+
+test("a deleted account's lists go from this device, and only those", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T), watchlist: [T(8)] };
+  w.docs.bob = { movies: [7].map(T) };
+  const d = w.device("ann");
+  d.boot();
+  await w.run(5000);
+  d.close();
+  d.sync.signIn("bob");
+  await w.run(20000);
+  // Ann's are put away; forgetting them leaves Bob's alone.
+  assert.ok(d.store["movi-sync-ann"]);
+  assert.equal(d.sync.forget("ann"), false);
+  assert.equal(JSON.parse(d.store["movi-sync-ann"]), null);
+  assert.deepEqual(ids(d.ui.movies), [7]);
+  assert.equal(d.sync.forget("someone else"), false);
+  assert.deepEqual(ids(d.ui.movies), [7]);
+  // Bob's own, while signed in.
+  const writes = w.writes();
+  assert.equal(d.sync.forget("bob"), true);
+  assert.deepEqual(d.ui, emptyLibrary());
+  d.sync.update({ ...d.ui });
+  await w.run(60000);
+  assert.equal(w.writes(), writes); // and nothing was saved over the cloud
+  assert.deepEqual(ids(w.docs.bob.movies), [7]);
+  // Nothing returns after a restart, and the next account starts clean.
+  d.uid = null;
+  d.boot();
+  assert.deepEqual(d.ui, emptyLibrary());
+  d.add(5);
+  d.sync.signIn("cat");
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.cat.movies), [5]);
+});
+
+test("lists that belong to nobody are never forgotten", async () => {
+  const w = makeWorld(), d = w.device(null);
+  d.boot();
+  d.add(1);
+  assert.equal(d.sync.forget("ann"), false);
+  assert.deepEqual(ids(d.ui.movies), [1]);
+});
+
+test("a second device can't bring a deleted account back, and keeps its copy", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T), rev: 3 };
+  const d = w.device("ann");
+  d.boot();
+  await w.run(5000);
+  // Gone, and the rules refuse to make it again.
+  d.refuse = Infinity;
+  w.remove("ann");
+  await w.run(120000);
+  d.add(3);
+  await w.run(120000);
+  assert.equal(w.docs.ann, undefined);
+  assert.deepEqual(ids(d.ui.movies), [3, 1, 2]);
+  assert.ok(d.status.includes("waiting"));
 });
 
 test("saves again only when there is something to save", async () => {

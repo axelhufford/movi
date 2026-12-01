@@ -108,6 +108,32 @@ struct LibraryStoreTests {
         #expect(try savedRemovals() == ["2"])
     }
 
+    @Test func forgettingAnAccountSurvivesARestartAndSparesOthers() throws {
+        try Data(#"{"library":{"movies":[{"id":5,"title":"A"}],"watchlist":[{"id":6,"title":"B"}]},"sync":{"owner":"ann","put":{"bob":{"library":{"movies":[{"id":7,"title":"C"}]},"removed":{}}}}}"#.utf8).write(to: file)
+        let store = LibraryStore(file: file)
+        store.forget("cat")
+        #expect(store.ranked(.movies).map(\.id) == [5])
+        store.forget("ann")
+        #expect(store.library == Library())
+        let reopened = LibraryStore(file: file)
+        #expect(reopened.library == Library())
+        struct File: Decodable { let sync: SyncEngine.State }
+        let saved = try JSONDecoder().decode(File.self, from: Data(contentsOf: file)).sync
+        #expect(saved.owner == nil && saved.base == nil)
+        #expect(saved.put["bob"]?.library.movies.map(\.id) == [7])
+    }
+
+    @Test func aSavedCopyHoldsEveryTitleInOrder() throws {
+        var library = Library()
+        library.movies = [title(2), title(1), Title(id: "custom_9", title: "Mine \"quoted\"")]
+        library.tvWatchlist = [title(4)]
+        let copy = try JSONSerialization.jsonObject(with: RankingsCopy(library).data) as? [String: Any]
+        let movies = copy?["movies"] as? [[String: Any]]
+        #expect(movies?.compactMap { $0["title"] as? String } == ["T2", "T1", "Mine \"quoted\""])
+        #expect((copy?["tvWatchlist"] as? [Any])?.count == 1)
+        #expect((copy?["tvShows"] as? [Any])?.isEmpty == true)
+    }
+
     @Test func aDamagedFileIsNeverOverwritten() throws {
         let damaged = Data("not json".utf8)
         try damaged.write(to: file)

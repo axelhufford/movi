@@ -15,7 +15,7 @@ struct AccountView: View {
     @State private var isGoingPublic = false
 
     private enum Sheet: String, Identifiable {
-        case username, invite
+        case username, invite, delete
         var id: Self { self }
     }
 
@@ -38,6 +38,7 @@ struct AccountView: View {
                 switch sheet {
                 case .username: UsernameView(current: social.me)
                 case .invite: if let me = social.me { InviteView(person: me) }
+                case .delete: DeleteAccountView(username: account.username)
                 }
             }
         }
@@ -97,9 +98,15 @@ struct AccountView: View {
             }
             .disabled(isBusy)
         }
+        Section {
+            Button("Delete Account", role: .destructive) { sheet = .delete }.disabled(isBusy)
+        } footer: {
+            Text("Removes your account and rankings for good.")
+        }
     }
 
     @ViewBuilder private var signedOut: some View {
+        if let notice = account.notice { Section { Text(notice) } }
         Section {
             if account.canUseGoogle {
                 Button("Sign in with Google") { run { try await account.signInWithGoogle() } }
@@ -109,6 +116,14 @@ struct AccountView: View {
             SecureField("Password", text: $password).textContentType(.password)
             Button("Sign In") { run { try await account.signIn(email: email, password: password) } }
                 .disabled(email.isEmpty || password.isEmpty)
+            Button("Forgot password?") {
+                let address = email.trimmingCharacters(in: .whitespaces)
+                guard !address.isEmpty else { return problem = "Enter your email first." }
+                run {
+                    try await account.sendPasswordReset(to: address)
+                    account.notice = "If that email has an account, a link to reset the password is on its way."
+                }
+            }
         } header: {
             Text("Sign in")
         } footer: {

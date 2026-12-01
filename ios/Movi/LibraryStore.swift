@@ -130,6 +130,13 @@ final class LibraryStore {
     }
 
     func signOut() { engine.signOut() }
+
+    /// After this account has been deleted. Nobody else's lists are touched.
+    func forget(_ uid: String) {
+        guard loadError == nil else { return }
+        engine.forget(uid)
+    }
+
     func flush() async { await engine.flush() }
     var isPending: Bool { engine.isPending }
 

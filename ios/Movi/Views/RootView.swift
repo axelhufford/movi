@@ -6,6 +6,7 @@ import SwiftUI
 struct RootView: View {
     private enum Screen { case browse, ranking, watchlist, feed }
 
+    @Environment(Account.self) private var account
     @Environment(Social.self) private var social
     @Environment(LibraryStore.self) private var store
     @State private var screen = Screen.browse
@@ -47,6 +48,7 @@ struct RootView: View {
                 ranker.finish(title, at: index, in: matchup.kind)
             }
         }
+        .task(id: store.status) { if store.status == .waiting { await account.stopIfDeleted() } }
         // Once a change of privacy is saved, what follows from it.
         .task(id: [store.status == .synced, store.library.isPrivate, social.state == .ready]) {
             if store.status == .synced, !store.isPending { await social.settlePrivacy(isPrivate: store.library.isPrivate) }

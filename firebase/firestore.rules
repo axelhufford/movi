@@ -1,4 +1,4 @@
-// Step 5, after the new site is live: private accounts become private.
+// Step 6: people can delete their own account. (Before: rollout/5-follow-private.rules.)
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -28,6 +28,10 @@ service cloud.firestore {
         || (signedIn() && follows(me(), uid))
         || (isPublic(uid) && (!signedIn() || !blocked(uid, me())));
     }
+    // Someone who deleted their account. Every device treats a missing profile as a
+    // loss and uploads it again, so without this one still signed in would bring the
+    // account back.
+    function isDeleted(uid) { return exists(doc('deleted', uid)); }
     function validVisibility(v) {
       return v == 'followers' || (v == 'public' && isPublic(me()));
     }
@@ -41,21 +45,37 @@ service cloud.firestore {
       allow get: if canSee(uid) || isAdmin();
       allow list: if isAdmin();
       allow create: if request.auth != null
-        && (request.auth.uid == uid || isAdmin());
+        && (request.auth.uid == uid || isAdmin())
+        && !isDeleted(uid);
       // Every save moves rev forward by one, so a tab from before the new sync,
       // which doesn't send rev, can't replace newer lists.
       allow update: if request.auth != null
         && (request.auth.uid == uid || isAdmin())
         && request.resource.data.rev is int
         && request.resource.data.rev == resource.data.get('rev', 0) + 1;
-      allow delete: if isAdmin();
+      // The owner's own only as part of deleting the account, never by itself.
+      allow delete: if isAdmin()
+        || (signedIn() && me() == uid && existsAfter(doc('deleted', uid)));
 
       // Copies of a profile. Only the owner can see them, and none can be changed.
       match /backups/{label} {
-        allow read, create, delete: if request.auth != null
+        allow read, delete: if request.auth != null
           && request.auth.uid == uid;
+        allow create: if request.auth != null
+          && request.auth.uid == uid && !isDeleted(uid);
         allow update: if false;
       }
+    }
+
+    // Holds only when. Made in the same commit that takes the profile and card away,
+    // so an account can't be marked while it still has rankings. It stays.
+    match /deleted/{uid} {
+      allow get: if signedIn() && me() == uid;
+      allow create: if signedIn() && me() == uid
+        && request.resource.data.keys().hasOnly(['at'])
+        && request.resource.data.at == request.time
+        && !existsAfter(doc('profiles', uid))
+        && !existsAfter(doc('users', uid));
     }
 
     match /activity/{post} {
@@ -63,7 +83,8 @@ service cloud.firestore {
       allow read: if resource.data.visibility == 'public' || canSee(resource.data.uid);
       allow create: if signedIn() && request.resource.data.uid == me()
         && request.resource.data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'timestamp', 'type', 'movie', 'rank', 'count', 'isTV', 'visibility'])
-        && validVisibility(request.resource.data.visibility);
+        && validVisibility(request.resource.data.visibility)
+        && !isDeleted(me());
       // Going private, or public again, changes who can see older posts.
       allow update: if signedIn() && resource.data.uid == me() && visibilityOnly();
       allow delete: if signedIn() && (isAdmin() || resource.data.uid == me());
