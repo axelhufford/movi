@@ -4,6 +4,8 @@ import SwiftUI
 struct MatchupView: View {
     @State var session: RankingSession
     let theme: Theme
+    /// Nil when the title is ranked or on the watchlist already.
+    let onWatchLater: (() -> Void)?
     let onDone: (Title, Int) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -37,8 +39,12 @@ struct MatchupView: View {
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
-            Button("Can't decide", systemImage: "dice") { choose(Bool.random()) }
-                .buttonStyle(.bordered)
+            // Side by side, or stacked when large text needs it.
+            ViewThatFits {
+                HStack(spacing: 12) { otherChoices }
+                VStack(spacing: 12) { otherChoices }
+            }
+            .buttonStyle(.bordered)
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -47,6 +53,11 @@ struct MatchupView: View {
         .tint(theme.accent)
         .sensoryFeedback(.impact(weight: .medium), trigger: choices)
         .interactiveDismissDisabled()
+    }
+
+    @ViewBuilder private var otherChoices: some View {
+        Button("Can't decide", systemImage: "dice") { choose(Bool.random()) }
+        if let onWatchLater { Button("Add to Watchlist", systemImage: "bookmark", action: onWatchLater) }
     }
 
     private var filmStrip: some View {

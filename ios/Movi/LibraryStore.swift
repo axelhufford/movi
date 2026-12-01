@@ -63,6 +63,7 @@ final class LibraryStore {
     }
 
     func ranked(_ kind: MediaKind) -> [Title] { library[keyPath: kind.ranked.titles] }
+    func watchlist(_ kind: MediaKind) -> [Title] { library[keyPath: kind.watchlist.titles] }
 
     // MARK: Edits
 
@@ -82,12 +83,21 @@ final class LibraryStore {
         }
     }
 
+    /// Adds a title to the end of the watchlist, unless it is there or ranked.
+    @discardableResult
+    func addToWatchlist(_ title: Title, in kind: MediaKind) -> Bool {
+        guard loadError == nil, !ranked(kind).contains(where: { $0.id == title.id }),
+              !watchlist(kind).contains(where: { $0.id == title.id }) else { return false }
+        edit { $0[keyPath: kind.watchlist.titles].append(title) }
+        return true
+    }
+
     /// The only way a title leaves a list. Recorded so a sync can tell it from a loss.
-    func remove(_ id: TitleID, from kind: MediaKind) {
-        guard ranked(kind).contains(where: { $0.id == id }) else { return }
+    func remove(_ id: TitleID, from list: ListName) {
+        guard library[keyPath: list.titles].contains(where: { $0.id == id }) else { return }
         edit { next in
-            engine.recordRemoved([id], from: kind.ranked)
-            next[keyPath: kind.ranked.titles].removeAll { $0.id == id }
+            engine.recordRemoved([id], from: list)
+            next[keyPath: list.titles].removeAll { $0.id == id }
         }
     }
 

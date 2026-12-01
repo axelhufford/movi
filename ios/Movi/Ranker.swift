@@ -41,4 +41,25 @@ final class Ranker {
         let value = score(index: index, total: store.ranked(kind).count)
         withAnimation { notice = "\(title.title) ranked #\(index + 1) (\(value.formatted(.number.precision(.fractionLength(1)))))" }
     }
+
+    // MARK: Watchlist
+
+    func isOnWatchlist(_ title: Title) -> Bool { store.watchlist(kind).contains { $0.id == title.id } }
+    func isRanked(_ title: Title) -> Bool { store.ranked(kind).contains { $0.id == title.id } }
+
+    func toggleWatchlist(_ title: Title) {
+        if isOnWatchlist(title) {
+            store.remove(title.id, from: kind.watchlist)
+            withAnimation { notice = "\(title.title) removed from your watchlist" }
+        } else {
+            watchLater(title, in: kind)
+        }
+    }
+
+    /// Adds it to the watchlist, instead of ranking it if that had begun.
+    func watchLater(_ title: Title, in kind: MediaKind) {
+        matchup = nil
+        guard store.addToWatchlist(title, in: kind) else { return }
+        withAnimation { notice = "\(title.title) added to your watchlist" }
+    }
 }
