@@ -39,20 +39,16 @@ struct Logo: View {
     private func edge(_ theme: Theme, _ isActive: Bool) -> Color { isActive ? theme.accent.opacity(0.35) : theme.text.opacity(0.12) }
 }
 
-/// The credit TMDB asks for, with its logo.
-struct TMDBCredit: View {
+/// TMDB's logo, which opens its site.
+struct TMDBLogo: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button { openURL(URL(string: "https://www.themoviedb.org")!) } label: {
-                Image("TMDB").resizable().scaledToFit().frame(height: 11)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("TMDB, opens themoviedb.org")
-            Text("Movie and TV details, lists and posters are from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.")
-                .font(.caption2)
+        Button { openURL(URL(string: "https://www.themoviedb.org")!) } label: {
+            Image("TMDB").resizable().scaledToFit().frame(height: 11)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Data from TMDB, opens themoviedb.org")
     }
 }
 
@@ -79,7 +75,15 @@ struct AboutView: View {
                 Link("movirank.com", destination: URL(string: "https://movirank.com")!)
                 Link("Made by Axel Hufford", destination: URL(string: "https://axelhufford.com")!)
             }
-            Section("Credits") { TMDBCredit().padding(.vertical, 4) }
+            // TMDB's terms ask for this wording, in an About or Credits section.
+            Section("Credits") {
+                VStack(alignment: .leading, spacing: 8) {
+                    TMDBLogo()
+                    Text("Movie and TV details, lists and posters are from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.")
+                        .font(.caption2)
+                }
+                .padding(.vertical, 4)
+            }
         }
         .navigationTitle("About")
         .navigationBarTitleDisplayMode(.inline)

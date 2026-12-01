@@ -47,7 +47,7 @@ struct BrowseView: View {
                         shelf(list, titles)
                     }
                 }
-                TMDBCredit().foregroundStyle(theme.muted).padding(.horizontal)
+                TMDBLogo().padding(.horizontal)
             }
             .padding(.vertical)
         }
