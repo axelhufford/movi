@@ -16,7 +16,13 @@ struct RootView: View {
 
     private var model: BrowseModel { ranker.kind == .movies ? movies : tv }
 
-    init(store: LibraryStore) { _ranker = State(initialValue: Ranker(store: store)) }
+    /// From a widget: the list to open.
+    @Binding private var link: WidgetLink?
+
+    init(store: LibraryStore, link: Binding<WidgetLink?>) {
+        _ranker = State(initialValue: Ranker(store: store))
+        _link = link
+    }
 
     var body: some View {
         TabView(selection: $screen) {
@@ -37,6 +43,16 @@ struct RootView: View {
             .badge(social.badge)
         }
         .environment(ranker)
+        .onChange(of: link, initial: true) {
+            guard let link else { return }
+            ranker.kind = link.kind
+            screen = link.list == .ranked ? .ranking : .watchlist
+            self.link = nil
+        }
+        .onChange(of: store.library, initial: true) {
+            // Lists that couldn't be read aren't empty.
+            if store.loadError == nil { WidgetFeed.update(store.library) }
+        }
         .tint(Theme.of(ranker.kind).accent)
         // Load the catalog before the first search needs it.
         .task { await Catalog.warmUp() }

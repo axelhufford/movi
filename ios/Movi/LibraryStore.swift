@@ -2,14 +2,6 @@ import Foundation
 import MoviCore
 import Observation
 
-nonisolated enum MediaKind: String, CaseIterable, Identifiable {
-    case movies = "Movies", tv = "TV Shows"
-    var id: Self { self }
-    var noun: String { self == .movies ? "movie" : "TV show" }
-    var ranked: ListName { self == .movies ? .movies : .tvShows }
-    var watchlist: ListName { self == .movies ? .watchlist : .tvWatchlist }
-}
-
 /// The lists on this phone, saved to one file with what syncing needs after every
 /// change. Works the same signed out, offline or syncing.
 @Observable
