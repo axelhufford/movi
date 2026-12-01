@@ -6,6 +6,8 @@ import SwiftUI
 struct RootView: View {
     private enum Screen { case browse, ranking, watchlist, feed }
 
+    @Environment(Social.self) private var social
+    @Environment(LibraryStore.self) private var store
     @State private var screen = Screen.browse
     @State private var ranker: Ranker
     @State private var movies = BrowseModel(kind: .movies)
@@ -31,6 +33,7 @@ struct RootView: View {
             Tab("Feed", systemImage: "person.2", value: Screen.feed) {
                 FeedView(movies: movies, tv: tv)
             }
+            .badge(social.badge)
         }
         .environment(ranker)
         .tint(Theme.of(ranker.kind).accent)
@@ -43,6 +46,10 @@ struct RootView: View {
                         onWatchLater: canWait ? { ranker.watchLater(title, in: matchup.kind) } : nil) { title, index in
                 ranker.finish(title, at: index, in: matchup.kind)
             }
+        }
+        // Once a change of privacy is saved, what follows from it.
+        .task(id: [store.status == .synced, store.library.isPrivate, social.state == .ready]) {
+            if store.status == .synced, !store.isPending { await social.settlePrivacy(isPrivate: store.library.isPrivate) }
         }
         .sensoryFeedback(.success, trigger: ranker.notice) { $1 != nil }
         .task(id: ranker.notice) {

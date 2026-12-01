@@ -5,11 +5,19 @@ import SwiftUI
 struct AccountView: View {
     @Environment(Account.self) private var account
     @Environment(LibraryStore.self) private var store
+    @Environment(Social.self) private var social
     @Environment(\.dismiss) private var dismiss
     @State private var email = ""
     @State private var password = ""
     @State private var problem: String?
     @State private var isBusy = false
+    @State private var sheet: Sheet?
+    @State private var isGoingPublic = false
+
+    private enum Sheet: String, Identifiable {
+        case username, invite
+        var id: Self { self }
+    }
 
     var body: some View {
         NavigationStack {
@@ -25,6 +33,12 @@ struct AccountView: View {
             .navigationTitle("Account")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
+            .sheet(item: $sheet) { sheet in
+                switch sheet {
+                case .username: UsernameView(current: social.me)
+                case .invite: if let me = social.me { InviteView(person: me) }
+                }
+            }
         }
     }
 
@@ -44,7 +58,31 @@ struct AccountView: View {
             if store.status == .waiting {
                 Text("Your changes are safe on this phone and will sync when it connects.")
             } else if account.username == nil && store.status == .synced {
-                Text("Pick a username on movirank.com so friends can follow you.")
+                Text("Pick a username so friends can find and follow you.")
+            }
+        }
+        Section {
+            if let me = social.me {
+                Button("Edit profile", systemImage: "at") { sheet = .username }
+                Button("Invite friends", systemImage: "qrcode") { sheet = .invite }
+                Toggle(isOn: Binding { store.library.isPrivate } set: { $0 ? store.setPrivate(true) : (isGoingPublic = true) }) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Private account")
+                        Text(store.library.isPrivate ? "Only followers you approve see your lists and activity." : "Anyone can follow you and see your lists and activity.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                // Until the account's own setting has arrived, this isn't it.
+                .disabled(store.status == .loading || store.status == .waiting)
+                .confirmationDialog("Make your account public?", isPresented: $isGoingPublic, titleVisibility: .visible) {
+                    Button("Make Public") { store.setPrivate(false) }
+                } message: {
+                    let waiting = social.connections.requests.count
+                    Text("Anyone will be able to see your lists and activity\(waiting == 0 ? "." : waiting == 1 ? ", and the request waiting will be approved." : ", and the \(waiting) requests waiting will be approved.")")
+                }
+                .id(me.uid)
+            } else if social.state == .needsUsername {
+                Button("Pick a username", systemImage: "at") { sheet = .username }
             }
         }
         Section {

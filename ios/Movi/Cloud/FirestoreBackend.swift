@@ -132,7 +132,7 @@ final class FirestoreBackend: SyncBackend {
         }
     }
 
-    private nonisolated static func fields(_ library: Library) -> [String: Any] {
+    nonisolated static func fields(_ library: Library) -> [String: Any] {
         func titles(_ list: [Title]) -> [[String: Any]] {
             list.map { ["id": value($0.id), "title": $0.title, "year": $0.year, "genre": $0.genre, "poster": $0.poster ?? NSNull(), "rating": $0.rating ?? NSNull()] }
         }

@@ -2,16 +2,21 @@ import Foundation
 import MoviCore
 import Observation
 
-/// Who the signed-in account follows, and what they've been ranking. Kept in memory
-/// only, and dropped on sign-out so one account never sees another's feed.
+/// Who the signed-in account is connected to, and what the people it follows have been
+/// ranking. Kept in memory only, and dropped on sign-out so one account never sees
+/// another's feed.
 @Observable
 final class Social {
     enum State: Equatable { case signedOut, loading, needsUsername, ready, failed }
 
     private(set) var state = State.signedOut
     private(set) var uid: String?
-    private(set) var following: Set<String> = []
-    private(set) var requested: Set<String> = []
+    private(set) var connections = Connections()
+    var following: Set<String> { connections.following }
+    var requested: Set<String> { connections.requested }
+    /// When followers were last looked at, before this visit.
+    private(set) var seenFollowersAt = Date.distantFuture
+    private var countedAt = Date.distantPast
     /// Cards seen so far.
     private(set) var people: [String: Person] = [:]
     /// Nil until the feed has loaded.
@@ -24,13 +29,20 @@ final class Social {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var stopWatching: (@MainActor () -> Void)?
     @ObservationIgnored private var hasCard = false
-    @ObservationIgnored private var hasFollowing = false
+    @ObservationIgnored private var hasConnections = false
+    @ObservationIgnored private var settled: (uid: String, isPrivate: Bool)?
+    @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var feedFor: (uids: Set<String>, at: Date)?
     @ObservationIgnored private var rankingsFor: Set<String>?
 
     private static let feedLength = 60, mostCompared = 50
 
-    init(backend: (any SocialBackend)?) { self.backend = backend }
+    init(backend: (any SocialBackend)?, defaults: UserDefaults = .standard) {
+        self.backend = backend
+        self.defaults = defaults
+    }
+
+    var me: Person? { uid.flatMap { people[$0] } }
 
     // MARK: Signing in and out
 
@@ -40,11 +52,11 @@ final class Social {
         self.uid = uid
         state = .loading
         let mine = generation
-        stopWatching = backend.watchFollowing(uid) { [weak self] found in
+        loadSeen(uid)
+        stopWatching = backend.watchConnections(uid) { [weak self] found in
             guard let self, mine == self.generation else { return }
-            following = Set(found.filter(\.value).keys)
-            requested = Set(found.filter { !$0.value }.keys)
-            hasFollowing = true
+            connections = found
+            hasConnections = true
             // Someone no longer followed may be private: drop what was theirs now.
             posts?.removeAll { $0.uid != uid && !self.following.contains($0.uid) }
             rankings = rankings?.filter { self.following.contains($0.key) }
@@ -53,7 +65,7 @@ final class Social {
             guard let self, mine == self.generation else { return }
             // Listeners end on an error.
             stopWatching = nil
-            hasFollowing = false
+            hasConnections = false
             state = .failed
         }
         Task { await loadCard(uid, mine) }
@@ -72,7 +84,7 @@ final class Social {
     }
 
     private func settle() {
-        guard hasCard, hasFollowing, let uid else { return }
+        guard hasCard, hasConnections, let uid else { return }
         state = people[uid] == nil ? .needsUsername : .ready
     }
 
@@ -81,12 +93,14 @@ final class Social {
         stopWatching?()
         stopWatching = nil
         hasCard = false
-        hasFollowing = false
+        hasConnections = false
         feedFor = nil
         rankingsFor = nil
         uid = nil
-        following = []
-        requested = []
+        connections = Connections()
+        seenFollowersAt = .distantFuture
+        countedAt = .distantPast
+        settled = nil
         people = [:]
         posts = nil
         feedFailed = false
@@ -188,5 +202,159 @@ final class Social {
     static func match(_ library: Library, _ theirs: Rankings) -> Int? {
         compatibility(myMovies: library.movies.map(\.id), myTV: library.tvShows.map(\.id),
                       theirMovies: theirs.movies.map(\.id), theirTV: theirs.tvShows.map(\.id))
+    }
+
+    // MARK: Following
+
+    /// Each says what happened, to show for a moment.
+    func follow(_ person: Person) async -> String {
+        guard let uid, let backend else { return Self.failed }
+        do {
+            // The card may be a moment behind what the rules know, so try the other way
+            // if refused.
+            let isPrivate = try await backend.people([person.uid]).first?.isPrivate ?? person.isPrivate
+            do {
+                try await backend.follow(uid, person.uid, pending: isPrivate)
+                return Self.followed(person, pending: isPrivate)
+            } catch SocialError.refused {
+                try await backend.follow(uid, person.uid, pending: !isPrivate)
+                return Self.followed(person, pending: !isPrivate)
+            }
+        } catch {
+            return Self.failed
+        }
+    }
+
+    private static let failed = "That didn't work. Check your connection and try again."
+    private static func followed(_ person: Person, pending: Bool) -> String {
+        pending ? "Asked to follow \(person.displayName)" : "Following \(person.displayName)"
+    }
+
+    /// Nothing to say when it works: the button shows it.
+    func unfollow(_ person: Person) async -> String? {
+        await attempt { me, backend in try await backend.endFollow(by: me, of: person.uid) }
+    }
+
+    func approve(_ person: Person) async -> String {
+        await attempt { me, backend in try await backend.approve([person.uid], for: me) } ?? "\(person.displayName) now follows you"
+    }
+
+    func decline(_ person: Person) async -> String {
+        await attempt { me, backend in try await backend.endFollow(by: person.uid, of: me) } ?? "Request declined"
+    }
+
+    func removeFollower(_ person: Person) async -> String {
+        await attempt { me, backend in try await backend.endFollow(by: person.uid, of: me) } ?? "\(person.displayName) no longer follows you"
+    }
+
+    private func attempt(_ action: (String, any SocialBackend) async throws -> Void) async -> String? {
+        guard let uid, let backend else { return Self.failed }
+        do { try await action(uid, backend) } catch { return Self.failed }
+        return nil
+    }
+
+    // MARK: Finding people
+
+    /// Never this account, or anyone it has blocked.
+    func search(_ text: String) async throws -> [Person] {
+        var query = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if query.hasPrefix("@") { query.removeFirst() }
+        guard query.count >= 2, let backend else { return [] }
+        let mine = generation
+        let found = try await backend.search(query, limit: 12)
+        guard mine == generation else { throw CancellationError() }
+        remember(found)
+        return found.filter { $0.uid != uid && !connections.blocked.contains($0.uid) }
+    }
+
+    /// Nil when this account may not see.
+    func follows(of uid: String, _ side: FollowSide) async throws -> [String]? {
+        guard let backend else { return nil }
+        return try await backend.follows(of: uid, side)
+    }
+
+    func load(_ uids: some Collection<String>) async {
+        let missing = uids.filter { people[$0] == nil }.sorted(), mine = generation
+        guard !missing.isEmpty, let backend, let found = try? await backend.people(missing) else { return }
+        remember(found, for: mine)
+    }
+
+    // MARK: New followers
+
+    private func seenKey(_ uid: String) -> String { "seen-followers-\(uid)" }
+
+    private func loadSeen(_ uid: String) {
+        if let seen = defaults.object(forKey: seenKey(uid)) as? Date {
+            seenFollowersAt = seen
+        } else {
+            // On a first visit nobody is new: everyone is.
+            seenFollowersAt = .now
+            defaults.set(seenFollowersAt, forKey: seenKey(uid))
+        }
+    }
+
+    /// Followed since the last visit, newest first.
+    var newFollowers: [String] {
+        connections.followers.filter { $0.value > seenFollowersAt }.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.map(\.key)
+    }
+
+    /// For the tab's badge: requests waiting, and followers not looked at yet.
+    var badge: Int {
+        guard state == .ready else { return 0 }
+        return connections.requests.count + connections.followers.values.count { $0 > max(seenFollowersAt, countedAt) }
+    }
+
+    func markSeen() {
+        guard let uid, state == .ready else { return }
+        countedAt = .now
+        defaults.set(countedAt, forKey: seenKey(uid))
+    }
+
+    // MARK: Username and privacy
+
+    func isFree(_ username: String) async throws -> Bool {
+        guard let uid, let backend else { throw URLError(.notConnectedToInternet) }
+        return try await backend.isFree(username, for: uid)
+    }
+
+    /// Takes a username, or changes to another. Says whether the account is new.
+    func claim(_ username: String, name: String, photo: String?, isPrivate: Bool) async throws -> Bool {
+        guard let uid, let backend else { throw URLError(.notConnectedToInternet) }
+        let mine = generation
+        let created = try await backend.claim(username, for: uid, name: name, photo: photo, isPrivate: isPrivate)
+        guard mine == generation else { throw CancellationError() }
+        try await reloadCard()
+        return created
+    }
+
+    func rename(_ name: String) async throws {
+        guard let uid, let backend else { throw URLError(.notConnectedToInternet) }
+        try await backend.rename(uid, name)
+        try await reloadCard()
+    }
+
+    private func reloadCard() async throws {
+        guard let uid, let backend else { return }
+        let mine = generation
+        let found = try await backend.people([uid])
+        guard mine == generation else { return }
+        remember(found)
+        settle()
+    }
+
+    /// Once a save is through: older posts match the privacy setting, and going public
+    /// lets waiting requests in.
+    func settlePrivacy(isPrivate: Bool) async {
+        guard state == .ready, let uid, let backend else { return }
+        if let settled, settled == (uid, isPrivate) { return }
+        settled = (uid, isPrivate)
+        do {
+            try await backend.matchPosts(of: uid, isPrivate: isPrivate)
+            let waiting = connections.requests.keys.sorted()
+            if !isPrivate, !waiting.isEmpty { try await backend.approve(waiting, for: uid) }
+            try await reloadCard()
+        } catch {
+            if self.uid == uid { settled = nil }
+        }
     }
 }

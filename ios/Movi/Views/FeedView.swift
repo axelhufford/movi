@@ -8,8 +8,9 @@ struct FeedView: View {
     @Environment(Social.self) private var social
     @Environment(Ranker.self) private var ranker
     @State private var page = Page.feed
+    @State private var isPicking = false
 
-    private enum Page: String, CaseIterable { case feed = "Feed", following = "Following" }
+    private enum Page: String, CaseIterable { case feed = "Feed", following = "Following", find = "Find" }
 
     private var theme: Theme { .of(ranker.kind) }
 
@@ -21,13 +22,14 @@ struct FeedView: View {
                     message("See what friends are ranking", "person.2", "Sign in with the account button above to see the people you follow.")
                 case .loading: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .needsUsername:
-                    message("Pick a username", "at", "Pick one on movirank.com to follow friends, then come back.", "I've picked one") { social.retry() }
+                    message("Pick a username", "at", "It's how friends find and follow you.", "Pick a username") { isPicking = true }
                 case .failed:
                     message("Couldn't load your feed", "wifi.slash", "Check your connection and try again.", "Try Again") { social.retry() }
                 case .ready:
                     switch page {
-                    case .feed: FeedList(theme: theme)
-                    case .following: FollowingList(theme: theme)
+                    case .feed: FeedList(theme: theme) { page = .find }
+                    case .following: FollowingList(theme: theme) { page = .find }
+                    case .find: FindPeople(theme: theme)
                     }
                 }
             }
@@ -42,8 +44,10 @@ struct FeedView: View {
                 }
             }
             .navigationDestination(for: Person.ID.self) { ProfileView(uid: $0) }
+            .navigationDestination(for: FollowList.self) { FollowListView(list: $0) }
             .noticeBar()
         }
+        .sheet(isPresented: $isPicking) { UsernameView(current: nil) }
         .environment(\.titleDetails, TitleDetails { id, kind in await (kind == .movies ? movies : tv).details(id) })
     }
 
@@ -87,6 +91,7 @@ struct Avatar: View {
 
 private struct FeedList: View {
     let theme: Theme
+    let find: () -> Void
     @Environment(Social.self) private var social
 
     var body: some View {
@@ -95,6 +100,7 @@ private struct FeedList: View {
                 Label("Couldn't refresh. Pull down to try again.", systemImage: "wifi.slash").font(.footnote).foregroundStyle(theme.muted)
                     .listRowBackground(theme.background)
             }
+            NewConnections(theme: theme)
             ForEach(social.posts ?? []) { PostRow(post: $0, theme: theme).listRowBackground(theme.surface) }
         }
         .listStyle(.plain)
@@ -104,11 +110,22 @@ private struct FeedList: View {
             if social.posts == nil && !social.feedFailed {
                 ProgressView()
             } else if social.posts?.isEmpty == true {
-                ContentUnavailableView("Nothing here yet", systemImage: "person.2",
-                    description: Text(social.following.isEmpty ? "Follow people on movirank.com to see what they rank." : "Nothing yet from the people you follow."))
+                ContentUnavailableView {
+                    Label("Nothing here yet", systemImage: "person.2")
+                } description: {
+                    Text(social.following.isEmpty ? "Follow people to see what they're ranking." : "Nothing yet from the people you follow.")
+                } actions: {
+                    if social.following.isEmpty { Button("Find people", action: find).buttonStyle(.borderedProminent) }
+                }
             }
         }
         .task(id: social.following) { await social.loadFeed() }
+        .task(id: social.connections) { await social.load(Array(social.connections.requests.keys) + social.newFollowers) }
+        // Seen once this has been open a moment.
+        .task {
+            guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+            social.markSeen()
+        }
     }
 }
 
@@ -194,6 +211,7 @@ struct TitleMenu: View {
 
 private struct FollowingList: View {
     let theme: Theme
+    let find: () -> Void
     @Environment(Social.self) private var social
     @Environment(LibraryStore.self) private var store
 
@@ -203,25 +221,20 @@ private struct FollowingList: View {
         let people = social.following.compactMap { social.people[$0] }
             .sorted { (scores[$0.uid] ?? -1, $1.displayName, $1.uid) > (scores[$1.uid] ?? -1, $0.displayName, $0.uid) }
         List(people) { person in
-            NavigationLink(value: person.uid) {
-                HStack(spacing: 12) {
-                    Avatar(name: person.displayName, photo: person.photo)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(person.displayName)\(person.isPrivate ? Text(" \(Image(systemName: "lock.fill"))").font(.caption) : Text(""))").font(.headline)
-                        Text("@\(person.username)").font(.caption).foregroundStyle(theme.muted)
-                    }
-                    Spacer(minLength: 0)
-                    if let score = scores[person.uid] { MatchBadge(score: score, theme: theme) }
-                }
+            PersonRow(person: person, theme: theme) {
+                if let score = scores[person.uid] { MatchBadge(score: score, theme: theme) }
             }
-            .listRowBackground(theme.surface)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .refreshable { await social.loadFollowing(force: true) }
         .overlay {
             if social.following.isEmpty {
-                ContentUnavailableView("Not following anyone yet", systemImage: "person.2", description: Text("Follow people on movirank.com to see them here."))
+                ContentUnavailableView {
+                    Label("Not following anyone yet", systemImage: "person.2")
+                } actions: {
+                    Button("Find people", action: find).buttonStyle(.borderedProminent)
+                }
             } else if people.isEmpty {
                 ProgressView()
             }

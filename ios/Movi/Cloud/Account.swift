@@ -80,6 +80,28 @@ final class Account {
         backend?.identity.hasCard = true
     }
 
+    /// The name Google or the website gave this account, to suggest one from.
+    var suggestedName: String { backend?.identity.displayName ?? "" }
+
+    /// Picks a username, or changes it and the name shown. `choice` is nil unless the
+    /// person chose who can see their rankings just now: until then, the account's own
+    /// setting may still be loading and must not be written over.
+    /// Throws `SocialError.taken`.
+    func claim(_ username: String, name: String, choice: Bool?) async throws {
+        guard let uid, let backend else { throw URLError(.notConnectedToInternet) }
+        let shown = name.trimmingCharacters(in: .whitespacesAndNewlines), isPrivate = choice ?? store.library.isPrivate
+        let created = try await social.claim(username, name: shown, photo: backend.identity.photoURL, isPrivate: isPrivate)
+        if created { Task { try? await backend.post(.joined, by: uid, isPrivate: isPrivate) } }
+        if let choice, choice != store.library.isPrivate { store.setPrivate(choice) }
+        await loadCard(uid)
+    }
+
+    func rename(_ name: String) async throws {
+        guard let uid else { throw URLError(.notConnectedToInternet) }
+        try await social.rename(name.trimmingCharacters(in: .whitespacesAndNewlines))
+        await loadCard(uid)
+    }
+
     private func announce(_ saved: SyncEngine.Saved) {
         guard let uid, let backend, Date().timeIntervalSince(lastPost) > 30,
               let news = Announcement(edits: saved.edits, library: saved.library, created: saved.created) else { return }
