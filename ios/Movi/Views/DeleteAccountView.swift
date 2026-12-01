@@ -30,7 +30,8 @@ struct DeleteAccountView: View {
                     ShareLink("Save a copy of my rankings first", item: RankingsCopy(store.library), preview: SharePreview("Movi rankings"))
                 }
                 Section {
-                    TextField(deletionPhrase(username), text: $typed)
+                    // Not the phrase itself: that looks as if it were already typed.
+                    TextField("Type it here", text: $typed)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .accessibilityLabel("Type \(deletionPhrase(username)) to confirm")
                     if account.hasPassword { SecureField("Your password", text: $password).textContentType(.password) }
