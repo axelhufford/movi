@@ -95,3 +95,17 @@ func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
     let json = #"{"movies":"oops"}"#
     #expect(throws: (any Error).self) { try JSONDecoder().decode(Library.self, from: Data(json.utf8)) }
 }
+
+@Test func namesMatch() throws {
+    struct Case: Decodable { let text, clean: String, blocked: Bool, username, displayName: String?, suggestions, untaken: [String] }
+    let cases = try fixture("people", as: [Case].self)
+    #expect(cases.count > 50)
+    for c in cases {
+        #expect(cleanUsername(c.text) == c.clean, "\(c.text)")
+        #expect(hasBlockedWord(c.text) == c.blocked, "\(c.text)")
+        #expect(usernameProblem(c.text) == c.username, "\(c.text)")
+        #expect(displayNameProblem(c.text) == c.displayName, "\(c.text)")
+        #expect(suggestUsernames(c.text) == c.suggestions, "\(c.text)")
+        #expect(suggestUsernames(c.text, taken: Set(c.suggestions.prefix(2)), count: 4) == c.untaken, "\(c.text)")
+    }
+}

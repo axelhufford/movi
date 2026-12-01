@@ -69,3 +69,13 @@ test("chunks", () => {
 test("cards match the fixtures the iPhone app is held to", () => {
   for (const c of JSON.parse(readFileSync(new URL("../shared/fixtures/cards.json", import.meta.url)))) assert.deepEqual(cardFields(c, c.isPrivate), c.expected);
 });
+
+test("names match the fixtures the iPhone app is held to", () => {
+  for (const c of JSON.parse(readFileSync(new URL("../shared/fixtures/people.json", import.meta.url)))) {
+    assert.equal(cleanUsername(c.text), c.clean);
+    assert.equal(hasBlockedWord(c.text), c.blocked);
+    assert.equal(usernameProblem(c.text), c.username);
+    assert.equal(displayNameProblem(c.text), c.displayName);
+    assert.deepEqual(suggestUsernames(c.text), c.suggestions);
+  }
+});

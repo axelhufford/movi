@@ -112,6 +112,9 @@ final class LibraryStore {
         }
     }
 
+    /// Who may see these lists: everyone, or followers they approve.
+    func setPrivate(_ isPrivate: Bool) { edit { $0.isPrivate = isPrivate } }
+
     private func edit(_ change: (inout Library) -> Void) {
         guard loadError == nil else { return }
         var next = engine.library

@@ -6,7 +6,7 @@ import { getScore } from "../src/core/score.mjs";
 import { createSession, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
-import { cardFields } from "../src/core/people.mjs";
+import { cardFields, cleanUsername, displayNameProblem, hasBlockedWord, suggestUsernames, usernameProblem } from "../src/core/people.mjs";
 
 const OUT = new URL("../shared/fixtures/", import.meta.url);
 mkdirSync(OUT, { recursive: true });
@@ -144,3 +144,10 @@ const cards = [[0, 0, false], [3, 2, false], [3, 2, true], [60, 55, false], [12,
   return { ...library, isPrivate, expected: cardFields(library, isPrivate) };
 });
 write("cards", cards);
+
+// Everything someone might type as a name.
+const typed = ["", " ", "a", "ab", "abc", "axel", "Axel Hufford", "@Axel", "@@axel", "a_b", "a__b", "_a_", "a.b-c d", "a -. b", "Zo\u00eb O'Brien-Smith", "Zoe\u0308", "\u65e5\u672c\u8a9e", "\u00c9milie",
+  "x".repeat(20), "x".repeat(21), "y".repeat(50), "y".repeat(51), "\ud83c\udfac Movie Fan", "\ud83c\udfac".repeat(26), "admin", "Movi", "user", "invite", "f_u_c_k", "FU\u0308CK", "sh1t fan", "s h i t", "shits", "Nazis Rule", "nazir", "Ignazio", "Matsushita",
+  "Scunthorpe", "Dickens", "$hit", "h!tler", "kkk", "kkkk", "b!tch", "Niger River", "Bo", "A Very Long Name That Goes On And On", "line\nbreak", "tab\tname", "nb\u00a0space", "\u0130stanbul", "\ufb01lm", "\u212aelvin", "stra\u00dfe", "12345", "0_0", "moviefan"];
+write("people", typed.map(text => ({ text, clean: cleanUsername(text), blocked: hasBlockedWord(text), username: usernameProblem(text), displayName: displayNameProblem(text),
+  suggestions: suggestUsernames(text), untaken: suggestUsernames(text, new Set(suggestUsernames(text).slice(0, 2)), 4) })));

@@ -10,6 +10,10 @@ struct ProfileView: View {
     @State private var profile: Social.Profile?
     @State private var failed = false
     @State private var kind: MediaKind?
+    /// Nil while loading or hidden.
+    @State private var open: FollowList?
+    @State private var isRemoving = false
+    @State private var counts: [FollowSide: Int] = [:]
 
     private var isMe: Bool { uid == social.uid }
 
@@ -52,6 +56,25 @@ struct ProfileView: View {
             }
         }
         .noticeBar()
+        .navigationDestination(item: $open) { FollowListView(list: $0) }
+        .toolbar {
+            if !isMe, social.connections.followers[uid] != nil {
+                Menu("More", systemImage: "ellipsis") {
+                    Button("Remove follower", systemImage: "person.badge.minus", role: .destructive) { isRemoving = true }
+                }
+            }
+        }
+        .confirmationDialog("Remove this follower?", isPresented: $isRemoving, titleVisibility: .visible) {
+            Button("Remove", role: .destructive) {
+                guard let person = social.people[uid] else { return }
+                Task {
+                    let said = await social.removeFollower(person)
+                    withAnimation { ranker.notice = said }
+                }
+            }
+        } message: {
+            Text("They won't be told.")
+        }
         // A private account's lists open the moment a request is approved, and close
         // again on unfollowing.
         .task(id: social.following.contains(uid)) { await load() }
@@ -61,22 +84,42 @@ struct ProfileView: View {
     private func load() async {
         failed = false
         do { profile = try await social.profile(uid) } catch is CancellationError {} catch { failed = profile == nil }
+        for side in [FollowSide.followers, .following] { counts[side] = (try? await social.follows(of: uid, side))?.count }
     }
 
     private func header(_ person: Person, _ rankings: Rankings?, _ theme: Theme) -> some View {
         VStack(spacing: 6) {
             Avatar(name: person.displayName, photo: person.photo, size: 84)
             Text(person.displayName).font(.system(.title2, design: .serif, weight: .bold))
-            Text("@\(person.username)").font(.subheadline).foregroundStyle(theme.muted)
+            HStack(spacing: 8) {
+                Text("@\(person.username)").foregroundStyle(theme.muted)
+                if social.connections.followers[uid] != nil { Text("Follows you").font(.caption.bold()).padding(.horizontal, 8).padding(.vertical, 3).background(.quaternary, in: .capsule) }
+            }
+            .font(.subheadline)
+            HStack(spacing: 20) {
+                count(.followers, counts[.followers] == 1 ? "follower" : "followers")
+                count(.following, "following")
+            }
+            .font(.subheadline).padding(.vertical, 2)
             if !isMe, let rankings, let score = Social.match(store.library, rankings) {
                 HStack(spacing: 4) {
                     MatchBadge(score: score, theme: theme)
                     Text("match").font(.subheadline).foregroundStyle(theme.muted).accessibilityHidden(true)
                 }
             }
+            FollowButton(person: person, theme: theme)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
+    }
+
+    /// A button rather than a link: a link in a list row takes over the whole row.
+    private func count(_ side: FollowSide, _ label: String) -> some View {
+        Button { open = FollowList(uid: uid, side: side) } label: {
+            Text("\(Text(counts[side].map { $0 >= 200 ? "200+" : "\($0)" } ?? "–").bold()) \(label)")
+        }
+        .buttonStyle(.plain)
+        .disabled(counts[side] == nil)
     }
 
     private var locked: some View {

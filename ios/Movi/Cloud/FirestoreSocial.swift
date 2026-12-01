@@ -2,16 +2,45 @@ import FirebaseFirestore
 import Foundation
 import MoviCore
 
-/// What the feed needs from the cloud; tests supply their own. Reading only.
+/// What following needs from the cloud; tests supply their own.
 @MainActor protocol SocialBackend: AnyObject, Sendable {
-    /// Who this account follows: true once approved, false while waiting.
-    func watchFollowing(_ uid: String, onChange: @escaping @MainActor ([String: Bool]) -> Void,
-                        onError: @escaping @MainActor (any Error) -> Void) -> @MainActor () -> Void
+    /// Calls back once everything has arrived, and on every change after.
+    func watchConnections(_ uid: String, onChange: @escaping @MainActor (Connections) -> Void,
+                          onError: @escaping @MainActor (any Error) -> Void) -> @MainActor () -> Void
     func people(_ uids: [String]) async throws -> [Person]
     /// The newest posts by these people; only their public ones if asked.
     func posts(by uids: [String], publicOnly: Bool, limit: Int) async throws -> [Post]
     /// Someone's lists, or nil when this account may not see them.
     func rankings(_ uid: String) async throws -> Rankings?
+    /// Who follows someone, or whom they follow; nil when this account may not see.
+    func follows(of uid: String, _ side: FollowSide) async throws -> [String]?
+    func search(_ text: String, limit: Int) async throws -> [Person]
+
+    /// Throws `SocialError.refused` when the rules don't allow it.
+    func follow(_ me: String, _ uid: String, pending: Bool) async throws
+    /// Ends a follow or a request.
+    func endFollow(by follower: String, of followee: String) async throws
+    func approve(_ followers: [String], for me: String) async throws
+    func isFree(_ username: String, for uid: String) async throws -> Bool
+    /// Claims a username and makes the account's card, and an empty profile for a new
+    /// account. Says whether it made the profile. Throws `SocialError.taken`.
+    func claim(_ username: String, for uid: String, name: String, photo: String?, isPrivate: Bool) async throws -> Bool
+    func rename(_ uid: String, _ name: String) async throws
+    /// Who may see older posts follows the account's privacy.
+    func matchPosts(of uid: String, isPrivate: Bool) async throws
+}
+
+nonisolated enum FollowSide: Hashable, Sendable { case followers, following }
+nonisolated enum SocialError: Error { case taken, refused }
+
+/// Who the signed-in account is connected to.
+nonisolated struct Connections: Equatable, Sendable {
+    var following: Set<String> = []
+    var requested: Set<String> = []
+    /// With when they followed, or asked to.
+    var followers: [String: Date] = [:]
+    var requests: [String: Date] = [:]
+    var blocked: Set<String> = []
 }
 
 nonisolated struct Rankings: Equatable, Sendable {
@@ -19,41 +48,76 @@ nonisolated struct Rankings: Equatable, Sendable {
     var tvShows: [Title] = []
 }
 
-/// Mirrors the reading half of src/social.mjs. The rules decide what is allowed;
-/// this only asks. Always the server, so nothing shows that has since been hidden.
+/// Mirrors src/social.mjs. The rules decide what is allowed; this only asks. Always
+/// the server, so nothing shows that has since been hidden.
 final class FirestoreSocial: SocialBackend {
-    func watchFollowing(_ uid: String, onChange: @escaping @MainActor ([String: Bool]) -> Void,
-                        onError: @escaping @MainActor (any Error) -> Void) -> @MainActor () -> Void {
-        let listener = Firestore.firestore().collection("follows").whereField("follower", isEqualTo: uid)
-            .addSnapshotListener(includeMetadataChanges: true) { snapshot, error in
+    private nonisolated static let mostPeople = 200
+    private nonisolated static var db: Firestore { Firestore.firestore() }
+
+    // MARK: Reading
+
+    func watchConnections(_ uid: String, onChange: @escaping @MainActor (Connections) -> Void,
+                          onError: @escaping @MainActor (any Error) -> Void) -> @MainActor () -> Void {
+        final class Progress { var connections = Connections(); var arrived: Set<String> = [] }
+        let progress = Progress()
+        func watch(_ name: String, _ query: Query, _ read: @escaping @MainActor (inout Connections, [QueryDocumentSnapshot]) -> Void) -> any ListenerRegistration {
+            query.addSnapshotListener(includeMetadataChanges: true) { snapshot, error in
                 MainActor.assumeIsolated {
                     if let error { return onError(error) }
                     guard let snapshot, !snapshot.metadata.isFromCache else { return }
-                    var following: [String: Bool] = [:]
-                    for document in snapshot.documents {
-                        if let followee = document.get("followee") as? String { following[followee] = document.get("status") as? String == "active" }
-                    }
-                    onChange(following)
+                    read(&progress.connections, snapshot.documents)
+                    progress.arrived.insert(name)
+                    if progress.arrived.count == 3 { onChange(progress.connections) }
                 }
             }
-        return { listener.remove() }
+        }
+        func split(_ documents: [QueryDocumentSnapshot], _ other: String) -> (active: [String: Date], pending: [String: Date]) {
+            var active: [String: Date] = [:], pending: [String: Date] = [:]
+            for document in documents {
+                let fields = document.data(with: .estimate)
+                guard let uid = fields[other] as? String else { continue }
+                let when = (fields["createdAt"] as? Timestamp)?.dateValue() ?? .distantPast
+                if fields["status"] as? String == "active" { active[uid] = when } else { pending[uid] = when }
+            }
+            return (active, pending)
+        }
+        let follows = Self.db.collection("follows")
+        let listeners = [
+            watch("out", follows.whereField("follower", isEqualTo: uid)) {
+                let found = split($1, "followee")
+                $0.following = Set(found.active.keys)
+                $0.requested = Set(found.pending.keys)
+            },
+            watch("in", follows.whereField("followee", isEqualTo: uid)) {
+                let found = split($1, "follower")
+                $0.followers = found.active
+                $0.requests = found.pending
+            },
+            watch("blocks", Self.db.collection("blocks").whereField("blocker", isEqualTo: uid)) {
+                $0.blocked = Set($1.compactMap { $0.get("blocked") as? String })
+            },
+        ]
+        return { listeners.forEach { $0.remove() } }
     }
 
     nonisolated func people(_ uids: [String]) async throws -> [Person] {
         try await withThrowingTaskGroup(of: [Person].self) { group in
             for start in stride(from: 0, to: uids.count, by: 30) {
                 let part = Array(uids[start..<min(start + 30, uids.count)])
-                group.addTask {
-                    let found = try await Firestore.firestore().collection("users").whereField(FieldPath.documentID(), in: part).getDocuments(source: .server)
-                    return found.documents.compactMap { document in (try? document.data(as: StoredPerson.self))?.person(uid: document.documentID) }
-                }
+                group.addTask { try await Self.cards(Self.db.collection("users").whereField(FieldPath.documentID(), in: part)) }
             }
             return try await group.reduce(into: []) { $0 += $1 }
         }
     }
 
+    private nonisolated static func cards(_ query: Query) async throws -> [Person] {
+        try await query.getDocuments(source: .server).documents.compactMap { document in
+            (try? document.data(as: StoredPerson.self))?.person(uid: document.documentID)
+        }
+    }
+
     nonisolated func posts(by uids: [String], publicOnly: Bool, limit: Int) async throws -> [Post] {
-        var query = Firestore.firestore().collection("activity").whereField("uid", in: uids)
+        var query = Self.db.collection("activity").whereField("uid", in: uids)
         if publicOnly { query = query.whereField("visibility", isEqualTo: "public") }
         let found = try await query.order(by: "timestamp", descending: true).limit(to: limit).getDocuments(source: .server)
         return found.documents.compactMap { document in (try? document.data(as: StoredPost.self))?.post(id: document.documentID) }
@@ -61,10 +125,151 @@ final class FirestoreSocial: SocialBackend {
 
     nonisolated func rankings(_ uid: String) async throws -> Rankings? {
         do {
-            let found = try await Firestore.firestore().collection("profiles").document(uid).getDocument(source: .server)
+            let found = try await Self.db.collection("profiles").document(uid).getDocument(source: .server)
             return try FirestoreBackend.read(found).map { Rankings(movies: $0.library.movies, tvShows: $0.library.tvShows) }
-        } catch let error as NSError where error.domain == FirestoreErrorDomain && error.code == FirestoreErrorCode.permissionDenied.rawValue {
+        } catch where Self.isRefusal(error) {
             return nil
+        }
+    }
+
+    nonisolated func follows(of uid: String, _ side: FollowSide) async throws -> [String]? {
+        let (mine, other) = side == .followers ? ("followee", "follower") : ("follower", "followee")
+        do {
+            let found = try await Self.db.collection("follows").whereField(mine, isEqualTo: uid).whereField("status", isEqualTo: "active")
+                .limit(to: Self.mostPeople).getDocuments(source: .server)
+            return found.documents.compactMap { $0.get(other) as? String }
+        } catch where Self.isRefusal(error) {
+            return nil
+        }
+    }
+
+    nonisolated func search(_ text: String, limit: Int) async throws -> [Person] {
+        func starting(_ field: String) -> Query {
+            Self.db.collection("users").whereField(field, isGreaterThanOrEqualTo: text).whereField(field, isLessThan: text + "\u{F8FF}").limit(to: limit)
+        }
+        async let byUsername = Self.cards(starting("username"))
+        async let byName = Self.cards(starting("nameLower"))
+        var seen = Set<String>()
+        return Array(try await (byUsername + byName).filter { seen.insert($0.uid).inserted }.prefix(limit))
+    }
+
+    // MARK: Writing
+
+    /// A change to one document. Sent as a transaction: those fail without a
+    /// connection, where a plain write would wait in silence and go out later.
+    private enum Change: Sendable {
+        case follow(String, String, status: String)
+        case approve(String, String)
+        case endFollow(String, String)
+        case visibility(String, String)
+        case rename(String, String)
+    }
+
+    private nonisolated static func send(_ changes: [Change]) async throws {
+        try await transact { transaction in
+            for change in changes {
+                switch change {
+                case .follow(let follower, let followee, let status):
+                    transaction.setData(["follower": follower, "followee": followee, "status": status, "createdAt": FieldValue.serverTimestamp()],
+                                        forDocument: db.collection("follows").document("\(follower)_\(followee)"))
+                case .approve(let follower, let followee):
+                    transaction.updateData(["status": "active"], forDocument: db.collection("follows").document("\(follower)_\(followee)"))
+                case .endFollow(let follower, let followee):
+                    transaction.deleteDocument(db.collection("follows").document("\(follower)_\(followee)"))
+                case .visibility(let post, let visibility):
+                    transaction.updateData(["visibility": visibility], forDocument: db.collection("activity").document(post))
+                case .rename(let uid, let name):
+                    transaction.updateData(["displayName": name, "nameLower": name.lowercased()], forDocument: db.collection("users").document(uid))
+                }
+            }
+            return true
+        }
+    }
+
+    /// Firestore runs the block on a thread of its own.
+    @discardableResult
+    private nonisolated static func transact(_ block: @escaping @Sendable (Transaction) throws -> Bool) async throws -> Bool {
+        do {
+            return try await withCheckedThrowingContinuation { continuation in
+                db.runTransaction({ @Sendable transaction, errorPointer -> Any? in
+                    do { return try block(transaction) } catch {
+                        errorPointer?.pointee = error as NSError
+                        return nil
+                    }
+                }, completion: { @Sendable result, error in
+                    if let result = result as? Bool { continuation.resume(returning: result) }
+                    else { continuation.resume(throwing: error ?? CocoaError(.coderReadCorrupt)) }
+                })
+            }
+        } catch where isRefusal(error) {
+            throw SocialError.refused
+        } catch let error as NSError where error.domain == takenDomain {
+            throw SocialError.taken
+        }
+    }
+
+    private nonisolated static let takenDomain = "movi.taken"
+
+    private nonisolated static func isRefusal(_ error: any Error) -> Bool {
+        let error = error as NSError
+        return error.domain == FirestoreErrorDomain && error.code == FirestoreErrorCode.permissionDenied.rawValue
+    }
+
+    nonisolated func follow(_ me: String, _ uid: String, pending: Bool) async throws {
+        try await Self.send([.follow(me, uid, status: pending ? "pending" : "active")])
+    }
+
+    nonisolated func endFollow(by follower: String, of followee: String) async throws { try await Self.send([.endFollow(follower, followee)]) }
+
+    nonisolated func approve(_ followers: [String], for me: String) async throws {
+        for start in stride(from: 0, to: followers.count, by: 400) {
+            try await Self.send(followers[start..<min(start + 400, followers.count)].map { .approve($0, me) })
+        }
+    }
+
+    nonisolated func rename(_ uid: String, _ name: String) async throws { try await Self.send([.rename(uid, name)]) }
+
+    nonisolated func matchPosts(of uid: String, isPrivate: Bool) async throws {
+        while true {
+            let wrong = try await Self.db.collection("activity").whereField("uid", isEqualTo: uid)
+                .whereField("visibility", isEqualTo: isPrivate ? "public" : "followers").limit(to: 200).getDocuments(source: .server)
+            if wrong.isEmpty { return }
+            try await Self.send(wrong.documents.map { .visibility($0.documentID, isPrivate ? "followers" : "public") })
+        }
+    }
+
+    nonisolated func isFree(_ username: String, for uid: String) async throws -> Bool {
+        let found = try await Self.db.collection("usernames").document(username).getDocument(source: .server)
+        return !found.exists || found.get("uid") as? String == uid
+    }
+
+    nonisolated func claim(_ username: String, for uid: String, name: String, photo: String?, isPrivate: Bool) async throws -> Bool {
+        try await Self.transact { transaction in
+            let db = Self.db, usernames = db.collection("usernames")
+            let cardRef = db.collection("users").document(uid), profileRef = db.collection("profiles").document(uid)
+            let taken = try transaction.getDocument(usernames.document(username))
+            let card = try transaction.getDocument(cardRef), found = try transaction.getDocument(profileRef)
+            if taken.exists && taken.get("uid") as? String != uid { throw NSError(domain: Self.takenDomain, code: 1) }
+            let profile = try FirestoreBackend.read(found)
+            var library = profile?.library ?? Library()
+            // A profile already there says whether it is private.
+            if profile == nil { library.isPrivate = isPrivate }
+            if profile == nil {
+                var fields = FirestoreBackend.fields(library)
+                fields["displayName"] = name
+                fields["photoURL"] = photo ?? NSNull()
+                fields["rev"] = 1
+                fields["removed"] = [String: Any]()
+                fields["updatedAt"] = FieldValue.serverTimestamp()
+                transaction.setData(fields, forDocument: profileRef)
+            }
+            if !taken.exists { transaction.setData(["uid": uid], forDocument: usernames.document(username)) }
+            let shown = CardFields(library)
+            transaction.setData(["username": username, "displayName": name, "nameLower": name.lowercased(), "photoURL": photo ?? NSNull(),
+                                 "isPrivate": shown.isPrivate, "movieCount": shown.movieCount, "tvShowCount": shown.tvShowCount, "top": shown.top,
+                                 "createdAt": card.get("createdAt") as? Timestamp ?? FieldValue.serverTimestamp()], forDocument: cardRef)
+            if let old = card.get("username") as? String, old != username { transaction.deleteDocument(usernames.document(old)) }
+            return profile == nil
         }
     }
 }
