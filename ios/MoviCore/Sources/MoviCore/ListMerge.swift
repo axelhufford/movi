@@ -6,6 +6,7 @@ public func mergeLists(base baseList: [Title]?, local localList: [Title], remote
     let base = dedupe(baseList ?? []), local = dedupe(localList), remote = dedupe(remoteList)
     let hasBase = baseList != nil
     let baseIDs = Set(base.map(\.id))
+    let baseByID = Dictionary(uniqueKeysWithValues: base.map { ($0.id, $0) })
     let localByID = Dictionary(uniqueKeysWithValues: local.map { ($0.id, $0) })
     let remoteByID = Dictionary(uniqueKeysWithValues: remote.map { ($0.id, $0) })
 
@@ -29,7 +30,7 @@ public func mergeLists(base baseList: [Title]?, local localList: [Title], remote
 
     var result = remote
         .filter { !removed.contains($0.id) && !place.contains($0.id) }
-        .map { combine(remote: $0, local: localByID[$0.id]) }
+        .map { combine(base: baseByID[$0.id], remote: $0, local: localByID[$0.id]) }
 
     // Put each one after the nearest title above it on this device, skipping
     // titles the cloud moved: following one of those would drag this along.
@@ -38,7 +39,7 @@ public func mergeLists(base baseList: [Title]?, local localList: [Title], remote
     for title in local {
         if place.contains(title.id) {
             let at = anchor.map { id in (result.firstIndex { $0.id == id } ?? -1) + 1 } ?? 0
-            result.insert(remoteByID[title.id].map { combine(remote: $0, local: title) } ?? title, at: at)
+            result.insert(remoteByID[title.id].map { combine(base: baseByID[title.id], remote: $0, local: title) } ?? title, at: at)
             inResult.insert(title.id)
             anchor = title.id
         } else if inResult.contains(title.id) && !movedRemote.contains(title.id) {
@@ -53,10 +54,18 @@ private func dedupe(_ list: [Title]) -> [Title] {
     return list.filter { seen.insert($0.id).inserted }
 }
 
-/// Cloud fields win, except a rating the cloud copy doesn't have yet.
-private func combine(remote: Title, local: Title?) -> Title {
+/// Cloud fields win, except one changed on this device since `base`, or a rating
+/// the cloud copy doesn't have yet.
+private func combine(base: Title?, remote: Title, local: Title?) -> Title {
+    guard let local else { return remote }
     var title = remote
-    if title.rating == nil { title.rating = local?.rating }
+    if title.rating == nil { title.rating = local.rating }
+    guard let base else { return title }
+    if local.title != base.title { title.title = local.title }
+    if local.year != base.year { title.year = local.year }
+    if local.genre != base.genre { title.genre = local.genre }
+    if let poster = local.poster, poster != base.poster { title.poster = poster }
+    if let rating = local.rating, rating != base.rating { title.rating = rating }
     return title
 }
 
@@ -146,10 +155,15 @@ public func mergeLibraries(base: Library?, local: Library, remote: Library?, rem
     merge(\.watchlist, \.watchlist)
     merge(\.tvWatchlist, \.tvWatchlist)
 
-    // Ranking a title takes it off the watchlist, whichever device did which.
-    let rankedMovies = Set(merged.movies.map(\.id)), rankedTV = Set(merged.tvShows.map(\.id))
-    merged.watchlist.removeAll { rankedMovies.contains($0.id) }
-    merged.tvWatchlist.removeAll { rankedTV.contains($0.id) }
+    // Ranking a title takes it off the watchlist, whichever device did which. One
+    // the cloud already has on both lists is left alone: nobody removed it.
+    func tidy(_ watch: WritableKeyPath<Library, [Title]>, ranked: KeyPath<Library, [Title]>) {
+        let rankedIDs = Set(merged[keyPath: ranked].map(\.id))
+        let both = Set(cloud[keyPath: ranked].map(\.id)).intersection(cloud[keyPath: watch].map(\.id))
+        merged[keyPath: watch].removeAll { rankedIDs.contains($0.id) && !both.contains($0.id) }
+    }
+    tidy(\.watchlist, ranked: \.movies)
+    tidy(\.tvWatchlist, ranked: \.tvShows)
 
     record(\.movies, \.movies)
     record(\.tvShows, \.tvShows)

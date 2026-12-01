@@ -1,0 +1,458 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createSync, emptyLibrary, rebaseLibrary } from "../src/core/sync.mjs";
+
+const T = id => ({ id, title: "T" + id, year: "2000", genre: "Drama", poster: null, rating: null });
+const ids = list => list.map(m => m.id);
+const clone = v => JSON.parse(JSON.stringify(v));
+
+// ─── A pretend cloud and pretend browsers ───────────────────
+function makeWorld(rand = () => 0.99) {
+  let now = 0, queue = [], n = 0;
+  const timers = {
+    set(fn, ms) { const t = { fn, at: now + ms, n: n++ }; queue.push(t); return t; },
+    clear(t) { queue = queue.filter(q => q !== t); },
+  };
+  const flushMicro = async () => { for (let i = 0; i < 12; i++) await null; };
+  async function run(ms) {
+    const until = now + ms;
+    for (;;) {
+      await flushMicro();
+      const next = queue.filter(q => q.at <= until).sort((a, b) => a.at - b.at || a.n - b.n)[0];
+      if (!next) break;
+      timers.clear(next);
+      now = Math.max(now, next.at);
+      next.fn();
+    }
+    now = until;
+    await flushMicro();
+  }
+  const wait = ms => new Promise(r => timers.set(r, ms));
+  const docs = {}, backups = [], watchers = [];
+  let writes = 0;
+  function put(uid, fields) {
+    docs[uid] = { ...(docs[uid] || {}), ...clone(fields) };
+    writes++;
+    watchers.filter(w => w.uid === uid).forEach(deliver);
+  }
+  // Each listener sees versions in order, some of them late.
+  function deliver(w) {
+    const version = docs[w.uid] ? clone(docs[w.uid]) : null;
+    w.at = Math.max(w.at || 0, now + Math.floor(rand() * 900));
+    timers.set(() => { if (w.on && w.device.online) w.onProfile(version); else w.missed = true; }, w.at - now);
+  }
+  function device(uid, faults = 0) {
+    const d = { online: true, store: {}, uid };
+    const backend = {
+      watch(u, onProfile, onError) {
+        const w = { uid: u, onProfile, onError, on: true, device: d };
+        watchers.push(w);
+        d.watcher = w;
+        if (d.online) deliver(w); else w.missed = true;
+        return () => { w.on = false; watchers.splice(watchers.indexOf(w), 1); };
+      },
+      async transact(u, update) {
+        await wait(Math.floor(rand() * 400));
+        if (!d.online || rand() < faults) throw new Error("offline");
+        if (d.refuse > 0) { d.refuse--; throw new Error("permission-denied"); }
+        const fields = update(docs[u] ? clone(docs[u]) : null);
+        if (fields) put(u, fields);
+        if (d.slow) await wait(d.slow);
+        await wait(Math.floor(rand() * 400));
+        if (rand() < faults) throw new Error("response lost");
+      },
+      async backup(u, profile, label) { if (d.refuseBackups || rand() < faults) throw new Error("no"); backups.push({ ...clone(profile), label }); },
+    };
+    d.boot = () => {
+      const saved = d.store.lists ? JSON.parse(d.store.lists) : emptyLibrary();
+      d.ui = saved;
+      d.saves = [];
+      d.sync = createSync({
+        backend, timers, library: saved,
+        storage: { get: k => d.store[k] ?? null, set: (k, v) => { d.store[k] = v; } },
+        onLibrary: next => { d.ui = next; d.store.lists = JSON.stringify(next); },
+        onStatus: state => { d.status = [...(d.status || []), state]; },
+        onSaved: s => { d.saves.push(s); d.announced = [...(d.announced || []), ...s.edits.added.movies]; },
+      });
+      if (d.uid) d.sync.signIn(d.uid);
+    };
+    d.close = () => { d.sync.signOut(); };
+    d.setOnline = v => { d.online = v; if (v && d.watcher && d.watcher.on && d.watcher.missed) { d.watcher.missed = false; deliver(d.watcher); } if (v) d.sync.flush(); };
+    d.edit = (name, list) => { d.ui = { ...d.ui, [name]: list }; d.store.lists = JSON.stringify(d.ui); d.sync.update(d.ui); };
+    d.add = (id, at = 0, name = "movies") => { const l = [...d.ui[name]]; l.splice(at, 0, T(id)); d.edit(name, l); };
+    d.remove = (id, name = "movies") => { d.sync.removed(name, [id]); d.edit(name, d.ui[name].filter(m => m.id !== id)); };
+    d.move = (id, to, name = "movies") => { const l = d.ui[name].filter(m => m.id !== id); l.splice(to, 0, T(id)); d.edit(name, l); };
+    return d;
+  }
+  return { device, run, docs, backups, put, writes: () => writes };
+}
+
+test("reorder on the web, rank offline on the phone: both survive", async () => {
+  const w = makeWorld();
+  w.docs.u = { movies: [1, 2, 3, 4].map(T), isPrivate: false };
+  const web = w.device("u"), phone = w.device("u");
+  web.boot(); phone.boot();
+  await w.run(5000);
+  phone.setOnline(false);
+  phone.add(9, 2);
+  web.move(4, 0);
+  await w.run(60000);
+  phone.setOnline(true);
+  await w.run(120000);
+  assert.deepEqual(ids(web.ui.movies), [4, 1, 2, 9, 3]);
+  assert.deepEqual(ids(phone.ui.movies), [4, 1, 2, 9, 3]);
+  assert.deepEqual(ids(w.docs.u.movies), [4, 1, 2, 9, 3]);
+  assert.equal(w.docs.u.movieCount, 5);
+});
+
+test("a title removed on one device goes from the other, and stays gone", async () => {
+  const w = makeWorld();
+  w.docs.u = { movies: [1, 2, 3].map(T) };
+  const a = w.device("u"), b = w.device("u");
+  a.boot(); b.boot();
+  await w.run(5000);
+  a.remove(2);
+  await w.run(20000);
+  assert.deepEqual(ids(b.ui.movies), [1, 3]);
+  b.add(7, 0);
+  await w.run(20000);
+  assert.deepEqual(ids(a.ui.movies), [7, 1, 3]);
+});
+
+test("the cloud is emptied by a bad save: devices put it back", async () => {
+  const w = makeWorld();
+  w.docs.u = { movies: [1, 2, 3].map(T) };
+  const a = w.device("u");
+  a.boot();
+  await w.run(5000);
+  w.put("u", { movies: [], movieCount: 0 }); // an old tab; writes no rev
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.u.movies), [1, 2, 3]);
+  assert.equal(a.saves.length, 0, "putting titles back isn't news");
+});
+
+test("a wiped browser never saves its empty lists", async () => {
+  for (const keepSync of [true, false]) {
+    const w = makeWorld();
+    w.docs.u = { movies: [1, 2, 3].map(T) };
+    const a = w.device("u");
+    a.boot();
+    await w.run(5000);
+    a.close();
+    a.store = keepSync ? { "movi-sync": a.store["movi-sync"] } : {};
+    a.boot();
+    await w.run(20000);
+    assert.deepEqual(ids(w.docs.u.movies), [1, 2, 3]);
+    assert.deepEqual(ids(a.ui.movies), [1, 2, 3]);
+  }
+});
+
+test("clear all empties the cloud but keeps what another device just ranked", async () => {
+  const w = makeWorld();
+  w.docs.u = { movies: [1, 2, 3, 4, 5, 6].map(T) };
+  const a = w.device("u"), b = w.device("u");
+  a.boot(); b.boot();
+  await w.run(5000);
+  b.setOnline(false);
+  b.add(50);
+  a.sync.removed("movies", ids(a.ui.movies));
+  a.edit("movies", []);
+  await w.run(20000);
+  b.setOnline(true);
+  await w.run(120000);
+  assert.deepEqual(ids(w.docs.u.movies), [50]);
+  assert.deepEqual(ids(a.ui.movies), [50]);
+});
+
+test("a new account uploads what was ranked before signing in", async () => {
+  const w = makeWorld();
+  const a = w.device("u");
+  a.store.lists = JSON.stringify({ ...emptyLibrary(), movies: [1, 2].map(T), isPrivate: true });
+  a.boot();
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.u.movies), [1, 2]);
+  assert.equal(w.docs.u.isPrivate, true);
+  assert.equal(a.saves[0].created, true);
+});
+
+test("ranked before signing in to an existing account: both lists are kept", async () => {
+  const w = makeWorld();
+  w.docs.u = { movies: [1, 2].map(T) };
+  const a = w.device("u");
+  a.store.lists = JSON.stringify({ ...emptyLibrary(), movies: [8, 1].map(T) });
+  a.boot();
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.u.movies), [8, 1, 2]);
+});
+
+test("removing a title before ever signing in doesn't touch the account's copy", async () => {
+  const w = makeWorld();
+  w.docs.u = { movies: [1, 2].map(T) };
+  const a = w.device("u");
+  a.store.lists = JSON.stringify({ ...emptyLibrary(), movies: [1, 8].map(T) });
+  const signIn = a.uid;
+  a.uid = null;
+  a.boot();
+  a.sync.signOut();
+  a.remove(1);
+  a.sync.signIn(signIn);
+  await w.run(20000);
+  assert.deepEqual(new Set(ids(w.docs.u.movies)), new Set([1, 2, 8]));
+});
+
+test("another account on the same browser doesn't mix lists, and unsaved edits wait for their owner", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T) };
+  w.docs.bob = { movies: [7].map(T) };
+  const d = w.device("ann");
+  d.boot();
+  await w.run(5000);
+  d.setOnline(false);
+  d.add(3);              // Ann's unsaved edit
+  d.close();
+  d.uid = "bob";
+  d.setOnline(true);
+  d.sync.signIn("bob");
+  await w.run(20000);
+  assert.deepEqual(ids(d.ui.movies), [7]);
+  assert.deepEqual(ids(w.docs.bob.movies), [7]);
+  d.close();
+  d.sync.signIn("ann");
+  await w.run(20000);
+  assert.deepEqual(ids(d.ui.movies), [3, 1, 2]);
+  assert.deepEqual(ids(w.docs.ann.movies), [3, 1, 2]);
+});
+
+test("saves again only when there is something to save", async () => {
+  const w = makeWorld();
+  w.docs.u = { movies: [1, 2].map(T), watchlist: [], tvShows: [], tvWatchlist: [], isPrivate: false };
+  const a = w.device("u"), b = w.device("u");
+  a.boot(); b.boot();
+  await w.run(60000);
+  assert.equal(w.writes(), 0);
+  a.add(3);
+  await w.run(600000);
+  assert.equal(w.writes(), 1);
+});
+
+test("a backup is taken before this device changes anything", async () => {
+  const w = makeWorld();
+  w.docs.u = { movies: [1, 2].map(T) };
+  const a = w.device("u");
+  a.boot();
+  a.add(3);
+  await w.run(60000);
+  assert.equal(w.backups.length, 1);
+  assert.deepEqual(ids(w.backups[0].movies), [1, 2]);
+});
+
+test("clear all gets its own backup, with edits from a moment before", async () => {
+  const w = makeWorld();
+  w.docs.u = { movies: [1, 2, 3, 4, 5].map(T) };
+  const a = w.device("u");
+  a.boot();
+  await w.run(5000);
+  a.add(9);
+  a.sync.removed("movies", ids(a.ui.movies));
+  a.edit("movies", []);
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.u.movies), []);
+  const last = w.backups[w.backups.length - 1];
+  assert.deepEqual(ids(last.movies), [9, 1, 2, 3, 4, 5]);
+  assert.equal(last.label.length, 19);
+});
+
+test("restoring a backup isn't announced, and brings back removed titles", async () => {
+  const w = makeWorld();
+  w.docs.u = { movies: [1, 2].map(T), removed: { movies: ["7"] } };
+  const a = w.device("u");
+  a.boot();
+  await w.run(5000);
+  a.sync.quietly();
+  a.edit("movies", [1, 7, 2].map(T));
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.u.movies), [1, 7, 2]);
+  assert.deepEqual(w.docs.u.removed.movies, []);
+  assert.equal(a.saves.length, 0);
+});
+
+test("losing a race once is retried without a warning; being offline does warn", async () => {
+  for (const refusals of [1, 4]) {
+    const w = makeWorld();
+    w.docs.u = { movies: [1].map(T) };
+    const a = w.device("u");
+    a.refuse = refusals;
+    a.boot();
+    await w.run(5000);
+    a.add(2);
+    await w.run(60000);
+    assert.deepEqual(ids(w.docs.u.movies), [2, 1]);
+    assert.equal(a.status.includes("waiting"), refusals > 1);
+    assert.equal(a.status.at(-1), "synced");
+    assert.deepEqual(a.announced, ["2"]);
+  }
+});
+
+test("only what the user did here is announced", async () => {
+  const w = makeWorld();
+  w.docs.u = { movies: [1, 2].map(T) };
+  const a = w.device("u"), b = w.device("u");
+  a.boot(); b.boot();
+  await w.run(5000);
+  a.add(3);
+  await w.run(20000);
+  w.put("u", { movies: [1].map(T) }); // a stale tab's save, then both put titles back
+  await w.run(20000);
+  b.move(3, 2);
+  await w.run(20000);
+  assert.deepEqual(a.saves.map(s => s.edits.added.movies), [["3"]]);
+  assert.deepEqual(b.saves, []);
+});
+
+test("backups being refused doesn't stop syncing", async () => {
+  const w = makeWorld();
+  w.docs.u = { movies: [1].map(T) };
+  const a = w.device("u");
+  a.refuseBackups = true;
+  a.boot();
+  a.add(5);
+  await w.run(20000);
+  assert.equal(w.backups.length, 0);
+  assert.deepEqual(ids(w.docs.u.movies), [5, 1]);
+});
+
+test("an edit made while a save is on its way isn't lost", async () => {
+  const w = makeWorld(() => 0.5);
+  w.docs.u = { movies: [1].map(T) };
+  const a = w.device("u");
+  a.boot();
+  await w.run(5000);
+  a.add(2);
+  await w.run(1600); // saving now
+  assert.equal(a.sync._state().saving, true);
+  a.add(3);
+  a.remove(1);
+  await w.run(30000);
+  assert.deepEqual(ids(a.ui.movies), [3, 2]);
+  assert.deepEqual(ids(w.docs.u.movies), [3, 2]);
+});
+
+test("an edit made during a very slow save is saved afterwards", async () => {
+  const w = makeWorld();
+  w.docs.u = { movies: [1].map(T) };
+  const a = w.device("u");
+  a.slow = 10000;
+  a.boot();
+  await w.run(5000);
+  a.add(2);
+  await w.run(3000); // still saving when the next edit's own timer runs out
+  a.add(3);
+  await w.run(60000);
+  assert.deepEqual(ids(w.docs.u.movies), [3, 2, 1]);
+});
+
+test("works with the browser's own timers, which refuse to be called as methods", async t => {
+  const real = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+  const strict = fn => function (...args) {
+    if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
+    return fn(...args);
+  };
+  globalThis.setTimeout = strict(real);
+  globalThis.clearTimeout = strict(realClear);
+  t.after(() => { globalThis.setTimeout = real; globalThis.clearTimeout = realClear; });
+  let doc = { movies: [T(1)] }, fail = true;
+  const sync = createSync({
+    storage: { get: () => null, set() {} }, library: emptyLibrary(), onLibrary() {}, delay: 1, retry: () => 1,
+    backend: {
+      watch(uid, onProfile, onError) { if (fail) { fail = false; onError(new Error("ended")); } else onProfile(clone(doc)); return () => {}; },
+      async transact(uid, update) { doc = { ...doc, ...(update(clone(doc)) || {}) }; },
+      async backup() {},
+    },
+  });
+  sync.signIn("u");
+  await new Promise(r => real(r, 20));
+  sync.update({ ...sync.library(), movies: [T(2), T(1)] });
+  sync.update({ ...sync.library(), movies: [T(3), T(2), T(1)] });
+  await new Promise(r => real(r, 40));
+  assert.deepEqual(ids(doc.movies), [3, 2, 1]);
+  sync.signOut();
+});
+
+test("rebasing keeps an edit the engine hadn't seen yet", () => {
+  const seen = { ...emptyLibrary(), movies: [1, 2].map(T) };
+  const now = { ...seen, movies: [1, 5, 2].map(T) };
+  const next = { ...emptyLibrary(), movies: [2, 1, 9].map(T) };
+  const out = rebaseLibrary(seen, now, next, { movies: [], tvShows: [], watchlist: [], tvWatchlist: [] });
+  assert.deepEqual(new Set(ids(out.movies)), new Set([1, 2, 5, 9]));
+});
+
+// ─── Chaos ──────────────────────────────────────────────────
+function rng(seed) {
+  return () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+async function chaos(seed, { disasters }) {
+  const rand = rng(seed), int = n => Math.floor(rand() * n);
+  const w = makeWorld(rand);
+  const start = Array.from({ length: int(15) }, (_, i) => i + 1);
+  if (int(4)) w.docs.u = { movies: start.map(T), movieCount: start.length, isPrivate: false };
+  const devices = Array.from({ length: 2 + int(2) }, () => w.device("u", 0.15));
+  devices.forEach(d => d.boot());
+  const ranked = new Set(w.docs.u ? start : []), removed = new Set();
+  let nextId = 100;
+  const addedOn = new Map();
+  for (let step = 0; step < 40; step++) {
+    const d = devices[int(devices.length)];
+    const have = ids(d.ui.movies);
+    const op = int(disasters ? 11 : 8);
+    if (op <= 2) { const id = nextId++; d.add(id, int(have.length + 1)); ranked.add(id); addedOn.set(String(id), d); }
+    else if (op === 3 && have.length) { const id = have[int(have.length)]; d.remove(id); removed.add(id); }
+    else if (op === 4 && have.length) d.move(have[int(have.length)], int(have.length));
+    else if (op === 5) d.setOnline(!d.online);
+    else if (op === 6) { d.close(); d.boot(); }
+    else if (op === 8 && d.sync._state().saved.base) {
+      // Storage is cleared. Only a title that never reached the cloud can be lost.
+      const cloud = new Set(ids((w.docs.u || {}).movies || []));
+      have.forEach(id => { if (!cloud.has(id) && !devices.some(o => o !== d && ids(o.ui.movies).includes(id))) ranked.delete(id); });
+      d.close();
+      d.store = int(2) ? { "movi-sync": d.store["movi-sync"] } : {};
+      d.boot();
+    } else if (op === 9 && w.docs.u) {
+      // An old tab saves a stale or empty list over the cloud's, if some device
+      // still holds the titles to put back.
+      const everyone = new Set(devices.flatMap(o => ids(o.ui.movies)));
+      const stale = (w.docs.u.movies || []).filter(() => rand() < 0.5);
+      const gone = ids(w.docs.u.movies || []).filter(id => !ids(stale).includes(id));
+      if (gone.every(id => everyone.has(id))) w.put("u", { movies: stale, movieCount: stale.length });
+    }
+    await w.run(int(4000));
+  }
+  devices.forEach(d => { if (!d.online) d.setOnline(true); });
+  await w.run(1200000);
+  // Nothing is announced twice, or by a device that didn't rank it.
+  devices.forEach(d => (d.announced || []).forEach((id, i, all) => {
+    assert.equal(addedOn.get(id), d, `seed ${seed}: announced ${id} from elsewhere`);
+    assert.equal(all.indexOf(id), i, `seed ${seed}: announced ${id} twice`);
+  }));
+  return { w, devices, ranked, removed };
+}
+
+test("chaos: titles are never lost, removals stick, devices agree", async () => {
+  for (let seed = 1; seed <= 400; seed++) {
+    const { w, devices, ranked, removed } = await chaos(seed, { disasters: false });
+    const cloud = ids(w.docs.u ? w.docs.u.movies : []);
+    for (const id of ranked) if (!removed.has(id)) assert.ok(cloud.includes(id), `seed ${seed}: lost ${id}`);
+    for (const id of removed) assert.ok(!cloud.includes(id), `seed ${seed}: ${id} came back`);
+    assert.equal(new Set(cloud).size, cloud.length, `seed ${seed}: duplicates`);
+    devices.forEach(d => assert.deepEqual(ids(d.ui.movies), cloud, `seed ${seed}: devices disagree`));
+  }
+});
+
+test("chaos with cleared storage and old tabs: titles still aren't lost, devices agree", async () => {
+  for (let seed = 1; seed <= 400; seed++) {
+    const { w, devices, ranked, removed } = await chaos(seed, { disasters: true });
+    const cloud = ids(w.docs.u ? w.docs.u.movies : []);
+    for (const id of ranked) if (!removed.has(id)) assert.ok(cloud.includes(id), `seed ${seed}: lost ${id}`);
+    devices.forEach(d => assert.deepEqual(ids(d.ui.movies), cloud, `seed ${seed}: devices disagree`));
+  }
+});

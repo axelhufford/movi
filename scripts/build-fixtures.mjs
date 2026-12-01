@@ -87,6 +87,7 @@ function edit(list, amount) {
 }
 
 const T = slim;
+const full = (genre, rating) => ({ id: 1, title: "One", year: "2001", genre, poster: null, rating });
 const named = [
   ["phone ranks one while web reorders", [T(1), T(2), T(3), T(4)], [T(1), T(2), T(9), T(3), T(4)], [T(4), T(1), T(2), T(3)], []],
   ["wiped device restores everything", slims(1, 12), [], slims(1, 12), []],
@@ -105,7 +106,10 @@ const named = [
   ["first sign-in with empty cloud", null, slims(1, 8), [], []],
   ["both added the same title", slims(1, 3), [T(7), ...slims(1, 3)], [...slims(1, 3), T(7)], []],
   ["rating only this device has", [{ id: 1, rating: null }], [{ id: 1, rating: 7.5 }], [{ id: 1, rating: null }], []],
-  ["cloud rating wins", [{ id: 1, rating: 6 }], [{ id: 1, rating: 7.5 }], [{ id: 1, rating: 8 }], []],
+  ["cloud rating wins", [{ id: 1, rating: 6 }], [{ id: 1, rating: 6 }], [{ id: 1, rating: 8 }], []],
+  ["field changed here wins", [full("Drama", 6)], [full("Comedy", 6)], [full("Drama", 8)], []],
+  ["cloud field wins when unchanged here", [full("Drama", 6)], [full("Drama", 6)], [full("Comedy", 6)], []],
+  ["first sync keeps cloud fields", null, [full("Drama", 6)], [full("Comedy", null)], []],
   ["duplicate ids in the cloud", slims(1, 3), slims(1, 3), [T(1), T(2), T(2), T(3)], []],
 ];
 const merge = named.map(([name, base, local, remote, removed, remoteRemoved = []]) => ({ name, base, local, remote, removed, remoteRemoved }));
@@ -119,6 +123,8 @@ write("merge", merge.map(c => ({ ...c, expected: mergeLists(c.base, c.local, c.r
 const P = (movies, watchlist, isPrivate) => ({ movies, tvShows: [], watchlist, tvWatchlist: [], isPrivate });
 const profiles = [
   ["ranked here, watchlisted there", P([T(1)], [], false), P([T(1), T(2)], [], false), P([T(1)], [T(2), T(3)], false), {}],
+  ["already on both lists in the cloud", P([T(1)], [T(1), T(2)], false), P([T(1)], [T(1), T(2)], false), P([T(1)], [T(1), T(2)], false), {}],
+  ["on both lists in the cloud, then taken off the watchlist", P([T(1)], [T(1)], false), P([T(1)], [], false), P([T(1)], [T(1)], false), { watchlist: [1] }],
   ["no cloud profile uploads everything", null, P(slims(1, 5), [T(8)], true), null, {}],
   ["cloud profile missing but this device has a base", P(slims(1, 5), [], false), P(slims(1, 5), [T(8)], true), null, {}],
   ["privacy turned on here", P([], [], false), P([], [], true), P([], [], false), {}],

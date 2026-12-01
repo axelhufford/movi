@@ -44,13 +44,21 @@ function movedKeys(base, list) {
   return new Set(common.filter(key => !kept.has(key)));
 }
 
-// Cloud fields win, except a rating the cloud copy doesn't have yet.
-function combineItem(remoteItem, localItem) {
+const FIELDS = ["title", "year", "genre", "poster", "rating"];
+
+// Cloud fields win, except one changed on this device since `base`, or a rating
+// the cloud copy doesn't have yet.
+function combineItem(baseItem, remoteItem, localItem) {
   if (!remoteItem) return localItem;
-  if (localItem && remoteItem.rating == null && localItem.rating != null) {
-    return { ...remoteItem, rating: localItem.rating };
-  }
-  return remoteItem;
+  if (!localItem) return remoteItem;
+  const item = { ...remoteItem };
+  FIELDS.forEach(field => {
+    const mine = localItem[field];
+    if (mine == null) return;
+    const changedHere = baseItem && mine !== baseItem[field];
+    if (changedHere || (field === "rating" && item.rating == null)) item[field] = mine;
+  });
+  return item;
 }
 
 // - A title the user removed on either side stays removed.
@@ -63,6 +71,7 @@ export function mergeLists(baseList, localList, remoteList, removedIds, remoteRe
   const hasBase = baseList != null;
   const base = dedupe(baseList), local = dedupe(localList), remote = dedupe(remoteList);
   const baseKeys = new Set(base.map(keyOf));
+  const baseByKey = new Map(base.map(item => [keyOf(item), item]));
   const localByKey = new Map(local.map(item => [keyOf(item), item]));
   const remoteByKey = new Map(remote.map(item => [keyOf(item), item]));
 
@@ -89,7 +98,7 @@ export function mergeLists(baseList, localList, remoteList, removedIds, remoteRe
   const result = remote.filter(item => {
     const key = keyOf(item);
     return !removed.has(key) && !place.has(key);
-  }).map(item => combineItem(item, localByKey.get(keyOf(item))));
+  }).map(item => combineItem(baseByKey.get(keyOf(item)), item, localByKey.get(keyOf(item))));
 
   // Put each one after the nearest title above it on this device, skipping
   // titles the cloud moved: following one of those would drag this along.
@@ -99,7 +108,7 @@ export function mergeLists(baseList, localList, remoteList, removedIds, remoteRe
     const key = keyOf(item);
     if (place.has(key)) {
       const at = anchor === null ? 0 : result.findIndex(r => keyOf(r) === anchor) + 1;
-      result.splice(at, 0, combineItem(remoteByKey.get(key), item));
+      result.splice(at, 0, combineItem(baseByKey.get(key), remoteByKey.get(key), item));
       inResult.add(key);
       anchor = key;
     } else if (inResult.has(key) && !movedRemote.has(key)) {
@@ -123,10 +132,13 @@ export function mergeProfiles(base, local, remote, removed) {
     merged[name] = mergeLists(base && remote ? base[name] || [] : null,
       local[name], cloud[name], removed && removed[name], cloud.removed && cloud.removed[name]);
   });
-  // Ranking a title takes it off the watchlist, whichever device did which.
+  // Ranking a title takes it off the watchlist, whichever device did which. One
+  // the cloud already has on both lists is left alone: nobody removed it.
   [["movies", "watchlist"], ["tvShows", "tvWatchlist"]].forEach(([ranked, watch]) => {
     const rankedKeys = new Set(merged[ranked].map(keyOf));
-    merged[watch] = merged[watch].filter(item => !rankedKeys.has(keyOf(item)));
+    const cloudRanked = new Set((cloud[ranked] || []).map(keyOf));
+    const both = new Set((cloud[watch] || []).map(keyOf).filter(key => cloudRanked.has(key)));
+    merged[watch] = merged[watch].filter(item => !rankedKeys.has(keyOf(item)) || both.has(keyOf(item)));
   });
   LISTS.forEach(name => {
     const present = new Set(merged[name].map(keyOf));

@@ -1,0 +1,35 @@
+// Step 1, before the new site: adds backups, changes nothing else. Published 2026-11-30.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.uid == 'lF7taXh4NETa3h2UPZI6SGnWWcj2';
+    }
+
+    match /profiles/{uid} {
+      allow read: if true;
+      allow create, update: if request.auth != null
+        && (request.auth.uid == uid || isAdmin());
+      allow delete: if isAdmin();
+
+      // Copies of a profile. Only the owner can see them, and none can be changed.
+      match /backups/{label} {
+        allow read, create, delete: if request.auth != null
+          && request.auth.uid == uid;
+        allow update: if false;
+      }
+    }
+
+    match /activity/{doc} {
+      allow read: if true;
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
