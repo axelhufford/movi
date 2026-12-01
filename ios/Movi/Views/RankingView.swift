@@ -28,10 +28,10 @@ struct RankingView: View {
                 }
             }
             .overlay { if ranked.isEmpty && store.loadError == nil { empty } }
-            .rankedNotice()
+            .noticeBar()
         }
         .alert("Remove \(removing?.title ?? "")?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, presenting: removing) { title in
-            Button("Remove", role: .destructive) { withAnimation { store.remove(title.id, from: kind) } }
+            Button("Remove", role: .destructive) { withAnimation { store.remove(title.id, from: kind.ranked) } }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("It leaves your rankings. You can rank it again later.")

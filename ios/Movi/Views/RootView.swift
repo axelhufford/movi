@@ -1,26 +1,32 @@
 import MoviCore
 import SwiftUI
 
-/// Two tabs, for movies or for TV shows: titles to choose from, and your ranking.
+/// Three tabs, for movies or for TV shows: titles to choose from, your ranking, and
+/// what you want to watch.
 struct RootView: View {
-    private enum Screen { case browse, ranking }
+    private enum Screen { case browse, ranking, watchlist }
 
     @State private var screen = Screen.browse
     @State private var ranker: Ranker
     @State private var movies = BrowseModel(kind: .movies)
     @State private var tv = BrowseModel(kind: .tv)
 
+    private var model: BrowseModel { ranker.kind == .movies ? movies : tv }
+
     init(store: LibraryStore) { _ranker = State(initialValue: Ranker(store: store)) }
 
     var body: some View {
         TabView(selection: $screen) {
             Tab(ranker.kind.rawValue, systemImage: ranker.kind == .movies ? "film" : "tv", value: Screen.browse) {
-                BrowseView(model: ranker.kind == .movies ? movies : tv)
+                BrowseView(model: model)
                     // Each kind keeps its own scroll position and open list.
                     .id(ranker.kind)
             }
             Tab("My Ranking", systemImage: "list.number", value: Screen.ranking) {
                 RankingView { screen = .browse }
+            }
+            Tab("Watchlist", systemImage: "bookmark", value: Screen.watchlist) {
+                WatchlistView(model: model) { screen = .browse }.id(ranker.kind)
             }
         }
         .environment(ranker)
@@ -28,7 +34,10 @@ struct RootView: View {
         // Load the catalog before the first search needs it.
         .task { await Catalog.warmUp() }
         .fullScreenCover(item: $ranker.matchup) { matchup in
-            MatchupView(session: matchup.session, theme: .of(matchup.kind)) { title, index in
+            let title = matchup.session.newTitle
+            let canWait = !ranker.isRanked(title) && !ranker.isOnWatchlist(title)
+            MatchupView(session: matchup.session, theme: .of(matchup.kind),
+                        onWatchLater: canWait ? { ranker.watchLater(title, in: matchup.kind) } : nil) { title, index in
                 ranker.finish(title, at: index, in: matchup.kind)
             }
         }
@@ -44,8 +53,8 @@ extension View {
     /// What both tabs share: the account button and the movies or TV switch.
     func mainToolbar() -> some View { modifier(MainToolbar()) }
 
-    /// Says what was just ranked, above the tab bar.
-    func rankedNotice() -> some View { modifier(RankedNotice()) }
+    /// Says what was just done, above the tab bar.
+    func noticeBar() -> some View { modifier(NoticeBar()) }
 }
 
 private struct MainToolbar: ViewModifier {
@@ -84,7 +93,7 @@ private struct MainToolbar: ViewModifier {
     }
 }
 
-private struct RankedNotice: ViewModifier {
+private struct NoticeBar: ViewModifier {
     @Environment(Ranker.self) private var ranker
 
     func body(content: Content) -> some View {

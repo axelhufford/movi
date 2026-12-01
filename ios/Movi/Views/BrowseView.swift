@@ -16,14 +16,14 @@ struct BrowseView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if query.isEmpty { shelves } else { SearchResults(query: query, model: model) }
+                if query.isEmpty { shelves } else { SearchResults(query: query, model: model, purpose: .rank) }
             }
             .navigationTitle(model.kind.rawValue)
             .mainToolbar()
             .searchable(text: $query, isPresented: $isSearching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search for a \(model.kind.noun) to rank")
             .autocorrectionDisabled()
             .navigationDestination(for: BrowseList.self) { BrowseGrid(list: $0, model: model) }
-            .rankedNotice()
+            .noticeBar()
         }
         .task(id: BrowseList.favorites(ranked)) { await model.load(ranked: ranked) }
         .onChange(of: ranker.finished) {
@@ -105,11 +105,11 @@ private struct BrowseGrid: View {
         .foregroundStyle(theme.text)
         .navigationTitle(list.name)
         .navigationBarTitleDisplayMode(.inline)
-        .rankedNotice()
+        .noticeBar()
     }
 }
 
-/// A poster to tap to rank.
+/// A poster to tap to rank, with a bookmark for the watchlist.
 private struct PosterCard: View {
     let title: Title
     let kind: MediaKind
@@ -118,16 +118,10 @@ private struct PosterCard: View {
 
     var body: some View {
         let theme = Theme.of(kind)
-        let isOnWatchlist = store.library[keyPath: kind.watchlist.titles].contains { $0.id == title.id }
+        let isOnWatchlist = store.watchlist(kind).contains { $0.id == title.id }
         Button { ranker.start(title) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Poster(title: title)
-                    .overlay(alignment: .topTrailing) {
-                        if isOnWatchlist {
-                            Image(systemName: "bookmark.fill").font(.caption).foregroundStyle(.white)
-                                .padding(6).background(.black.opacity(0.6), in: .circle).padding(6)
-                        }
-                    }
                 // Room for two lines, so titles in a row line up, with the year right below.
                 ZStack(alignment: .topLeading) {
                     VStack(alignment: .leading, spacing: 4) { name("0\n0"); year("0") }.hidden()
@@ -145,42 +139,21 @@ private struct PosterCard: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("Rank \(title.title), \(title.year)\(isOnWatchlist ? ", on your watchlist" : "")")
         .accessibilityAction { ranker.start(title) }
+        .accessibilityAction(named: isOnWatchlist ? "Remove from watchlist" : "Add to watchlist") { ranker.toggleWatchlist(title) }
+        .overlay(alignment: .topTrailing) {
+            Button { ranker.toggleWatchlist(title) } label: {
+                Image(systemName: isOnWatchlist ? "bookmark.fill" : "bookmark")
+                    .font(.footnote.bold()).foregroundStyle(isOnWatchlist ? .yellow : .white)
+                    .frame(width: 28, height: 28).background(.black.opacity(0.55), in: .circle)
+                    .padding(6)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .accessibilityHidden(true) // the card's own action does this
+        }
     }
 
     private func name(_ text: String) -> Text { Text(text).font(.system(.caption, design: .serif, weight: .semibold)) }
     private func year(_ text: String) -> Text { Text(text).font(.caption2) }
-}
-
-/// The titles in the app at once, then any others TMDB has.
-private struct SearchResults: View {
-    let query: String
-    let model: BrowseModel
-    @Environment(LibraryStore.self) private var store
-    @Environment(Ranker.self) private var ranker
-    @State private var online: (query: String, titles: [Title]) = ("", [])
-
-    var body: some View {
-        let theme = Theme.of(model.kind)
-        let text = query.trimmingCharacters(in: .whitespaces)
-        let found = BrowseList.mixed([Catalog.search(query, in: model.kind) + (online.query == text ? online.titles : [])])
-        let ranked = Set(store.ranked(model.kind).map(\.id))
-        List(found) { title in
-            Button { ranker.start(title) } label: {
-                HStack(spacing: 12) {
-                    TitleRow(title: title, theme: theme)
-                    Text(ranked.contains(title.id) ? "Re-rank" : "Rank").font(.subheadline.bold()).foregroundStyle(theme.accentText)
-                }
-            }
-            .listRowBackground(theme.surface)
-        }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .overlay { if found.isEmpty && online.query == text && text.count >= 2 { ContentUnavailableView.search(text: text) } }
-        .task(id: text) {
-            // Waits for a pause in typing.
-            guard text.count >= 2, (try? await Task.sleep(for: .milliseconds(350))) != nil else { return }
-            let titles = await model.search(text)
-            if !Task.isCancelled { online = (text, titles) }
-        }
-    }
 }

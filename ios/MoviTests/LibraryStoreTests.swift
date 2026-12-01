@@ -19,9 +19,9 @@ struct LibraryStoreTests {
         #expect(reopened.ranked(.tv).map(\.id) == [3])
     }
 
-    private func savedRemovals() throws -> [String] {
+    private func savedRemovals(_ list: KeyPath<Library.Removals, [TitleID]> = \.movies) throws -> [String] {
         struct File: Decodable { struct Sync: Decodable { let removed: Library.Removals }; let sync: Sync }
-        return try JSONDecoder().decode(File.self, from: Data(contentsOf: file)).sync.removed.movies.map(\.description)
+        return try JSONDecoder().decode(File.self, from: Data(contentsOf: file)).sync.removed[keyPath: list].map(\.description)
     }
 
     @Test func theFirstVersionsFileStillOpens() throws {
@@ -39,6 +39,62 @@ struct LibraryStoreTests {
         let store = LibraryStore(file: file)
         store.place(title(5), at: 0, in: .movies)
         #expect(store.library.watchlist.map(\.id) == [6])
+    }
+
+    @Test func theWatchlistKeepsTitlesUntilRankedOrRemoved() throws {
+        let store = LibraryStore(file: file)
+        store.place(title(1), at: 0, in: .movies)
+        #expect(store.addToWatchlist(title(5), in: .movies))
+        #expect(store.addToWatchlist(title(6), in: .movies))
+        #expect(store.addToWatchlist(title(6), in: .tv)) // a show with the same number
+        // Already there, or already ranked.
+        #expect(!store.addToWatchlist(title(5), in: .movies))
+        #expect(!store.addToWatchlist(title(1), in: .movies))
+        #expect(store.watchlist(.movies).map(\.id) == [5, 6])
+
+        store.remove(5, from: .watchlist)
+        store.remove(1, from: .watchlist) // isn't on it
+        let reopened = LibraryStore(file: file)
+        #expect(reopened.watchlist(.movies).map(\.id) == [6])
+        #expect(reopened.watchlist(.tv).map(\.id) == [6])
+        #expect(reopened.ranked(.movies).map(\.id) == [1])
+        #expect(try savedRemovals(\.watchlist) == ["5"])
+
+        // Ranking takes it off its own watchlist only.
+        reopened.place(title(6), at: 0, in: .movies)
+        #expect(reopened.watchlist(.movies).isEmpty)
+        #expect(reopened.watchlist(.tv).map(\.id) == [6])
+
+        // Taken off and put back: it stays.
+        reopened.addToWatchlist(title(5), in: .movies)
+        #expect(LibraryStore(file: file).watchlist(.movies).map(\.id) == [5])
+    }
+
+    @Test func rankingFromTheWatchlistIsUndoneByCancelling() {
+        let store = LibraryStore(file: file), ranker = Ranker(store: store)
+        store.place(title(1), at: 0, in: .movies)
+        store.addToWatchlist(title(5), in: .movies)
+        ranker.start(title(5))
+        #expect(ranker.matchup?.session.newTitle.id == 5)
+        ranker.matchup = nil
+        #expect(store.watchlist(.movies).map(\.id) == [5])
+        ranker.start(title(5))
+        ranker.finish(title(5), at: 1, in: .movies)
+        #expect(store.watchlist(.movies).isEmpty)
+        #expect(store.ranked(.movies).map(\.id) == [1, 5])
+    }
+
+    @Test func aMatchupCanBecomeAWatchlistEntry() {
+        let store = LibraryStore(file: file), ranker = Ranker(store: store)
+        store.place(title(1), at: 0, in: .tv)
+        ranker.kind = .tv
+        ranker.start(title(7))
+        ranker.watchLater(title(7), in: .tv)
+        #expect(ranker.matchup == nil)
+        #expect(store.watchlist(.tv).map(\.id) == [7])
+        #expect(store.ranked(.tv).map(\.id) == [1])
+        ranker.toggleWatchlist(title(7))
+        #expect(store.watchlist(.tv).isEmpty)
     }
 
     @Test func onlyRemovingRecordsARemoval() throws {

@@ -1,0 +1,56 @@
+import MoviCore
+import SwiftUI
+
+/// The titles in the app at once, then any others TMDB has.
+struct SearchResults: View {
+    enum Purpose { case rank, watchlist }
+
+    let query: String
+    let model: BrowseModel
+    let purpose: Purpose
+    @Environment(LibraryStore.self) private var store
+    @Environment(Ranker.self) private var ranker
+    @State private var online: (query: String, titles: [Title]) = ("", [])
+
+    var body: some View {
+        let theme = Theme.of(model.kind)
+        let text = query.trimmingCharacters(in: .whitespaces)
+        let found = BrowseList.mixed([Catalog.search(query, in: model.kind) + (online.query == text ? online.titles : [])])
+        let ranked = Set(store.ranked(model.kind).map(\.id)), waiting = Set(store.watchlist(model.kind).map(\.id))
+        List(found) { title in
+            let isRanked = ranked.contains(title.id), isWaiting = waiting.contains(title.id)
+            Button {
+                if purpose == .rank { ranker.start(title) } else if !isRanked && !isWaiting { ranker.toggleWatchlist(title) }
+            } label: {
+                HStack(spacing: 12) {
+                    TitleRow(title: title, theme: theme)
+                    Text(label(isRanked: isRanked, isWaiting: isWaiting)).font(.subheadline.bold())
+                        .foregroundStyle(purpose == .watchlist && (isRanked || isWaiting) ? theme.muted : theme.accentText)
+                }
+            }
+            .swipeActions(allowsFullSwipe: false) {
+                if purpose == .rank && !isRanked {
+                    Button(isWaiting ? "Remove" : "Watchlist", systemImage: isWaiting ? "bookmark.slash" : "bookmark") { ranker.toggleWatchlist(title) }
+                        .tint(theme.accent)
+                }
+            }
+            .listRowBackground(theme.surface)
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .overlay { if found.isEmpty && online.query == text && text.count >= 2 { ContentUnavailableView.search(text: text) } }
+        .task(id: text) {
+            // Waits for a pause in typing.
+            guard text.count >= 2, (try? await Task.sleep(for: .milliseconds(350))) != nil else { return }
+            let titles = await model.search(text)
+            if !Task.isCancelled { online = (text, titles) }
+        }
+    }
+
+    private func label(isRanked: Bool, isWaiting: Bool) -> String {
+        switch purpose {
+        case .rank: isRanked ? "Re-rank" : "Rank"
+        case .watchlist: isRanked ? "Ranked" : isWaiting ? "Added" : "Add"
+        }
+    }
+}
