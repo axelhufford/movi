@@ -1,0 +1,63 @@
+import Foundation
+import MoviCore
+import Testing
+@testable import Movi
+
+@MainActor
+struct LibraryStoreTests {
+    let file = URL.temporaryDirectory.appending(path: UUID().uuidString + ".json")
+
+    private func title(_ id: Int) -> Title { Title(id: .tmdb(id), title: "T\(id)") }
+
+    @Test func rankingsSurviveARestart() {
+        let store = LibraryStore(file: file)
+        store.place(title(1), at: 0, in: .movies)
+        store.place(title(2), at: 0, in: .movies)
+        store.place(title(3), at: 0, in: .tv)
+        let reopened = LibraryStore(file: file)
+        #expect(reopened.ranked(.movies).map(\.id) == [2, 1])
+        #expect(reopened.ranked(.tv).map(\.id) == [3])
+    }
+
+    @Test func onlyRemovingRecordsARemoval() {
+        let store = LibraryStore(file: file)
+        for id in 1...3 { store.place(title(id), at: 0, in: .movies) }
+        store.place(title(1), at: 0, in: .movies) // re-rank
+        store.move(from: [0], to: 3, in: .movies)
+        #expect(store.library.removed.movies.isEmpty)
+        #expect(store.ranked(.movies).map(\.id) == [3, 2, 1])
+        store.remove(2, from: .movies)
+        #expect(store.library.removed.movies == [2])
+        store.place(title(2), at: 0, in: .movies)
+        #expect(store.library.removed.movies.isEmpty)
+    }
+
+    @Test func aDamagedFileIsNeverOverwritten() throws {
+        let damaged = Data("not json".utf8)
+        try damaged.write(to: file)
+        let store = LibraryStore(file: file)
+        #expect(store.loadError != nil)
+        store.place(title(1), at: 0, in: .movies)
+        #expect(try Data(contentsOf: file) == damaged)
+    }
+
+    @Test func movingMatchesTheSystemList() {
+        for from in 0..<5 {
+            for to in 0...5 {
+                let store = LibraryStore(file: URL.temporaryDirectory.appending(path: UUID().uuidString))
+                for id in (0..<5).reversed() { store.place(title(id), at: 0, in: .movies) }
+                var expected = Array(0..<5)
+                let item = expected.remove(at: from)
+                expected.insert(item, at: to > from ? to - 1 : to)
+                store.move(from: [from], to: to, in: .movies)
+                #expect(store.ranked(.movies).map(\.id) == expected.map(TitleID.tmdb))
+            }
+        }
+    }
+
+    @Test func theBundledCatalogLoads() {
+        #expect(Catalog.movies.count > 5000)
+        #expect(Catalog.tv.count > 2000)
+        #expect(Catalog.search("finding nemo", in: .movies).first?.id == 12)
+    }
+}

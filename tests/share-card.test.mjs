@@ -20,5 +20,5 @@ test("every poster the card loads asks for permission and uses a card size", () 
 });
 
 test("app.js is built from the current source", () => {
-  assert.match(readFileSync(new URL("../app.js", import.meta.url), "utf8"), /const CARD_IMG = "https:\/\/image\.tmdb\.org\/t\/p\/w780"/);
+  assert.match(readFileSync(new URL("../app.js", import.meta.url), "utf8"), /(?:const|var) CARD_IMG = "https:\/\/image\.tmdb\.org\/t\/p\/w780"/);
 });

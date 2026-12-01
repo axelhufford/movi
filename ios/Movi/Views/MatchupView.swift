@@ -1,0 +1,97 @@
+import MoviCore
+import SwiftUI
+
+struct MatchupView: View {
+    @State var session: RankingSession
+    let theme: Theme
+    let onDone: (Title, Int) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var picked: TitleID?
+    @State private var choices = 0
+
+    var body: some View {
+        VStack(spacing: 20) {
+            HStack {
+                Button("Cancel") { dismiss() }
+                Spacer()
+                Text("Matchup \(min(session.step + 1, max(session.maxSteps, 1))) of \(max(session.maxSteps, 1))")
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(theme.muted)
+            }
+            filmStrip
+            // Scrolls only when large text makes the cards too tall to fit.
+            ScrollView {
+                VStack(spacing: 20) {
+                    Text("Which do you prefer?")
+                        .font(.system(.title, design: .serif, weight: .bold)).multilineTextAlignment(.center)
+                    if let opponent = session.opponent {
+                        HStack(alignment: .top, spacing: 16) {
+                            card(session.newTitle, score: nil, preferNew: true)
+                            card(opponent, score: session.opponentIndex.map { score(index: $0, total: session.list.count) }, preferNew: false)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .id(session.step)
+                        .transition(reduceMotion ? .opacity : .push(from: .trailing))
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            Button("Can't decide", systemImage: "dice") { choose(Bool.random()) }
+                .buttonStyle(.bordered)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.background)
+        .foregroundStyle(theme.text)
+        .tint(theme.accent)
+        .sensoryFeedback(.impact(weight: .medium), trigger: choices)
+        .interactiveDismissDisabled()
+    }
+
+    private var filmStrip: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<max(session.maxSteps, 1), id: \.self) { cell in
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(cell < session.step ? theme.accent : theme.muted.opacity(0.25))
+                    .frame(height: 8)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func card(_ title: Title, score: Double?, preferNew: Bool) -> some View {
+        Button { choose(preferNew) } label: {
+            VStack(spacing: 8) {
+                Poster(title: title, size: "w500")
+                Text(title.title).font(.system(.headline, design: .serif)).multilineTextAlignment(.center).lineLimit(3)
+                Text([title.year, title.genre].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(theme.muted).multilineTextAlignment(.center)
+                if let score {
+                    Text(score, format: .number.precision(.fractionLength(1))).font(.subheadline.bold()).foregroundStyle(theme.score(score))
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(theme.surface, in: .rect(cornerRadius: 14))
+            .overlay { RoundedRectangle(cornerRadius: 14).stroke(theme.accent, lineWidth: picked == title.id ? 3 : 0) }
+            .opacity(picked == nil || picked == title.id ? 1 : 0.45)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("I prefer \(title.title)")
+    }
+
+    private func choose(_ preferNew: Bool) {
+        guard picked == nil, let opponent = session.opponent else { return }
+        picked = preferNew ? session.newTitle.id : opponent.id
+        choices += 1
+        Task {
+            try? await Task.sleep(for: .milliseconds(220))
+            withAnimation(.snappy) {
+                session.choose(preferNew: preferNew)
+                picked = nil
+            }
+            if let index = session.insertIndex { onDone(session.newTitle, index) }
+        }
+    }
+}

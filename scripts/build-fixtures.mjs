@@ -1,0 +1,133 @@
+// Writes shared/fixtures/*.json from the JS core. The Node tests and the iPhone
+// app's MoviCore tests both replay them, so the two can't drift apart.
+// Run `npm run fixtures` after a deliberate change to src/core, and review the diff.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { getScore } from "../src/core/score.mjs";
+import { createSession, recordChoice } from "../src/core/ranking.mjs";
+import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
+import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
+
+const OUT = new URL("../shared/fixtures/", import.meta.url);
+mkdirSync(OUT, { recursive: true });
+
+// Seeded so the files only change when behaviour does.
+let state = 20261130;
+function rand() {
+  state = (state + 0x6D2B79F5) | 0;
+  let t = Math.imul(state ^ (state >>> 15), 1 | state);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const int = n => Math.floor(rand() * n);
+function shuffled(list) {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) { const j = int(i + 1); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+const GENRES = ["Action", "Comedy", "Drama", "Horror", ""];
+function title(n) {
+  const id = n % 11 === 10 ? "custom_" + n : n;
+  return { id, title: "Title " + n, year: String(1950 + (n % 77)), genre: GENRES[n % 5], poster: n % 4 ? "/p" + n + ".jpg" : null, rating: n % 3 ? (n % 100) / 10 : null };
+}
+const titles = (from, count) => Array.from({ length: count }, (_, i) => title(from + i));
+const ids = list => list.map(m => m.id);
+
+function write(name, cases) {
+  writeFileSync(new URL(name + ".json", OUT), "[\n" + cases.map(c => JSON.stringify(c)).join(",\n") + "\n]\n");
+  console.log(name, cases.length);
+}
+
+const scores = [];
+for (const total of [0, 1, 2, 3, 7, 10, 41, 100, 333, 1000]) {
+  for (let i = 0; i < Math.max(total, 1); i += Math.max(1, Math.floor(total / 40))) scores.push({ index: i, total, score: getScore(i, total) });
+}
+write("score", scores);
+
+const ranking = [];
+for (let n = 0; n < 250; n++) {
+  const list = shuffled(titles(1, n < 20 ? n : int(n % 25 === 0 ? 900 : 120)));
+  const newMovie = title(5000 + int(5));
+  const steps = [], choices = [];
+  let s = createSession(newMovie, list);
+  while (!s.done) {
+    steps.push({ compareId: s.compareMovie.id, step: s.step, maxSteps: s.maxSteps, phase: s.phase });
+    const preferNew = rand() < 0.5;
+    choices.push(preferNew);
+    s = recordChoice(s, preferNew);
+  }
+  ranking.push({ newMovie: { id: newMovie.id, genre: newMovie.genre }, list: list.map(m => ({ id: m.id, genre: m.genre })), choices, steps, insertIndex: s.insertIndex });
+}
+write("ranking", ranking);
+
+const compat = [];
+for (let n = 0; n < 150; n++) {
+  const pick = () => ids(shuffled(titles(1, 60)).slice(0, n < 20 ? int(4) : int(60)));
+  const c = { myMovies: pick(), myTv: pick(), theirMovies: pick(), theirTv: pick() };
+  const list = a => a.map(id => ({ id }));
+  compat.push({ ...c, movies: computeListCompatibility(list(c.myMovies), list(c.theirMovies)),
+    overall: computeCompatibility(list(c.myMovies), list(c.myTv), list(c.theirMovies), list(c.theirTv)) });
+}
+write("compatibility", compat);
+
+// Returns an edited copy plus the ids removed on purpose.
+// Merging only looks at ids and ratings, so leave the rest out of the files.
+const slim = n => { const { id, rating } = title(n); return { id, rating }; };
+const slims = (from, count) => Array.from({ length: count }, (_, i) => slim(from + i));
+let nextId = 10000;
+function edit(list, amount) {
+  const out = [...list], removed = [];
+  for (let k = 0; k < amount; k++) {
+    const op = int(3);
+    if (op === 0 || out.length === 0) out.splice(int(out.length + 1), 0, slim(nextId++));
+    else if (op === 1) { const [m] = out.splice(int(out.length), 1); if (list.some(b => b.id === m.id)) removed.push(m.id); }
+    else { const [m] = out.splice(int(out.length), 1); out.splice(int(out.length + 1), 0, m); }
+  }
+  return { out, removed };
+}
+
+const T = slim;
+const named = [
+  ["phone ranks one while web reorders", [T(1), T(2), T(3), T(4)], [T(1), T(2), T(9), T(3), T(4)], [T(4), T(1), T(2), T(3)], []],
+  ["wiped device restores everything", slims(1, 12), [], slims(1, 12), []],
+  ["wiped device that also lost its base", null, [], slims(1, 12), []],
+  ["partly lost device restores the rest", slims(1, 12), slims(1, 3), slims(1, 12), []],
+  ["clear all on purpose", slims(1, 12), [], slims(1, 12), ids(slims(1, 12))],
+  ["clear all keeps what the other device added", slims(1, 6), [], [T(50), ...slims(1, 6)], ids(slims(1, 6))],
+  ["removed there stays removed", slims(1, 6), slims(1, 6), slims(1, 4), [], [5, 6]],
+  ["cloud wiped without a removal comes back", slims(1, 12), slims(1, 12), [], []],
+  ["cloud lost some without a removal", slims(1, 6), slims(1, 6), [T(1), T(2), T(6)], []],
+  ["removed there, ranked again here", slims(1, 3), [T(3), T(1), T(2)], slims(1, 2), [], [3]],
+  ["cloud re-added after an old removal", slims(1, 3), slims(1, 3), slims(1, 3), [], [3]],
+  ["removed here, moved there", slims(1, 4), [T(1), T(2), T(3)], [T(4), T(1), T(2), T(3)], [4]],
+  ["removed then ranked again", slims(1, 4), [T(4), T(1), T(2), T(3)], slims(1, 4), [4]],
+  ["first sign-in merges local into cloud", null, [T(1), T(20), T(2), T(21)], [T(2), T(1), T(3)], []],
+  ["first sign-in with empty cloud", null, slims(1, 8), [], []],
+  ["both added the same title", slims(1, 3), [T(7), ...slims(1, 3)], [...slims(1, 3), T(7)], []],
+  ["rating only this device has", [{ id: 1, rating: null }], [{ id: 1, rating: 7.5 }], [{ id: 1, rating: null }], []],
+  ["cloud rating wins", [{ id: 1, rating: 6 }], [{ id: 1, rating: 7.5 }], [{ id: 1, rating: 8 }], []],
+  ["duplicate ids in the cloud", slims(1, 3), slims(1, 3), [T(1), T(2), T(2), T(3)], []],
+];
+const merge = named.map(([name, base, local, remote, removed, remoteRemoved = []]) => ({ name, base, local, remote, removed, remoteRemoved }));
+for (let n = 0; n < 250; n++) {
+  const base = shuffled(slims(1, int(30)));
+  const l = edit(base, int(8)), r = edit(base, int(8));
+  merge.push({ name: "random " + n, base: n % 10 === 0 ? null : base, local: l.out, remote: r.out, removed: n % 10 === 0 ? [] : l.removed, remoteRemoved: n % 4 === 0 ? [] : r.removed });
+}
+write("merge", merge.map(c => ({ ...c, expected: mergeLists(c.base, c.local, c.remote, c.removed, c.remoteRemoved) })));
+
+const P = (movies, watchlist, isPrivate) => ({ movies, tvShows: [], watchlist, tvWatchlist: [], isPrivate });
+const profiles = [
+  ["ranked here, watchlisted there", P([T(1)], [], false), P([T(1), T(2)], [], false), P([T(1)], [T(2), T(3)], false), {}],
+  ["no cloud profile uploads everything", null, P(slims(1, 5), [T(8)], true), null, {}],
+  ["cloud profile missing but this device has a base", P(slims(1, 5), [], false), P(slims(1, 5), [T(8)], true), null, {}],
+  ["privacy turned on here", P([], [], false), P([], [], true), P([], [], false), {}],
+  ["privacy turned on there", P([], [], false), P([], [], false), P([], [], true), {}],
+  ["first sign-in takes cloud privacy", null, P([], [], false), P([], [], true), {}],
+  ["wiped device keeps all lists", P(slims(1, 9), slims(20, 6), false), P([], [], false), P(slims(1, 9), slims(20, 6), false), {}],
+  ["wiped cloud comes back from this device", P(titles(1, 9), [], false), P(titles(1, 9), [], false), P([], [], false), {}],
+  ["removal recorded in the cloud", P(titles(1, 5), [], false), P(titles(1, 5), [], false), { ...P(titles(1, 4), [], false), removed: { movies: ["5"] } }, {}],
+  ["adding back clears the record", P(titles(1, 4), [], false), P(titles(1, 5), [], false), { ...P(titles(1, 4), [], false), removed: { movies: ["5"] } }, {}],
+  ["watchlist emptied on purpose", P([], slims(20, 6), false), P([], [], false), P([], slims(20, 6), false), { watchlist: ids(slims(20, 6)) }],
+];
+write("profiles", profiles.map(([name, base, local, remote, removed]) => ({ name, base, local, remote, removed, expected: mergeProfiles(base, local, remote, removed) })));
