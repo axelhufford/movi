@@ -29,6 +29,7 @@ struct AccountView: View {
                 } else {
                     signedOut
                 }
+                Section { NavigationLink("About Movi") { AboutView() } }
             }
             .navigationTitle("Account")
             .navigationBarTitleDisplayMode(.inline)

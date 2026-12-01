@@ -32,6 +32,7 @@ targets:
         OTHER_LDFLAGS: -ObjC
         INFOPLIST_FILE: Support/Info.plist
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: "" # until there is an icon
         INFOPLIST_KEY_CFBundleDisplayName: Movi
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
   MoviTests:

@@ -47,8 +47,7 @@ struct BrowseView: View {
                         shelf(list, titles)
                     }
                 }
-                Text("Lists and posters are from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.")
-                    .font(.caption2).foregroundStyle(theme.muted).padding(.horizontal)
+                TMDBCredit().foregroundStyle(theme.muted).padding(.horizontal)
             }
             .padding(.vertical)
         }
