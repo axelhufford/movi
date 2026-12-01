@@ -1,0 +1,6 @@
+# Search engines, AI crawlers and other agents are welcome.
+User-agent: *
+Allow: /
+
+# A plain-text summary of Movi for language models: https://movirank.com/llms.txt
+Sitemap: https://movirank.com/sitemap.xml

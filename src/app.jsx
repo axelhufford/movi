@@ -23,11 +23,13 @@
     // ─── Process Movie Database ─────────────────────────────────
     const TMDB_IMG = "https://image.tmdb.org/t/p/w200";
     const TMDB_IMG_LG = "https://image.tmdb.org/t/p/w300";
-    // Share-card sizes are deliberately distinct from the ones <Poster> requests.
-    // Those are fetched without crossOrigin; reusing an identical URL could hit the
-    // non-CORS cache entry and taint the canvas at toBlob() time.
     const TMDB_IMG_XL = "https://image.tmdb.org/t/p/w500";
-    const TMDB_IMG_MD = "https://image.tmdb.org/t/p/w342";
+    // Share-card sizes must not be used anywhere else. <Poster> fetches without
+    // crossOrigin, and TMDB sends its CORS header only to requests that ask; a card that
+    // reuses one of those URLs gets the cached copy without it and loses the poster.
+    // tests/share-card.test.mjs checks this.
+    const CARD_IMG = "https://image.tmdb.org/t/p/w780";
+    const CARD_IMG_NEIGHBOR = "https://image.tmdb.org/t/p/w342";
     const TMDB_API_KEY = (typeof TMDB_API_KEY_CONFIG !== "undefined" && TMDB_API_KEY_CONFIG)
       ? TMDB_API_KEY_CONFIG : "39a17d2f20e6ebc19af8eadbf015f5ab";
     const TMDB_SEARCH_URL = "https://api.themoviedb.org/3/search/movie";
@@ -465,9 +467,9 @@
       } catch (e) { /* fall back to system fonts rather than block the card */ }
 
       var loads = [
-        loadImageCORS(opts.movie.poster ? TMDB_IMG_XL + opts.movie.poster : null),
-        loadImageCORS(opts.above && opts.above.poster ? TMDB_IMG_MD + opts.above.poster : null),
-        loadImageCORS(opts.below && opts.below.poster ? TMDB_IMG_MD + opts.below.poster : null),
+        loadImageCORS(opts.movie.poster ? CARD_IMG + opts.movie.poster : null),
+        loadImageCORS(opts.above && opts.above.poster ? CARD_IMG_NEIGHBOR + opts.above.poster : null),
+        loadImageCORS(opts.below && opts.below.poster ? CARD_IMG_NEIGHBOR + opts.below.poster : null),
       ];
       var imgs = await Promise.all(loads);
       var heroImg = imgs[0], aboveImg = imgs[1], belowImg = imgs[2];
@@ -4409,7 +4411,7 @@
           showToast("Sign in to share your rankings!");
           return;
         }
-        let url = window.location.origin + window.location.pathname + "?u=" + user.uid;
+        let url = SHARE_SITE_URL + "/?u=" + user.uid;
         if (isTV) url += "&type=tv";
         navigator.clipboard.writeText(url).then(() => {
           showToast("Share link copied to clipboard!");
@@ -4710,7 +4712,8 @@
                   <div className="logo-frame active"><span className="sprocket sprocket-top"></span><span className="frame-num">1</span><span className="sprocket sprocket-bot"></span></div>
                   <div className="logo-frame"><span className="sprocket sprocket-top"></span><span className="frame-num">2</span><span className="sprocket sprocket-bot"></span></div>
                 </div>
-                <div className="logo-wordmark">Movi</div>
+                {/* A title page has its own heading, the title. */}
+                {titleRoute ? <div className="logo-wordmark">Movi</div> : <h1 className="logo-wordmark">Movi</h1>}
                 <div className="logo-tv-sub">Television</div>
             <p>Every {isTV ? "TV show" : "movie"} ranked, one matchup at a time.</p>
           </div>

@@ -2,9 +2,9 @@
   "name": "movi",
   "private": true,
   "scripts": {
-    "test": "node --test test/*.test.mjs",
-    "fixtures": "node scripts/build-fixtures.mjs",
-    "build": "esbuild src/app.jsx --outfile=app.js --bundle --format=iife --jsx=transform --target=es2020 --sourcemap"
+    "build": "esbuild src/app.jsx --outfile=app.js --bundle --format=iife --jsx=transform --target=es2020 --sourcemap && node scripts/stamp.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "fixtures": "node scripts/build-fixtures.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.1"

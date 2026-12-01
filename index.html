@@ -9,17 +9,22 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;0,9..144,700;0,9..144,800;1,9..144,500;1,9..144,700&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <title>Movi</title>
-  <meta name="description" content="Every movie ranked, one matchup at a time." />
+  <title>Movi: rank every movie and TV show you’ve seen</title>
+  <meta name="description" content="Rank every movie and TV show you’ve seen, one matchup at a time. Compare lists with friends, import from Letterboxd, and share your top picks. Free." />
+  <link rel="canonical" href="https://movirank.com/" />
+  <link rel="alternate" type="text/markdown" href="/llms.txt" title="Movi, as plain text for AI agents" />
   <meta property="og:title" content="Movi" />
   <meta property="og:description" content="Every movie ranked, one matchup at a time." />
   <meta property="og:image" content="https://movirank.com/og-image.png?v=3" />
   <meta property="og:url" content="https://movirank.com/" />
   <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Movi" />
+  <meta property="og:image:alt" content="Movi: every movie ranked, one matchup at a time" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Movi" />
   <meta name="twitter:description" content="Every movie ranked, one matchup at a time." />
   <meta name="twitter:image" content="https://movirank.com/og-image.png?v=3" />
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "@id": "https://movirank.com/#website", "name": "Movi", "alternateName": "movirank.com", "url": "https://movirank.com/", "description": "Every movie ranked, one matchup at a time.", "inLanguage": "en-US", "creator": {"@id": "https://axelhufford.com/#person"}}, {"@type": "WebApplication", "@id": "https://movirank.com/#app", "name": "Movi", "url": "https://movirank.com/", "description": "Rank every movie and TV show you’ve seen, one matchup at a time. Compare lists with friends, import from Letterboxd, and share your top picks. Free.", "applicationCategory": "EntertainmentApplication", "operatingSystem": "Any", "browserRequirements": "Requires JavaScript", "isAccessibleForFree": true, "image": "https://movirank.com/og-image.png", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "featureList": ["Rank movies and TV shows by head-to-head matchups", "Scores out of 10", "Watchlists", "Letterboxd import", "Compare rankings with other people", "Share cards"], "creator": {"@type": "Person", "@id": "https://axelhufford.com/#person", "name": "Axel Hufford", "url": "https://axelhufford.com/"}}]}</script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -156,10 +161,17 @@
 
     #root { max-width: 900px; margin: 0 auto; padding: 20px; }
 
+    /* What Movi is, for crawlers and readers without JavaScript. The app replaces it
+       when it starts, and browsers that run scripts never show it. */
+    .static-about { max-width: 640px; margin: 0 auto; padding: 24px 0; line-height: 1.55; }
+    .static-about h1 { margin-bottom: 12px; }
+    .static-about h2 { margin: 24px 0 8px; font-size: 1.15rem; }
+    .static-about p, .static-about li { margin-bottom: 8px; }
+    .static-about ul, .static-about ol { padding-left: 22px; }
+    @media (scripting: enabled) { .static-about { display: none; } }
+
     /* Film Strip Logo */
     .header { text-align: center; padding: 36px 0 20px; position: relative; }
-    .header h1 { font-family: var(--font-display); font-size: 2.2rem; font-weight: 800; letter-spacing: -1px; cursor: pointer; display: none; }
-    .header h1 span { color: var(--accent); }
     .header p {
       color: var(--text-muted); margin-top: 10px;
       font-family: var(--font-display); font-style: italic; font-weight: 500; font-size: 1.05rem;
@@ -1014,7 +1026,6 @@
       .comparison-box { padding: 20px 14px; }
       .comparison-card-title { font-size: 0.95rem; }
       .comparison-title { font-size: 1.5rem; }
-      .header h1 { font-size: 1.6rem; }
       .rec-card { width: 95px; }
       .rec-card img, .rec-card .poster-placeholder { width: 95px; height: 142px; }
       .expanded-cat-overlay { padding: 20px 8px; }
@@ -1541,7 +1552,28 @@
   </style>
 </head>
 <body>
-  <div id="root"></div>
+  <div id="root">
+    <main class="static-about">
+      <h1>Movi: every movie ranked, one matchup at a time</h1>
+      <p>Movi is a free web app for ranking every movie and TV show you’ve seen. Instead of giving stars, you choose between two titles at a time, and each choice places a title on your list. Your rankings become scores out of 10.</p>
+      <h2>How it works</h2>
+      <ol>
+        <li>Search for a movie or show you’ve seen.</li>
+        <li>Pick which you prefer in a few head-to-head matchups.</li>
+        <li>Movi puts it in its place on your list, which you can filter by genre or reorder by hand.</li>
+      </ol>
+      <h2>What you can do</h2>
+      <ul>
+        <li>Keep separate rankings for movies and TV shows.</li>
+        <li>Save titles you want to see to a watchlist.</li>
+        <li>Import your ratings from Letterboxd.</li>
+        <li>See how your taste compares with other people’s, or keep your rankings private.</li>
+        <li>Make a card of a ranking to share.</li>
+      </ul>
+      <p>You can start without an account; signing in saves your rankings so you can use them on another device and share them.</p>
+      <p>Movi needs JavaScript to run. Movie and show details come from TMDB; this product uses the TMDB API but is not endorsed or certified by TMDB. Made by <a href="https://axelhufford.com/">Axel Hufford</a>.</p>
+    </main>
+  </div>
 
   <!-- Firebase SDK (compat version for CDN usage) -->
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -1551,11 +1583,11 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-  <script src="movies.js"></script>
-  <script src="tvshows.js"></script>
-  <script src="nyt-lists.js"></script>
-  <script src="firebase-config.js"></script>
+  <script src="/movies.js?v=1cc6c8e535"></script>
+  <script src="/tvshows.js?v=532a44832e"></script>
+  <script src="/nyt-lists.js?v=f06f95b2d8"></script>
+  <script src="/firebase-config.js?v=265ac4fcf9"></script>
 
-  <script src="app.js"></script>
+  <script src="/app.js?v=4603f2e0dc"></script>
 </body>
 </html>

@@ -1,0 +1,31 @@
+# Movi
+
+> Movi (https://movirank.com) is a free web app for ranking every movie and TV show you have seen, one head-to-head matchup at a time. Each choice places a title on your list, and the list becomes scores out of 10. Made by Axel Hufford.
+
+Facts to know before describing it:
+
+- Movies and TV shows are ranked separately.
+- You can start without an account. Signing in, with Google or an email address, saves rankings across devices and lets other people see them.
+- A person can keep their rankings private.
+- Rankings belong to the people who made them. They are opinions, not critics' scores or box-office data.
+- Movie and show details and posters come from TMDB. Movi uses the TMDB API but is not endorsed or certified by TMDB.
+- The app needs JavaScript.
+
+## Features
+
+- Head-to-head matchups to place each title, with scores out of 10
+- Lists filtered by genre and reordered by hand
+- Watchlists for movies and for shows
+- Import from Letterboxd
+- Taste comparison with other people on Movi
+- Share cards for a ranking
+
+## Pages
+
+- [Movi](https://movirank.com/): the app
+- A movie: https://movirank.com/movie/{TMDB movie id}, e.g. https://movirank.com/movie/550
+- A show: https://movirank.com/tv/{TMDB show id}, e.g. https://movirank.com/tv/1396
+
+## About the maker
+
+- [Axel Hufford](https://axelhufford.com/)
