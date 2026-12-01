@@ -1,0 +1,112 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { getScore } from "../src/core/score.mjs";
+import { createSession, recordChoice } from "../src/core/ranking.mjs";
+import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
+import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
+
+const fixture = name => JSON.parse(readFileSync(new URL(`../shared/fixtures/${name}.json`, import.meta.url)));
+const ids = list => list.map(m => m.id);
+const asList = list => list.map(id => ({ id }));
+
+test("scores match the fixtures", () => {
+  for (const c of fixture("score")) assert.equal(getScore(c.index, c.total), c.score);
+});
+
+test("ranking sessions match the fixtures", () => {
+  for (const c of fixture("ranking")) {
+    let s = createSession(c.newMovie, c.list);
+    c.steps.forEach((step, i) => {
+      assert.deepEqual({ compareId: s.compareMovie.id, step: s.step, maxSteps: s.maxSteps, phase: s.phase }, step);
+      s = recordChoice(s, c.choices[i]);
+    });
+    assert.equal(s.done, true);
+    assert.equal(s.insertIndex, c.insertIndex);
+  }
+});
+
+test("compatibility matches the fixtures", () => {
+  for (const c of fixture("compatibility")) {
+    assert.deepEqual(computeListCompatibility(asList(c.myMovies), asList(c.theirMovies)), c.movies);
+    assert.equal(computeCompatibility(asList(c.myMovies), asList(c.myTv), asList(c.theirMovies), asList(c.theirTv)), c.overall);
+  }
+});
+
+test("merges match the fixtures", () => {
+  for (const c of fixture("merge")) assert.deepEqual(mergeLists(c.base, c.local, c.remote, c.removed, c.remoteRemoved), c.expected, c.name);
+  for (const c of fixture("profiles")) assert.deepEqual(mergeProfiles(c.base, c.local, c.remote, c.removed), c.expected, c.name);
+});
+
+// Expected results written by hand, so a wrong merge can't bless itself.
+test("named merges do what their names say", () => {
+  const by = Object.fromEntries(fixture("merge").map(c => [c.name, ids(mergeLists(c.base, c.local, c.remote, c.removed, c.remoteRemoved))]));
+  assert.deepEqual(by["phone ranks one while web reorders"], [4, 1, 2, 9, 3]);
+  assert.deepEqual(by["wiped device restores everything"], [1, 2, 3, 4, 5, 6, 7, 8, 9, "custom_10", 11, 12]);
+  assert.deepEqual(by["wiped device that also lost its base"], by["wiped device restores everything"]);
+  assert.deepEqual(by["partly lost device restores the rest"], by["wiped device restores everything"]);
+  assert.deepEqual(by["clear all on purpose"], []);
+  assert.deepEqual(by["clear all keeps what the other device added"], [50]);
+  assert.deepEqual(by["removed there stays removed"], [1, 2, 3, 4]);
+  assert.deepEqual(by["cloud wiped without a removal comes back"], by["wiped device restores everything"]);
+  assert.deepEqual(by["cloud lost some without a removal"], [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(by["cloud re-added after an old removal"], [1, 2, 3]);
+  assert.deepEqual(by["removed here, moved there"], [1, 2, 3]);
+  assert.deepEqual(by["removed then ranked again"], [4, 1, 2, 3]);
+  assert.deepEqual(by["first sign-in merges local into cloud"], [2, "custom_21", 1, 20, 3]);
+  assert.deepEqual(by["first sign-in with empty cloud"], [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(by["both added the same title"], [7, 1, 2, 3]);
+  assert.deepEqual(by["duplicate ids in the cloud"], [1, 2, 3]);
+});
+
+// ─── Properties over many random edits ──────────────────────
+let seed = 7;
+const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+const int = n => Math.floor(rand() * n);
+let nextId = 1000;
+function edit(list, n) {
+  const out = [...list], removed = new Set();
+  for (let k = 0; k < n; k++) {
+    const op = int(3);
+    if (op === 0 || !out.length) out.splice(int(out.length + 1), 0, { id: nextId++ });
+    else if (op === 1) removed.add(out.splice(int(out.length), 1)[0].id);
+    else { const [m] = out.splice(int(out.length), 1); out.splice(int(out.length + 1), 0, m); }
+  }
+  return { out, removed };
+}
+// Titles missing from a device at random, with no removal recorded.
+const lose = list => list.filter(() => rand() < 0.5);
+
+test("no title is lost unless someone removed it, and none is duplicated", () => {
+  for (let n = 0; n < 5000; n++) {
+    const base = Array.from({ length: int(25) }, (_, i) => ({ id: i + 1 }));
+    const l = edit(base, int(10)), r = edit(base, int(10));
+    const local = n % 3 === 0 ? lose(l.out) : l.out;
+    const useBase = n % 5 === 0 ? null : base;
+    const cloud = n % 7 === 0 ? lose(r.out) : r.out;
+    const merged = ids(mergeLists(useBase, local, cloud, [...l.removed], [...r.removed]));
+    assert.equal(new Set(merged).size, merged.length);
+    const have = new Set(merged);
+    for (const m of cloud) if (!l.removed.has(m.id)) assert.ok(have.has(m.id), "lost a cloud title");
+    for (const m of local) if (!r.removed.has(m.id)) assert.ok(have.has(m.id), "lost a local title");
+    for (const id of l.removed) assert.ok(!have.has(id), "removed title came back");
+  }
+});
+
+test("only one side edited: the merge is that side exactly", () => {
+  for (let n = 0; n < 3000; n++) {
+    const base = Array.from({ length: int(25) }, (_, i) => ({ id: i + 1 }));
+    const e = edit(base, int(10));
+    assert.deepEqual(ids(mergeLists(base, e.out, base, [...e.removed])), ids(e.out));
+    assert.deepEqual(ids(mergeLists(base, base, e.out, [], [...e.removed])), ids(e.out));
+  }
+});
+
+test("merging again changes nothing", () => {
+  for (let n = 0; n < 2000; n++) {
+    const base = Array.from({ length: int(25) }, (_, i) => ({ id: i + 1 }));
+    const l = edit(base, int(10)), r = edit(base, int(10));
+    const once = mergeLists(base, l.out, r.out, [...l.removed]);
+    assert.deepEqual(ids(mergeLists(once, once, once, [])), ids(once));
+  }
+});

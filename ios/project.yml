@@ -1,0 +1,38 @@
+# Generate the Xcode project with: cd ios && xcodegen
+name: Movi
+options:
+  bundleIdPrefix: com.movirank
+  deploymentTarget: { iOS: "18.0" }
+packages:
+  MoviCore: { path: MoviCore }
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Movi:
+    type: application
+    platform: iOS
+    sources: [Movi]
+    dependencies: [{ package: MoviCore }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.movirank.movi
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Movi
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+  MoviTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [MoviTests]
+    dependencies: [{ target: Movi }, { package: MoviCore }]
+    settings:
+      base: { GENERATE_INFOPLIST_FILE: YES }
+schemes:
+  Movi:
+    build: { targets: { Movi: all } }
+    test: { targets: [MoviTests] }
