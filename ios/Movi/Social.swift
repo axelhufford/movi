@@ -70,7 +70,8 @@ final class Social {
             settle()
         } onError: { [weak self] _ in
             guard let self, mine == self.generation else { return }
-            // Listeners end on an error.
+            // That listener has ended; the others haven't.
+            stopWatching?()
             stopWatching = nil
             hasConnections = false
             state = .failed
@@ -187,9 +188,14 @@ final class Social {
             remember(try await backend.people(uids.sorted()), for: mine)
             let asked = uids.sorted().prefix(Self.mostCompared).map { uid in (uid, Task { try await backend.rankings(uid) }) }
             var found: [String: Rankings] = [:]
-            for (uid, answer) in asked { found[uid] = try? await answer.value }
+            var isWhole = true
+            for (uid, answer) in asked {
+                do { found[uid] = try await answer.value } catch { isWhole = false }
+            }
             guard mine == generation, following == uids else { return }
             rankings = found
+            // Asks again next time for any that failed.
+            if !isWhole { rankingsFor = nil }
         } catch {
             if mine == generation { rankingsFor = nil }
         }
@@ -299,7 +305,7 @@ final class Social {
         let mine = generation, known = following.union(requested), hidden = connections.blocked
         let asked = following.sorted().prefix(15).map { friend in (friend, Task { try await backend.follows(of: friend, .following) ?? [] }) }
         var pairs: [(follower: String, followee: String)] = []
-        for (friend, answer) in asked { pairs += (try? await answer.value ?? [])?.map { (friend, $0) } ?? [] }
+        for (friend, answer) in asked { pairs += (try? await answer.value)?.map { (friend, $0) } ?? [] }
         let friends = Array(friendsOfFriends(pairs, me: uid, following: known, hidden: hidden).prefix(24))
         await load(Set(friends.map(\.uid) + friends.flatMap(\.via)))
         let top = CardFields(library).top

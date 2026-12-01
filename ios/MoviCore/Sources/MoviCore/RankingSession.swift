@@ -58,6 +58,19 @@ public struct RankingSession: Sendable {
         advance()
     }
 
+    /// Where it goes in the list as it is now, which may have changed since it began:
+    /// after the nearest title ranked above it that is still there.
+    public func position(in current: [Title]) -> Int? {
+        guard let insertIndex else { return nil }
+        let others = current.map(\.id).filter { $0 != newTitle.id }
+        if others == list.map(\.id) { return insertIndex }
+        var places: [TitleID: Int] = [:]
+        for (index, id) in others.enumerated() where places[id] == nil { places[id] = index }
+        for title in list[..<insertIndex].reversed() { if let place = places[title.id] { return place + 1 } }
+        for title in list[insertIndex...] { if let place = places[title.id] { return place } }
+        return min(insertIndex, others.count)
+    }
+
     private static func steps(_ count: Int) -> Int { Int(log2(Double(count + 1)).rounded(.up)) }
 
     private mutating func advance() {

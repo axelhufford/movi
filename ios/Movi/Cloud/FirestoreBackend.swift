@@ -8,7 +8,9 @@ final class FirestoreBackend: SyncBackend {
     nonisolated struct Identity: Sendable {
         var displayName = "Anonymous"
         var photoURL: String?
-        var hasCard = false
+        /// Nil until it is known, which takes a connection. Until then `displayName` may
+        /// not be the one they chose, so it mustn't be written over that.
+        var hasCard: Bool?
     }
     var identity = Identity()
 
@@ -32,7 +34,7 @@ final class FirestoreBackend: SyncBackend {
     }
 
     func transact(_ uid: String, decide: @escaping @Sendable (CloudProfile?) -> SyncOutcome) async throws -> SyncOutcome {
-        guard identity.hasCard else { return try await Self.run(uid, identity, withCard: false, decide) }
+        guard identity.hasCard != false else { return try await Self.run(uid, identity, withCard: false, decide) }
         do {
             return try await Self.run(uid, identity, withCard: true, decide)
         } catch let error as NSError where error.domain == FirestoreErrorDomain && error.code == FirestoreErrorCode.permissionDenied.rawValue {
@@ -59,8 +61,10 @@ final class FirestoreBackend: SyncBackend {
                     var fields = fields(outcome.merged)
                     fields["rev"] = outcome.rev
                     fields["removed"] = removed(outcome.merged.removed)
-                    fields["displayName"] = identity.displayName
-                    fields["photoURL"] = identity.photoURL ?? NSNull()
+                    if identity.hasCard != nil || outcome.created {
+                        fields["displayName"] = identity.displayName
+                        fields["photoURL"] = identity.photoURL ?? NSNull()
+                    }
                     fields["updatedAt"] = FieldValue.serverTimestamp()
                     transaction.setData(fields, forDocument: profile, merge: true)
                     if let card, card.exists {
@@ -88,8 +92,17 @@ final class FirestoreBackend: SyncBackend {
             fields["savedAt"] = FieldValue.serverTimestamp()
             try await backups.document(label).setData(fields)
         }
-        let labels = try await backups.getDocuments(source: .server).documents.map(\.documentID).sorted()
-        for old in labels.dropLast(Self.keepBackups) { try await backups.document(old).delete() }
+        // Counted rather than fetched: each one is a whole copy of the lists.
+        let extra = try await backups.count.getAggregation(source: .server).count.intValue - Self.keepBackups
+        guard extra > 0 else { return }
+        let oldest = try await backups.order(by: FieldPath.documentID()).limit(to: extra).getDocuments(source: .server)
+        guard let newest = oldest.documents.last else { return }
+        // Another device may have taken some away since the count, and these would then
+        // reach into the ones to keep. Only ones with enough newer than them may go, and
+        // once that is so it stays so.
+        let newer = try await backups.whereField(FieldPath.documentID(), isGreaterThan: newest.documentID).count.getAggregation(source: .server).count.intValue
+        guard newer >= Self.keepBackups else { return }
+        for old in oldest.documents { try await old.reference.delete() }
     }
 
     func post(_ announcement: Announcement, by uid: String, isPrivate: Bool) async throws {

@@ -30,6 +30,27 @@ struct ShareTests {
         #expect(ranker.shareable == nil)
     }
 
+    @Test func theSameWordsAgainAreANewNotice() {
+        let ranker = Ranker(store: store(0))
+        ranker.notice = "Saved"
+        let first = ranker.said
+        ranker.notice = "Saved"
+        #expect(ranker.said == first + 1)
+        ranker.notice = nil
+        #expect(ranker.said == first + 1)
+    }
+
+    @Test func aMatchupLandsRightAfterAnotherDeviceAddsTitles() {
+        let store = store(4), ranker = Ranker(store: store)
+        ranker.start(Title(id: 99, title: "New"), in: .movies)
+        var session = ranker.matchup!.session
+        while let opponent = session.opponent { session.choose(preferNew: opponent.id == 3 || opponent.id == 4) }
+        for id in [50, 51] { store.place(Title(id: .tmdb(id), title: "X"), at: 0, in: .movies) }
+        ranker.finish(session, in: .movies)
+        #expect(store.ranked(.movies).map(\.id) == [51, 50, 1, 2, 99, 3, 4])
+        #expect(ranker.shareable?.rank == 5)
+    }
+
     @Test func onlyRankedTitlesAreShared() {
         let store = store(2), ranker = Ranker(store: store), before = store.library
         ranker.share(Title(id: 2), in: .movies)

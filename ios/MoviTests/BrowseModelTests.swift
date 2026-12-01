@@ -58,6 +58,18 @@ struct BrowseModelTests {
         #expect(await source.count("movie/popular#1") == 2)
     }
 
+    @Test func rankingsThatArriveWhileLoadingStillGetSuggestions() async {
+        let model = BrowseModel(kind: .movies, source: source)
+        let first = Task { await model.load(ranked: []) }
+        await Task.yield()
+        await model.load(ranked: ranked([1, 2, 3]))
+        await first.value
+        #expect(await source.count("movie/1/recommendations") == 1)
+        #expect(model.titles(in: list(model, "Movies You May Like"), without: [])?.isEmpty == false)
+        // Only what was missing is asked for.
+        #expect(await source.count("movie/popular#1") == 1)
+    }
+
     @Test func offlineShowsTheBundledTitlesThenRecovers() async {
         await source.go(down: true)
         let model = BrowseModel(kind: .tv, source: source)

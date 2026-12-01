@@ -76,7 +76,7 @@ struct Avatar: View {
     var size: CGFloat = 40
 
     var body: some View {
-        AsyncImage(url: photo) { $0.resizable().scaledToFill() } placeholder: {
+        Picture(url: photo) {
             Circle().fill(.quaternary).overlay { Text(name.prefix(1)).font(.system(size: size * 0.42, weight: .semibold)) }
         }
         .frame(width: size, height: size)

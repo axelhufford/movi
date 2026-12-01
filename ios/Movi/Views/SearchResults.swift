@@ -10,12 +10,14 @@ struct SearchResults: View {
     let purpose: Purpose
     @Environment(LibraryStore.self) private var store
     @Environment(Ranker.self) private var ranker
+    @State private var bundled: [Title] = []
     @State private var online: (query: String, titles: [Title]) = ("", [])
 
     var body: some View {
         let theme = Theme.of(model.kind)
         let text = query.trimmingCharacters(in: .whitespaces)
-        let found = BrowseList.mixed([Catalog.search(query, in: model.kind) + (online.query == text ? online.titles : [])])
+        // The last results stay up for the moment it takes to find the next.
+        let found = BrowseList.mixed([bundled + (online.query == text ? online.titles : [])])
         let ranked = Set(store.ranked(model.kind).map(\.id)), waiting = Set(store.watchlist(model.kind).map(\.id))
         List(found) { title in
             let isRanked = ranked.contains(title.id), isWaiting = waiting.contains(title.id)
@@ -45,10 +47,13 @@ struct SearchResults: View {
         .scrollContentBackground(.hidden)
         .overlay { if found.isEmpty && online.query == text && text.count >= 2 { ContentUnavailableView.search(text: text) } }
         .task(id: text) {
+            let titles = await Catalog.find(text, in: model.kind)
+            guard !Task.isCancelled else { return }
+            bundled = titles
             // Waits for a pause in typing.
             guard text.count >= 2, (try? await Task.sleep(for: .milliseconds(350))) != nil else { return }
-            let titles = await model.search(text)
-            if !Task.isCancelled { online = (text, titles) }
+            let others = await model.search(text)
+            if !Task.isCancelled { online = (text, others) }
         }
     }
 

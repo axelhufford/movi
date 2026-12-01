@@ -27,7 +27,7 @@ struct MoviApp: App {
     private func save() {
         let time = BackgroundTime()
         Task {
-            await account.store.flush()
+            await account.settle()
             time.end()
         }
     }
