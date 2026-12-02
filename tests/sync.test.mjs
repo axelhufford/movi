@@ -227,6 +227,111 @@ test("another account on the same browser doesn't mix lists, and unsaved edits w
   assert.deepEqual(ids(w.docs.ann.movies), [3, 1, 2]);
 });
 
+test("signing out empties the page; signing back in brings it all back, unsaved edits too", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T), watchlist: [5].map(T) };
+  const d = w.device("ann");
+  d.boot();
+  await w.run(5000);
+  d.setOnline(false);
+  d.add(3);              // not saved yet
+  assert.equal(d.sync.putAway(), true);
+  assert.deepEqual(ids(d.ui.movies), []);
+  assert.deepEqual(ids(d.ui.watchlist), []);
+  d.uid = null;
+  d.boot();              // a reload while signed out keeps it that way
+  assert.deepEqual(ids(d.ui.movies), []);
+  d.setOnline(true);
+  d.sync.signIn("ann");
+  await w.run(20000);
+  assert.deepEqual(ids(d.ui.movies), [3, 1, 2]);
+  assert.deepEqual(ids(d.ui.watchlist), [5]);
+  assert.deepEqual(ids(w.docs.ann.movies), [3, 1, 2]);
+});
+
+test("a removal not yet saved at sign-out still sticks after signing back in", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2, 3].map(T) };
+  const d = w.device("ann");
+  d.boot();
+  await w.run(5000);
+  d.setOnline(false);
+  d.remove(2);
+  d.sync.putAway();
+  d.setOnline(true);
+  d.sync.signIn("ann");
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.ann.movies), [1, 3]);
+  assert.deepEqual(ids(d.ui.movies), [1, 3]);
+});
+
+test("ranked while signed out, then signed back in: every title of both is kept", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T), watchlist: [8, 9].map(T) };
+  const d = w.device("ann");
+  d.boot();
+  await w.run(5000);
+  d.sync.putAway();
+  d.add(8);              // ranked from the watchlist's title, signed out
+  d.add(1, 1);           // and one the account already has
+  d.sync.signIn("ann");
+  await w.run(20000);
+  assert.deepEqual(new Set(ids(w.docs.ann.movies)), new Set([1, 2, 8]));
+  assert.equal(w.docs.ann.movies.length, 3);
+  assert.deepEqual(ids(w.docs.ann.watchlist), [9]);
+  assert.deepEqual(ids(d.ui.movies), ids(w.docs.ann.movies));
+});
+
+test("after signing out, the next account sees none of the first one's lists", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T) };
+  w.docs.bob = { movies: [7].map(T) };
+  const d = w.device("ann");
+  d.boot();
+  await w.run(5000);
+  d.sync.putAway();
+  d.sync.signIn("bob");
+  await w.run(20000);
+  assert.deepEqual(ids(d.ui.movies), [7]);
+  assert.deepEqual(ids(w.docs.bob.movies), [7]);
+  d.sync.putAway();
+  d.sync.signIn("ann");
+  await w.run(20000);
+  assert.deepEqual(ids(d.ui.movies), [1, 2]);
+  assert.deepEqual(ids(w.docs.ann.movies), [1, 2]);
+});
+
+test("lists that can't be put away stay on the page, and nothing is lost", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T) };
+  const d = w.device("ann");
+  d.boot();
+  await w.run(5000);
+  d.setOnline(false);
+  d.add(3);
+  // From here on, storage refuses the put-away copy.
+  d.store = new Proxy(d.store, { set(o, k, v) { if (String(k).startsWith("movi-sync-")) throw new Error("full"); o[k] = v; return true; } });
+  d.uid = null;
+  d.boot();
+  d.sync.signIn("ann");
+  assert.equal(d.sync.putAway(), false);
+  assert.deepEqual(ids(d.ui.movies), [3, 1, 2]);
+  assert.equal(d.sync._state().saved.owner, "ann");
+  d.setOnline(true);
+  d.sync.signIn("ann");
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.ann.movies), [3, 1, 2]);
+});
+
+test("putting away lists that belong to nobody leaves them be", () => {
+  const w = makeWorld();
+  const d = w.device(null);
+  d.store.lists = JSON.stringify({ ...emptyLibrary(), movies: [4].map(T) });
+  d.boot();
+  assert.equal(d.sync.putAway(), true);
+  assert.deepEqual(ids(d.ui.movies), [4]);
+});
+
 test("a deleted account's lists go from this device, and only those", async () => {
   const w = makeWorld();
   w.docs.ann = { movies: [1, 2].map(T), watchlist: [T(8)] };

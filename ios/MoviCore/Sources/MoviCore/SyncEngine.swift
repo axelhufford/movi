@@ -197,9 +197,22 @@ public struct SyncEdits: Equatable, Sendable {
             edits = SyncEdits()
             library = theirs?.library ?? Library()
         }
-        // Removals from before this phone had an account were from a list the
-        // account never saw; they say nothing about the account's own titles.
-        if state.owner == nil { state.removed = Library.Removals() }
+        if state.owner == nil {
+            if let theirs = state.put.removeValue(forKey: nextUID) {
+                // Back from being put away at sign-out. Anything ranked here since
+                // joins in: kept, every title of both, in the account's order.
+                state.base = theirs.base
+                state.removed = theirs.removed
+                state.backupDay = nil
+                let isBlank = [library.movies, library.tvShows, library.watchlist, library.tvWatchlist].allSatisfy(\.isEmpty)
+                library = isBlank ? theirs.library
+                    : mergeLibraries(base: nil, local: library, remote: theirs.library, removed: Library.Removals())
+            } else {
+                // Removals from before this phone had an account were from a list the
+                // account never saw; they say nothing about the account's own titles.
+                state.removed = Library.Removals()
+            }
+        }
         state.owner = nextUID
         uid = nextUID
         onChange?()
@@ -216,6 +229,22 @@ public struct SyncEdits: Equatable, Sendable {
     public func signOut() {
         stop()
         status = .signedOut
+    }
+
+    /// Signing out on purpose: this account's lists, unsaved edits and all, are put
+    /// away until it signs in here again, and the phone shows empty lists. Lists
+    /// that belong to nobody stay.
+    public func putAway() {
+        signOut()
+        guard let owner = state.owner else { return }
+        state.put[owner] = PutAway(library: library, base: state.base, removed: state.removed)
+        state.owner = nil
+        state.base = nil
+        state.removed = Library.Removals()
+        state.backupDay = nil
+        edits = SyncEdits()
+        library = Library()
+        onChange?()
     }
 
     /// For an account that has been deleted: its lists go from this phone. Lists

@@ -302,13 +302,14 @@ final class Account {
         } catch let error as NSError where error.domain == AuthErrorDomain && error.code == AuthErrorCode.userNotFound.rawValue {}
     }
 
-    /// Gives unsaved changes a moment. What doesn't make it waits on this phone for
-    /// this account's next sign-in.
+    /// Gives unsaved changes a moment. What doesn't make it waits on this phone, put
+    /// away with the lists, for this account's next sign-in.
     func signOut() async {
         Task { await store.flush() }
         for _ in 0..<30 where store.isPending { try? await Task.sleep(for: .milliseconds(100)) }
-        try? Auth.auth().signOut()
+        guard (try? Auth.auth().signOut()) != nil else { return }
         GIDSignIn.sharedInstance.signOut()
+        store.putAway()
     }
 
     // MARK: Deleting the account

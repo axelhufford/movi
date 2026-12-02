@@ -217,6 +217,19 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     });
   }
 
+  // An account's lists as they were put away on this browser, if they were.
+  function putAwayFor(owner) {
+    try {
+      const theirs = JSON.parse(storage.get(KEY + "-" + owner));
+      return theirs && typeof theirs === "object" && theirs.saved ? theirs : null;
+    } catch { return null; }
+  }
+
+  function takeBack(theirs, owner) {
+    saved = { base: null, backupDay: null, ...theirs.saved, owner, removed: { ...noRemovals(), ...theirs.saved.removed } };
+    if (saved.base) saved.base = toLibrary(saved.base);
+  }
+
   function stop() {
     generation++;
     if (timer) timers.clear(timer);
@@ -265,21 +278,28 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
           status("blocked", error);
           return;
         }
-        let theirs = null;
-        try { theirs = JSON.parse(storage.get(KEY + "-" + nextUid)); } catch { /* none kept */ }
+        const theirs = putAwayFor(nextUid);
         saved = { owner: nextUid, base: null, removed: noRemovals(), backupDay: null };
-        if (theirs && theirs.saved) {
-          saved = { ...saved, ...theirs.saved, owner: nextUid, removed: { ...noRemovals(), ...theirs.saved.removed } };
-          if (saved.base) saved.base = toLibrary(saved.base);
-        }
+        if (theirs) takeBack(theirs, nextUid);
         const seen = local;
         edits = noEdits();
         local = theirs && theirs.local ? toLibrary(theirs.local) : emptyLibrary();
         onLibrary(local, seen, true);
+      } else if (!saved.owner) {
+        const theirs = putAwayFor(nextUid);
+        if (theirs) {
+          // Back from being put away at sign-out. Anything ranked here since joins
+          // in: kept, every title of both, in the account's order.
+          takeBack(theirs, nextUid);
+          const seen = local, kept = toLibrary(theirs.local || emptyLibrary());
+          local = isEmpty(seen) ? kept : toLibrary(mergeProfiles(null, seen, kept, noRemovals()));
+          onLibrary(local, seen, true);
+        } else {
+          // Removals from before this browser had an account were from a list the
+          // account never saw; they say nothing about the account's own titles.
+          saved.removed = noRemovals();
+        }
       }
-      // Removals from before this browser had an account were from a list the
-      // account never saw; they say nothing about the account's own titles.
-      if (!saved.owner) saved.removed = noRemovals();
       saved.owner = nextUid;
       persist();
       uid = nextUid;
@@ -288,6 +308,26 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     },
 
     signOut: stop,
+
+    // Signing out on purpose: this account's lists, unsaved edits and all, are put
+    // away until it signs in here again, and the page starts empty. Lists that
+    // belong to nobody stay. Returns false, changing nothing, if they can't be put
+    // away (storage full or blocked).
+    putAway() {
+      stop();
+      if (!saved.owner) return true;
+      try { storage.set(KEY + "-" + saved.owner, JSON.stringify({ saved, local })); } catch (error) {
+        status("blocked", error);
+        return false;
+      }
+      saved = { owner: null, base: null, removed: noRemovals(), backupDay: null };
+      edits = noEdits();
+      const seen = local;
+      local = emptyLibrary();
+      persist();
+      onLibrary(local, seen, true);
+      return true;
+    },
 
     // For an account that has been deleted: its lists go from this device. Lists
     // belonging to any other account, or to nobody, are left alone.
