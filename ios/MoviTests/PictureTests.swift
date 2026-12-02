@@ -53,6 +53,15 @@ struct PictureTests {
         #expect(FakeServer.count("/kept") == 1)
     }
 
+    @Test func aSavedCopyNeverGoesOnline() async throws {
+        FakeServer.set("/small", [200], red)
+        #expect(await Pictures.saved(url("/small")) == nil)
+        #expect(FakeServer.count("/small") == 0)
+        _ = try await Pictures.load(url("/small"))
+        #expect(await Pictures.saved(url("/small")) != nil)
+        #expect(FakeServer.count("/small") == 1)
+    }
+
     @Test func missingIsToldFromUnreachable() async {
         FakeServer.set("/gone", [404], red)
         await #expect(throws: Pictures.Missing.self) { try await Pictures.load(url("/gone")) }
