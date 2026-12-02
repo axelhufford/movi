@@ -126,7 +126,7 @@ struct ProfileView: View {
             .font(.subheadline).padding(.vertical, 2)
             if !isMe, !isBlocked, let rankings, let score = Social.match(store.library, rankings) {
                 HStack(spacing: 4) {
-                    MatchBadge(score: score, theme: theme)
+                    MatchBadge(score: score, theme: theme, name: person.displayName)
                     Text("match").font(.subheadline).foregroundStyle(theme.muted).accessibilityHidden(true)
                 }
             }

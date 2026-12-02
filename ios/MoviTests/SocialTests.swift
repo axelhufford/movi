@@ -361,6 +361,11 @@ struct SocialTests {
         #expect(social.followers == ["cat"])
     }
 
+    @Test func theMatchIsExplainedWithTheirName() {
+        #expect(MatchBadge.explanation("Nora").hasPrefix("How alike your rankings and Nora's are."))
+        #expect(MatchBadge.explanation(nil).hasPrefix("How alike your rankings are."))
+    }
+
     // MARK: Username and privacy
 
     @Test func pickingAUsernameOpensTheFeed() async throws {

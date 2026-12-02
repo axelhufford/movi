@@ -101,10 +101,43 @@ function PersonRow({ person, ctx, note, badge, score, actions }) {
         <div className="person-username">@{person.username}{note ? ` · ${note}` : ""}</div>
         {badge && <BadgeChip badge={badge} name={person.uid === ctx.uid ? null : person.displayName} />}
       </div>
-      {score != null && <div className={"compatibility-badge " + (score >= 70 ? "compatibility-high" : score >= 40 ? "compatibility-mid" : "compatibility-low")} title="How alike your rankings are">{score}%</div>}
+      {score != null && <MatchChip score={score} name={person.displayName} tipSide="right"
+        className={"compatibility-badge " + (score >= 70 ? "compatibility-high" : score >= 40 ? "compatibility-mid" : "compatibility-low")}>{score}%</MatchChip>}
       {actions || <FollowButton person={person} ctx={ctx} small />}
     </div>
   );
+}
+
+// What a match % means: matches computeCompatibility (src/core/compatibility.mjs),
+// mostly how alike shared titles are placed, partly how many are shared.
+function matchExplanation(name) {
+  return `How alike ${name ? `your rankings and ${name}'s` : "your rankings"} are. It looks at the movies and shows you've both ranked: mostly whether you put them in similar places, and partly how many you have in common.`;
+}
+
+// A match %, explained on hover, and in a card on a click or tap.
+function MatchChip({ score, name, className, tipSide, children }) {
+  const [open, setOpen] = useState(false);
+  const close = e => { e.stopPropagation(); setOpen(false); };
+  const text = matchExplanation(name);
+  return <>
+    <button type="button" className={className + " has-tip"} aria-label={`${score}% match. ${text}`}
+      onClick={e => { e.stopPropagation(); setOpen(true); }} onKeyDown={e => e.stopPropagation()}>
+      {children}
+      <span className={"personal-badge-tip" + (tipSide === "right" ? " tip-right" : "")} role="tooltip">{text}</span>
+    </button>
+    {open && (
+      <div className="badge-modal-backdrop" onClick={close}>
+        <div className="badge-modal" role="dialog" aria-modal="true" aria-label={`${score}% match`} onClick={e => e.stopPropagation()}>
+          <button className="badge-modal-close" aria-label="Close" onClick={close}>&times;</button>
+          <div className="badge-modal-emoji">{score}%</div>
+          <div className="badge-modal-label">Match{name ? ` with ${name}` : ""}</div>
+          <div className="badge-modal-tooltip">{text}</div>
+          <div className="badge-modal-who" style={{ marginTop: 12, marginBottom: 0 }}>100% would be the same titles in the same order.</div>
+          <button className="badge-modal-action" onClick={close} autoFocus>Got it</button>
+        </div>
+      </div>
+    )}
+  </>;
 }
 
 // An award, explained on hover, and in a card on a click or tap (phones have no hover).
@@ -462,7 +495,7 @@ export function ProfileHeader({ person, ctx, score, onToast }) {
       {uid && <div className="profile-counts">
         <button disabled={!lists.followers} onClick={() => setOpen("followers")}><b>{count(lists.followers)}</b> {lists.followers && lists.followers.length === 1 ? "follower" : "followers"}</button>
         <button disabled={!lists.following} onClick={() => setOpen("following")}><b>{count(lists.following)}</b> following</button>
-        {score != null && <span><b>{score}%</b> match</span>}
+        {score != null && <MatchChip score={score} name={person.displayName} className="profile-match"><b>{score}%</b> match</MatchChip>}
       </div>}
       <div className="profile-actions">
         <FollowButton person={person} ctx={ctx} />
