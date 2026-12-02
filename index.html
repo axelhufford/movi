@@ -6,6 +6,8 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='10' fill='%23C8361F'/%3E%3Cg transform='translate(8,14)'%3E%3Crect x='0' y='0' width='9' height='11' rx='1' fill='none' stroke='rgba(255,255,255,0.4)' stroke-width='1.5'/%3E%3Crect x='11.5' y='-1' width='10' height='12' rx='1' fill='none' stroke='white' stroke-width='1.5'/%3E%3Crect x='23' y='0' width='9' height='11' rx='1' fill='none' stroke='rgba(255,255,255,0.4)' stroke-width='1.5'/%3E%3C/g%3E%3C/svg%3E" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <meta name="apple-mobile-web-app-title" content="Movirank" />
+  <!-- Safari on iPhone offers the app at the top of the page. -->
+  <meta name="apple-itunes-app" content="app-id=6841715070" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;0,9..144,700;0,9..144,800;1,9..144,500;1,9..144,700&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -1060,6 +1062,14 @@
     }
 
     /* Sign-in prompt */
+    .app-store-link { text-align: center; margin-top: 40px; }
+    .app-store-link a {
+      display: inline-flex; align-items: center; gap: 7px; padding: 9px 16px; border-radius: 999px;
+      border: 1px solid var(--border-strong); color: var(--text); text-decoration: none;
+      font-size: 0.85rem; font-weight: 600; background: var(--surface);
+    }
+    .app-store-link a:hover { border-color: var(--accent); }
+    .app-store-link a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .auth-hint { text-align: center; color: var(--text-muted); font-size: 0.85rem; margin: 0 0 4px; }
 
     /* Loading spinner */
@@ -1679,6 +1689,6 @@
   <script src="/nyt-lists.js?v=f06f95b2d8"></script>
   <script src="/firebase-config.js?v=265ac4fcf9"></script>
 
-  <script src="/app.js?v=4d5d092693"></script>
+  <script src="/app.js?v=f6a5d7dd68"></script>
 </body>
 </html>
