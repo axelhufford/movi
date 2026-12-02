@@ -31,6 +31,15 @@
     // Movirank on the App Store. Without a country, so each visitor gets their own store.
     const APP_STORE_URL = "https://apps.apple.com/app/id6841715070";
 
+    // Apple's own badge, near the top of the page, where people look first.
+    function AppStoreBadge() {
+      return (
+        <a className="app-store-badge" href={APP_STORE_URL} target="_blank" rel="noopener noreferrer">
+          <img src="/app-store-badge.svg" alt="Download Movirank on the App Store" width="120" height="40" />
+        </a>
+      );
+    }
+
     function AppStoreLink() {
       return (
         <div className="app-store-link">
@@ -4162,6 +4171,7 @@
                 <div className="logo-wordmark">Movirank</div>
                 <div className="logo-tv-sub">Television</div>
                 <p>{isTV ? "TV show" : "Movie"} rankings</p>
+                <AppStoreBadge />
               </div>
               <AuthBar user={user} card={account.card} onAccount={() => setShowAccount(true)} syncStatus={syncStatus} onRestore={() => setShowBackups(true)} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
                 authMode={authMode} setAuthMode={setAuthMode}
@@ -4218,6 +4228,7 @@
                 {titleRoute ? <div className="logo-wordmark">Movirank</div> : <h1 className="logo-wordmark">Movirank</h1>}
                 <div className="logo-tv-sub">Television</div>
             <p>Every {isTV ? "TV show" : "movie"} ranked, one matchup at a time.</p>
+            <AppStoreBadge />
           </div>
 
           {!titleRoute && (
