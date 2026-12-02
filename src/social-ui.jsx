@@ -99,12 +99,38 @@ function PersonRow({ person, ctx, note, badge, score, actions }) {
       <div className="person-info">
         <div className="person-name">{person.displayName}{person.isPrivate && <span title="Private account"> 🔒</span>}</div>
         <div className="person-username">@{person.username}{note ? ` · ${note}` : ""}</div>
-        {badge && <div className="personal-badge" title={badge.tooltip}><span className="personal-badge-emoji">{badge.emoji}</span><span className="personal-badge-label">{badge.label}</span></div>}
+        {badge && <BadgeChip badge={badge} name={person.uid === ctx.uid ? null : person.displayName} />}
       </div>
       {score != null && <div className={"compatibility-badge " + (score >= 70 ? "compatibility-high" : score >= 40 ? "compatibility-mid" : "compatibility-low")} title="How alike your rankings are">{score}%</div>}
       {actions || <FollowButton person={person} ctx={ctx} small />}
     </div>
   );
+}
+
+// An award, explained on hover, and in a card on a click or tap (phones have no hover).
+// `name` is whose it is; null for your own.
+function BadgeChip({ badge, name }) {
+  const [open, setOpen] = useState(false);
+  const close = e => { e.stopPropagation(); setOpen(false); };
+  return <>
+    <button type="button" className="personal-badge" aria-label={`${badge.label}: ${badge.tooltip}`}
+      onClick={e => { e.stopPropagation(); setOpen(true); }} onKeyDown={e => e.stopPropagation()}>
+      <span className="personal-badge-emoji" aria-hidden="true">{badge.emoji}</span><span className="personal-badge-label">{badge.label}</span>
+      <span className="personal-badge-tip" role="tooltip">{badge.tooltip}</span>
+    </button>
+    {open && (
+      <div className="badge-modal-backdrop" onClick={close}>
+        <div className="badge-modal" role="dialog" aria-modal="true" aria-label={badge.label} onClick={e => e.stopPropagation()}>
+          <button className="badge-modal-close" aria-label="Close" onClick={close}>&times;</button>
+          <div className="badge-modal-emoji" aria-hidden="true">{badge.emoji}</div>
+          <div className="badge-modal-label">{badge.label}</div>
+          <div className="badge-modal-who">{name ? `${name}'s award` : "Your award"} among the people you follow</div>
+          <div className="badge-modal-tooltip">{badge.tooltip}</div>
+          <button className="badge-modal-action" onClick={close} autoFocus>Got it</button>
+        </div>
+      </div>
+    )}
+  </>;
 }
 
 function usePeople(ctx, uids) {
@@ -520,14 +546,41 @@ function Requests({ ctx }) {
 }
 
 // People who followed since this device last looked.
-function NewFollowers({ ctx, since }) {
-  const uids = [...ctx.connections.followers].filter(([, at]) => at > since).sort((a, b) => b[1] - a[1]).map(([u]) => u).slice(0, 5);
+// Dismissing someone takes them off this list only; they still follow you.
+function NewFollowers({ ctx, since, dismissed, onDismiss }) {
+  const uids = [...ctx.connections.followers].filter(([u, at]) => at > since && !(dismissed[u] >= at)).sort((a, b) => b[1] - a[1]).map(([u]) => u).slice(0, 5);
   const people = usePeople(ctx, uids);
   if (!uids.length || !people || !people.length) return null;
+  const shown = people.filter(p => uids.includes(p.uid));
+  if (!shown.length) return null;
   return (
     <div className="social-card">
       <div className="community-section-label">New followers</div>
-      {people.map(p => <PersonRow key={p.uid} person={p} ctx={ctx} />)}
+      {shown.map(p => <PersonRow key={p.uid} person={p} ctx={ctx} actions={<div className="person-actions">
+        <FollowButton person={p} ctx={ctx} small />
+        <button className="dismiss-btn" aria-label={`Dismiss ${p.displayName}. They still follow you.`} title="Dismiss"
+          onClick={e => { e.stopPropagation(); onDismiss(p.uid); }}>&times;</button>
+      </div>} />)}
+    </div>
+  );
+}
+
+// Everyone who follows you, newest first: follow them back, or remove them.
+function Followers({ ctx, onFind }) {
+  const { connections, act } = ctx;
+  const uids = [...connections.followers].sort((a, b) => b[1] - a[1]).map(([u]) => u);
+  const people = usePeople(ctx, connections.ready ? uids : null);
+  if (!connections.ready || (uids.length && !people)) return <Loading />;
+  if (!uids.length) return <Empty><p>No followers yet. Invite friends to follow you.</p><button className="import-btn import-btn-primary" onClick={onFind}>Find people</button></Empty>;
+  return (
+    <div className="social-card">
+      {people.filter(p => connections.followers.has(p.uid)).map(p => <PersonRow key={p.uid} person={p} ctx={ctx} actions={<div className="person-actions">
+        <FollowButton person={p} ctx={ctx} small />
+        <button className="follow-btn small" onClick={e => {
+          e.stopPropagation();
+          if (window.confirm(`Remove ${p.displayName} from your followers? They won't be told, and can follow you again.`)) act.removeFollower(p);
+        }}>Remove</button>
+      </div>} />)}
     </div>
   );
 }
@@ -612,19 +665,22 @@ function FindPeople({ ctx, library, onInvite }) {
   );
 }
 
-export function FeedTab({ ctx, user, account, library, tools, onMovieClick, onInvite, onSignIn, onPickUsername, seenAt, adminPanel }) {
+export function FeedTab({ ctx, user, account, library, tools, onMovieClick, onInvite, onSignIn, onPickUsername, seenAt, dismissed, onDismissFollower, onSeeFollowers, adminPanel }) {
   const [view, setView] = useState("feed");
+  // Looking at the Followers list counts as seeing everyone on it.
+  const open = id => { setView(id); if (id === "followers") onSeeFollowers(); };
   if (!user) return <div className="community-section"><Empty><p>Sign in to follow friends and see what they're ranking.</p><button className="import-btn import-btn-primary" onClick={onSignIn}>Sign in</button></Empty></div>;
   if (account.failed) return <div className="community-section"><Empty><p>Your feed couldn't load. Check your connection and reload the page.</p></Empty></div>;
   if (account.card === undefined) return <div className="community-section"><Loading /></div>;
   if (account.card === null) return <div className="community-section"><Empty><p>Pick a username to follow friends and be found.</p><button className="import-btn import-btn-primary" onClick={onPickUsername}>Pick a username</button></Empty></div>;
   const n = ctx.connections;
-  const tabs = [["feed", "Feed"], ["following", `Following${n.ready ? ` (${n.following.size})` : ""}`], ["find", "Find people"]];
+  const tabs = [["feed", "Feed"], ["following", `Following${n.ready ? ` (${n.following.size})` : ""}`], ["followers", `Followers${n.ready ? ` (${n.followers.size})` : ""}`], ["find", "Find people"]];
   return (
     <div className="community-section">
-      <div className="profile-subtabs" role="tablist">{tabs.map(([id, label]) => <button key={id} role="tab" aria-selected={view === id} className={"profile-subtab" + (view === id ? " active" : "")} onClick={() => setView(id)}>{label}</button>)}</div>
-      {view === "feed" && <><Requests ctx={ctx} /><NewFollowers ctx={ctx} since={seenAt} /><Feed ctx={ctx} onMovieClick={onMovieClick} timeAgo={tools.timeAgo} onFind={() => setView("find")} /></>}
+      <div className="profile-subtabs" role="tablist">{tabs.map(([id, label]) => <button key={id} role="tab" aria-selected={view === id} className={"profile-subtab" + (view === id ? " active" : "")} onClick={() => open(id)}>{label}</button>)}</div>
+      {view === "feed" && <><Requests ctx={ctx} /><NewFollowers ctx={ctx} since={seenAt} dismissed={dismissed} onDismiss={onDismissFollower} /><Feed ctx={ctx} onMovieClick={onMovieClick} timeAgo={tools.timeAgo} onFind={() => setView("find")} /></>}
       {view === "following" && <Following ctx={ctx} myMovies={library.movies} myTv={library.tvShows} me={account.card} tools={tools} onFind={() => setView("find")} />}
+      {view === "followers" && <Followers ctx={ctx} onFind={() => setView("find")} />}
       {view === "find" && <FindPeople ctx={ctx} library={library} onInvite={onInvite} />}
       {adminPanel}
     </div>

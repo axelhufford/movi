@@ -3168,7 +3168,32 @@
         setSeenAt(at || Date.now());
         if (!at) try { localStorage.setItem(seenKey, String(Date.now())); } catch { /* private window */ }
       }, [seenKey]);
-      const newFollowers = [...connections.followers.values()].filter(at => at > Math.max(seenAt, countedAt)).length;
+      // Followers dismissed from the "New followers" list here, with when each had
+      // followed: someone who follows again later shows up again.
+      const dismissKey = user ? "movi-dismissed-follows-" + user.uid : null;
+      const [dismissedFollowers, setDismissedFollowers] = useState({});
+      useEffect(() => {
+        let stored = {};
+        try { stored = JSON.parse(dismissKey && localStorage.getItem(dismissKey)) || {}; } catch { /* unreadable: none */ }
+        setDismissedFollowers(stored);
+      }, [dismissKey]);
+      function dismissFollower(uid) {
+        const at = connections.followers.get(uid);
+        if (!dismissKey || !at) return;
+        // Only people who still follow are worth remembering.
+        const next = Object.fromEntries(Object.entries({ ...dismissedFollowers, [uid]: at }).filter(([u]) => connections.followers.has(u)));
+        setDismissedFollowers(next);
+        try { localStorage.setItem(dismissKey, JSON.stringify(next)); } catch { /* private window */ }
+      }
+      function seeAllFollowers() {
+        if (!seenKey) return;
+        // Up to the newest follow too, in case the server's clock runs ahead of this one.
+        const now = Math.max(Date.now(), ...connections.followers.values());
+        setSeenAt(now);
+        setCountedAt(now);
+        try { localStorage.setItem(seenKey, String(now)); } catch { /* private window */ }
+      }
+      const newFollowers = [...connections.followers].filter(([u, at]) => at > Math.max(seenAt, countedAt) && !(dismissedFollowers[u] >= at)).length;
       const feedCount = connections.requests.size + newFollowers;
 
       // Ask a new account for a username, once per visit
@@ -4305,6 +4330,7 @@
               tools={{ TrophyShelf, computeTrophies, computePersonalBadges, computeCompatibility, timeAgo }}
               onMovieClick={handleActivityMovieClick} onInvite={() => setShowInvite(true)}
               onSignIn={() => setAuthMode("signin")} onPickUsername={() => setPickUsername("")} seenAt={seenAt}
+              dismissed={dismissedFollowers} onDismissFollower={dismissFollower} onSeeFollowers={seeAllFollowers}
               adminPanel={user && user.uid === ADMIN_UID ? <AdminPanel db={db} ctx={ctx} loadProfiles={loadAllProfiles} deleteProfile={deleteProfile} /> : null} />
           )}
           </>}

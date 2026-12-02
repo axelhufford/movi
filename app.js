@@ -2048,7 +2048,30 @@
     const open = () => ctx.onViewProfile(person.uid);
     return /* @__PURE__ */ React.createElement("div", { className: "person-row", role: "button", tabIndex: 0, onClick: open, onKeyDown: (e) => {
       if (e.key === "Enter" && e.target === e.currentTarget) open();
-    } }, /* @__PURE__ */ React.createElement(Avatar, { person }), /* @__PURE__ */ React.createElement("div", { className: "person-info" }, /* @__PURE__ */ React.createElement("div", { className: "person-name" }, person.displayName, person.isPrivate && /* @__PURE__ */ React.createElement("span", { title: "Private account" }, " \u{1F512}")), /* @__PURE__ */ React.createElement("div", { className: "person-username" }, "@", person.username, note ? ` \xB7 ${note}` : ""), badge && /* @__PURE__ */ React.createElement("div", { className: "personal-badge", title: badge.tooltip }, /* @__PURE__ */ React.createElement("span", { className: "personal-badge-emoji" }, badge.emoji), /* @__PURE__ */ React.createElement("span", { className: "personal-badge-label" }, badge.label))), score != null && /* @__PURE__ */ React.createElement("div", { className: "compatibility-badge " + (score >= 70 ? "compatibility-high" : score >= 40 ? "compatibility-mid" : "compatibility-low"), title: "How alike your rankings are" }, score, "%"), actions || /* @__PURE__ */ React.createElement(FollowButton, { person, ctx, small: true }));
+    } }, /* @__PURE__ */ React.createElement(Avatar, { person }), /* @__PURE__ */ React.createElement("div", { className: "person-info" }, /* @__PURE__ */ React.createElement("div", { className: "person-name" }, person.displayName, person.isPrivate && /* @__PURE__ */ React.createElement("span", { title: "Private account" }, " \u{1F512}")), /* @__PURE__ */ React.createElement("div", { className: "person-username" }, "@", person.username, note ? ` \xB7 ${note}` : ""), badge && /* @__PURE__ */ React.createElement(BadgeChip, { badge, name: person.uid === ctx.uid ? null : person.displayName })), score != null && /* @__PURE__ */ React.createElement("div", { className: "compatibility-badge " + (score >= 70 ? "compatibility-high" : score >= 40 ? "compatibility-mid" : "compatibility-low"), title: "How alike your rankings are" }, score, "%"), actions || /* @__PURE__ */ React.createElement(FollowButton, { person, ctx, small: true }));
+  }
+  function BadgeChip({ badge, name }) {
+    const [open, setOpen] = useState(false);
+    const close = (e) => {
+      e.stopPropagation();
+      setOpen(false);
+    };
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        type: "button",
+        className: "personal-badge",
+        "aria-label": `${badge.label}: ${badge.tooltip}`,
+        onClick: (e) => {
+          e.stopPropagation();
+          setOpen(true);
+        },
+        onKeyDown: (e) => e.stopPropagation()
+      },
+      /* @__PURE__ */ React.createElement("span", { className: "personal-badge-emoji", "aria-hidden": "true" }, badge.emoji),
+      /* @__PURE__ */ React.createElement("span", { className: "personal-badge-label" }, badge.label),
+      /* @__PURE__ */ React.createElement("span", { className: "personal-badge-tip", role: "tooltip" }, badge.tooltip)
+    ), open && /* @__PURE__ */ React.createElement("div", { className: "badge-modal-backdrop", onClick: close }, /* @__PURE__ */ React.createElement("div", { className: "badge-modal", role: "dialog", "aria-modal": "true", "aria-label": badge.label, onClick: (e) => e.stopPropagation() }, /* @__PURE__ */ React.createElement("button", { className: "badge-modal-close", "aria-label": "Close", onClick: close }, "\xD7"), /* @__PURE__ */ React.createElement("div", { className: "badge-modal-emoji", "aria-hidden": "true" }, badge.emoji), /* @__PURE__ */ React.createElement("div", { className: "badge-modal-label" }, badge.label), /* @__PURE__ */ React.createElement("div", { className: "badge-modal-who" }, name ? `${name}'s award` : "Your award", " among the people you follow"), /* @__PURE__ */ React.createElement("div", { className: "badge-modal-tooltip" }, badge.tooltip), /* @__PURE__ */ React.createElement("button", { className: "badge-modal-action", onClick: close, autoFocus: true }, "Got it"))));
   }
   function usePeople(ctx, uids) {
     const key = uids ? uids.join() : null;
@@ -2377,11 +2400,36 @@
       ctx.act.removeFollower(p, true);
     } }, "Decline")) })));
   }
-  function NewFollowers({ ctx, since }) {
-    const uids = [...ctx.connections.followers].filter(([, at]) => at > since).sort((a, b) => b[1] - a[1]).map(([u]) => u).slice(0, 5);
+  function NewFollowers({ ctx, since, dismissed, onDismiss }) {
+    const uids = [...ctx.connections.followers].filter(([u, at]) => at > since && !(dismissed[u] >= at)).sort((a, b) => b[1] - a[1]).map(([u]) => u).slice(0, 5);
     const people = usePeople(ctx, uids);
     if (!uids.length || !people || !people.length) return null;
-    return /* @__PURE__ */ React.createElement("div", { className: "social-card" }, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "New followers"), people.map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: p, ctx })));
+    const shown = people.filter((p) => uids.includes(p.uid));
+    if (!shown.length) return null;
+    return /* @__PURE__ */ React.createElement("div", { className: "social-card" }, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "New followers"), shown.map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: p, ctx, actions: /* @__PURE__ */ React.createElement("div", { className: "person-actions" }, /* @__PURE__ */ React.createElement(FollowButton, { person: p, ctx, small: true }), /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        className: "dismiss-btn",
+        "aria-label": `Dismiss ${p.displayName}. They still follow you.`,
+        title: "Dismiss",
+        onClick: (e) => {
+          e.stopPropagation();
+          onDismiss(p.uid);
+        }
+      },
+      "\xD7"
+    )) })));
+  }
+  function Followers({ ctx, onFind }) {
+    const { connections, act } = ctx;
+    const uids = [...connections.followers].sort((a, b) => b[1] - a[1]).map(([u]) => u);
+    const people = usePeople(ctx, connections.ready ? uids : null);
+    if (!connections.ready || uids.length && !people) return /* @__PURE__ */ React.createElement(Loading, null);
+    if (!uids.length) return /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "No followers yet. Invite friends to follow you."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: onFind }, "Find people"));
+    return /* @__PURE__ */ React.createElement("div", { className: "social-card" }, people.filter((p) => connections.followers.has(p.uid)).map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: p, ctx, actions: /* @__PURE__ */ React.createElement("div", { className: "person-actions" }, /* @__PURE__ */ React.createElement(FollowButton, { person: p, ctx, small: true }), /* @__PURE__ */ React.createElement("button", { className: "follow-btn small", onClick: (e) => {
+      e.stopPropagation();
+      if (window.confirm(`Remove ${p.displayName} from your followers? They won't be told, and can follow you again.`)) act.removeFollower(p);
+    } }, "Remove")) })));
   }
   function Following({ ctx, myMovies, myTv, me, tools, onFind }) {
     const { social: social2, connections } = ctx;
@@ -2457,15 +2505,19 @@
     const mutual = (names) => names.length === 1 ? `Followed by ${names[0]}` : names.length === 2 ? `Followed by ${names[0]} and ${names[1]}` : `Followed by ${names[0]} and ${names.length - 1} others`;
     return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "find-row" }, /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "search", placeholder: "Search by name or @username", "aria-label": "Search for people", value: text, onChange: (e) => setText(e.target.value) }), /* @__PURE__ */ React.createElement("button", { className: "follow-btn primary", onClick: onInvite }, "Invite")), found ? found.filter(visible).length ? /* @__PURE__ */ React.createElement("div", { className: "person-list" }, found.filter(visible).map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: p, ctx }))) : /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "No one found. Check the spelling, or invite them.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, !friends || !taste ? /* @__PURE__ */ React.createElement(Loading, null) : /* @__PURE__ */ React.createElement(React.Fragment, null, friends.filter((s) => visible(s.person)).length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Friends of friends"), /* @__PURE__ */ React.createElement("div", { className: "person-list" }, friends.filter((s) => visible(s.person)).map((s) => /* @__PURE__ */ React.createElement(PersonRow, { key: s.uid, person: s.person, ctx, note: mutual(s.names) })))), taste.filter((s) => visible(s.person)).length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Similar taste"), /* @__PURE__ */ React.createElement("div", { className: "person-list" }, taste.filter((s) => visible(s.person)).map((s) => /* @__PURE__ */ React.createElement(PersonRow, { key: s.uid, person: s.person, ctx, note: `${s.shared} shared ${s.shared === 1 ? "favorite" : "favorites"}` })))), !friends.length && !taste.length && /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "No suggestions yet. Search for friends, or invite them.")))));
   }
-  function FeedTab({ ctx, user, account, library, tools, onMovieClick, onInvite, onSignIn, onPickUsername, seenAt, adminPanel }) {
+  function FeedTab({ ctx, user, account, library, tools, onMovieClick, onInvite, onSignIn, onPickUsername, seenAt, dismissed, onDismissFollower, onSeeFollowers, adminPanel }) {
     const [view, setView] = useState("feed");
+    const open = (id) => {
+      setView(id);
+      if (id === "followers") onSeeFollowers();
+    };
     if (!user) return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Sign in to follow friends and see what they're ranking."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: onSignIn }, "Sign in")));
     if (account.failed) return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Your feed couldn't load. Check your connection and reload the page.")));
     if (account.card === void 0) return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement(Loading, null));
     if (account.card === null) return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Pick a username to follow friends and be found."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: onPickUsername }, "Pick a username")));
     const n = ctx.connections;
-    const tabs = [["feed", "Feed"], ["following", `Following${n.ready ? ` (${n.following.size})` : ""}`], ["find", "Find people"]];
-    return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement("div", { className: "profile-subtabs", role: "tablist" }, tabs.map(([id, label]) => /* @__PURE__ */ React.createElement("button", { key: id, role: "tab", "aria-selected": view === id, className: "profile-subtab" + (view === id ? " active" : ""), onClick: () => setView(id) }, label))), view === "feed" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Requests, { ctx }), /* @__PURE__ */ React.createElement(NewFollowers, { ctx, since: seenAt }), /* @__PURE__ */ React.createElement(Feed, { ctx, onMovieClick, timeAgo: tools.timeAgo, onFind: () => setView("find") })), view === "following" && /* @__PURE__ */ React.createElement(Following, { ctx, myMovies: library.movies, myTv: library.tvShows, me: account.card, tools, onFind: () => setView("find") }), view === "find" && /* @__PURE__ */ React.createElement(FindPeople, { ctx, library, onInvite }), adminPanel);
+    const tabs = [["feed", "Feed"], ["following", `Following${n.ready ? ` (${n.following.size})` : ""}`], ["followers", `Followers${n.ready ? ` (${n.followers.size})` : ""}`], ["find", "Find people"]];
+    return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement("div", { className: "profile-subtabs", role: "tablist" }, tabs.map(([id, label]) => /* @__PURE__ */ React.createElement("button", { key: id, role: "tab", "aria-selected": view === id, className: "profile-subtab" + (view === id ? " active" : ""), onClick: () => open(id) }, label))), view === "feed" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Requests, { ctx }), /* @__PURE__ */ React.createElement(NewFollowers, { ctx, since: seenAt, dismissed, onDismiss: onDismissFollower }), /* @__PURE__ */ React.createElement(Feed, { ctx, onMovieClick, timeAgo: tools.timeAgo, onFind: () => setView("find") })), view === "following" && /* @__PURE__ */ React.createElement(Following, { ctx, myMovies: library.movies, myTv: library.tvShows, me: account.card, tools, onFind: () => setView("find") }), view === "followers" && /* @__PURE__ */ React.createElement(Followers, { ctx, onFind: () => setView("find") }), view === "find" && /* @__PURE__ */ React.createElement(FindPeople, { ctx, library, onInvite }), adminPanel);
   }
   function AdminPanel({ db: db2, ctx, loadProfiles, deleteProfile: deleteProfile2 }) {
     const [open, setOpen] = useState(false);
@@ -5135,7 +5187,37 @@
       } catch {
       }
     }, [seenKey]);
-    const newFollowers = [...connections.followers.values()].filter((at) => at > Math.max(seenAt, countedAt)).length;
+    const dismissKey = user ? "movi-dismissed-follows-" + user.uid : null;
+    const [dismissedFollowers, setDismissedFollowers] = useState2({});
+    useEffect2(() => {
+      let stored = {};
+      try {
+        stored = JSON.parse(dismissKey && localStorage.getItem(dismissKey)) || {};
+      } catch {
+      }
+      setDismissedFollowers(stored);
+    }, [dismissKey]);
+    function dismissFollower(uid) {
+      const at = connections.followers.get(uid);
+      if (!dismissKey || !at) return;
+      const next = Object.fromEntries(Object.entries({ ...dismissedFollowers, [uid]: at }).filter(([u]) => connections.followers.has(u)));
+      setDismissedFollowers(next);
+      try {
+        localStorage.setItem(dismissKey, JSON.stringify(next));
+      } catch {
+      }
+    }
+    function seeAllFollowers() {
+      if (!seenKey) return;
+      const now = Math.max(Date.now(), ...connections.followers.values());
+      setSeenAt(now);
+      setCountedAt(now);
+      try {
+        localStorage.setItem(seenKey, String(now));
+      } catch {
+      }
+    }
+    const newFollowers = [...connections.followers].filter(([u, at]) => at > Math.max(seenAt, countedAt) && !(dismissedFollowers[u] >= at)).length;
     const feedCount = connections.requests.size + newFollowers;
     useEffect2(() => {
       if (account.card !== null || !user || syncStatus !== "synced") return;
@@ -6249,6 +6331,9 @@
         onSignIn: () => setAuthMode("signin"),
         onPickUsername: () => setPickUsername(""),
         seenAt,
+        dismissed: dismissedFollowers,
+        onDismissFollower: dismissFollower,
+        onSeeFollowers: seeAllFollowers,
         adminPanel: user && user.uid === ADMIN_UID ? /* @__PURE__ */ React.createElement(AdminPanel, { db, ctx, loadProfiles: loadAllProfiles, deleteProfile }) : null
       }
     )), /* @__PURE__ */ React.createElement(

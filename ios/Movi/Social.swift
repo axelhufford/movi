@@ -17,6 +17,9 @@ final class Social {
     /// When followers were last looked at, before this visit.
     private(set) var seenFollowersAt = Date.distantFuture
     private var countedAt = Date.distantPast
+    /// Taken off the new-followers list here, with when each had followed: someone
+    /// who unfollows and follows again shows up again. Kept on this phone only.
+    private(set) var dismissedFollowers: [String: Date] = [:]
     /// Cards seen so far.
     private(set) var people: [String: Person] = [:]
     /// Nil until the feed has loaded.
@@ -108,6 +111,7 @@ final class Social {
         connections = Connections()
         seenFollowersAt = .distantFuture
         countedAt = .distantPast
+        dismissedFollowers = [:]
         settled = nil
         people = [:]
         posts = nil
@@ -339,8 +343,11 @@ final class Social {
     // MARK: New followers
 
     private func seenKey(_ uid: String) -> String { "seen-followers-\(uid)" }
+    private func dismissedKey(_ uid: String) -> String { "dismissed-followers-\(uid)" }
 
     private func loadSeen(_ uid: String) {
+        let stored = defaults.dictionary(forKey: dismissedKey(uid)) as? [String: Double] ?? [:]
+        dismissedFollowers = stored.mapValues { Date(timeIntervalSinceReferenceDate: $0) }
         if let seen = defaults.object(forKey: seenKey(uid)) as? Date {
             seenFollowersAt = seen
         } else {
@@ -350,15 +357,43 @@ final class Social {
         }
     }
 
-    /// Followed since the last visit, newest first.
+    private func isDismissed(_ uid: String, followedAt: Date) -> Bool {
+        dismissedFollowers[uid].map { $0 >= followedAt } ?? false
+    }
+
+    /// Followed since the last visit and not dismissed, newest first.
     var newFollowers: [String] {
-        connections.followers.filter { $0.value > seenFollowersAt }.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.map(\.key)
+        connections.followers.filter { $0.value > seenFollowersAt && !isDismissed($0.key, followedAt: $0.value) }
+            .sorted { ($0.value, $0.key) > ($1.value, $1.key) }.map(\.key)
+    }
+
+    /// Everyone who follows you, newest first.
+    var followers: [String] {
+        connections.followers.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.map(\.key)
     }
 
     /// For the tab's badge: requests waiting, and followers not looked at yet.
     var badge: Int {
         guard state == .ready else { return 0 }
-        return connections.requests.count + connections.followers.values.count { $0 > max(seenFollowersAt, countedAt) }
+        return connections.requests.count + connections.followers.count { $0.value > max(seenFollowersAt, countedAt) && !isDismissed($0.key, followedAt: $0.value) }
+    }
+
+    /// Takes one person off the new-followers list. They still follow you.
+    func dismissFollower(_ follower: String) {
+        guard let uid, let at = connections.followers[follower] else { return }
+        dismissedFollowers[follower] = at
+        // Only people who still follow are worth remembering.
+        dismissedFollowers = dismissedFollowers.filter { connections.followers[$0.key] != nil }
+        defaults.set(dismissedFollowers.mapValues(\.timeIntervalSinceReferenceDate), forKey: dismissedKey(uid))
+    }
+
+    /// Everyone has been looked at, on the Followers page: nobody is new any more.
+    func seeAllFollowers() {
+        guard let uid, state == .ready else { return }
+        // Up to the newest follow too, in case the server's clock runs ahead of this one.
+        seenFollowersAt = max(.now, connections.followers.values.max() ?? .distantPast)
+        countedAt = seenFollowersAt
+        defaults.set(countedAt, forKey: seenKey(uid))
     }
 
     func markSeen() {
