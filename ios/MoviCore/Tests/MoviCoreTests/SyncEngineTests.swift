@@ -290,6 +290,89 @@ func cloud(_ ids: [Int], rev: Int = 0) -> CloudProfile { CloudProfile(library: l
         #expect(cloudMovies(w, "ann") == [3, 1, 2])
     }
 
+    @Test func signingOutEmptiesThePhoneAndSigningBackInBringsItAllBack() async {
+        let w = World()
+        w.docs["ann"] = CloudProfile(library: { var l = list([1, 2]); l.watchlist = [T(5)]; return l }(), rev: 0)
+        let d = Device(w, "ann")
+        d.boot()
+        await w.run(5)
+        d.setOnline(false)
+        d.add(3) // not saved yet
+        d.engine.putAway()
+        #expect(d.movies == [])
+        #expect(d.engine.library.watchlist.isEmpty)
+        d.uid = nil
+        d.boot() // a restart while signed out keeps it that way
+        #expect(d.movies == [])
+        d.setOnline(true)
+        d.engine.signIn("ann")
+        await w.run(20)
+        #expect(d.movies == [3, 1, 2])
+        #expect(d.engine.library.watchlist.map(\.id) == [.tmdb(5)])
+        #expect(cloudMovies(w, "ann") == [3, 1, 2])
+    }
+
+    @Test func aRemovalNotYetSavedAtSignOutStillSticks() async {
+        let w = World()
+        w.docs["ann"] = cloud([1, 2, 3])
+        let d = Device(w, "ann")
+        d.boot()
+        await w.run(5)
+        d.setOnline(false)
+        d.remove(.tmdb(2))
+        d.engine.putAway()
+        d.setOnline(true)
+        d.engine.signIn("ann")
+        await w.run(20)
+        #expect(cloudMovies(w, "ann") == [1, 3])
+        #expect(d.movies == [1, 3])
+    }
+
+    @Test func rankedWhileSignedOutThenBackIn() async {
+        let w = World()
+        w.docs["ann"] = CloudProfile(library: { var l = list([1, 2]); l.watchlist = [T(8), T(9)]; return l }(), rev: 0)
+        let d = Device(w, "ann")
+        d.boot()
+        await w.run(5)
+        d.engine.putAway()
+        d.add(8)       // the watchlist's title, ranked while signed out
+        d.add(1, at: 1) // and one the account already has
+        d.engine.signIn("ann")
+        await w.run(20)
+        #expect(Set(cloudMovies(w, "ann")) == [.tmdb(1), .tmdb(2), .tmdb(8)])
+        #expect(cloudMovies(w, "ann").count == 3)
+        #expect(w.docs["ann"]?.library.watchlist.map(\.id) == [.tmdb(9)])
+        #expect(d.movies == cloudMovies(w, "ann"))
+    }
+
+    @Test func afterSigningOutTheNextAccountSeesNoneOfTheFirst() async {
+        let w = World()
+        w.docs["ann"] = cloud([1, 2])
+        w.docs["bob"] = cloud([7])
+        let d = Device(w, "ann")
+        d.boot()
+        await w.run(5)
+        d.engine.putAway()
+        d.engine.signIn("bob")
+        await w.run(20)
+        #expect(d.movies == [7])
+        #expect(cloudMovies(w, "bob") == [7])
+        d.engine.putAway()
+        d.engine.signIn("ann")
+        await w.run(20)
+        #expect(d.movies == [1, 2])
+        #expect(cloudMovies(w, "ann") == [1, 2])
+    }
+
+    @Test func puttingAwayListsThatBelongToNobodyLeavesThemBe() {
+        let w = World()
+        let d = Device(w, nil)
+        d.storedLibrary = list([4])
+        d.boot()
+        d.engine.putAway()
+        #expect(d.movies == [4])
+    }
+
     @Test func aDeletedAccountsListsGoAndOnlyThose() async {
         let w = World()
         w.docs["ann"] = cloud([1, 2])

@@ -446,6 +446,18 @@
         }, retry(attempt));
       });
     }
+    function putAwayFor(owner) {
+      try {
+        const theirs = JSON.parse(storage.get(KEY + "-" + owner));
+        return theirs && typeof theirs === "object" && theirs.saved ? theirs : null;
+      } catch {
+        return null;
+      }
+    }
+    function takeBack(theirs, owner) {
+      saved = { base: null, backupDay: null, ...theirs.saved, owner, removed: { ...noRemovals(), ...theirs.saved.removed } };
+      if (saved.base) saved.base = toLibrary(saved.base);
+    }
     function stop() {
       generation++;
       if (timer) timers.clear(timer);
@@ -500,22 +512,24 @@
             status("blocked", error);
             return;
           }
-          let theirs = null;
-          try {
-            theirs = JSON.parse(storage.get(KEY + "-" + nextUid));
-          } catch {
-          }
+          const theirs = putAwayFor(nextUid);
           saved = { owner: nextUid, base: null, removed: noRemovals(), backupDay: null };
-          if (theirs && theirs.saved) {
-            saved = { ...saved, ...theirs.saved, owner: nextUid, removed: { ...noRemovals(), ...theirs.saved.removed } };
-            if (saved.base) saved.base = toLibrary(saved.base);
-          }
+          if (theirs) takeBack(theirs, nextUid);
           const seen2 = local;
           edits = noEdits();
           local = theirs && theirs.local ? toLibrary(theirs.local) : emptyLibrary();
           onLibrary(local, seen2, true);
+        } else if (!saved.owner) {
+          const theirs = putAwayFor(nextUid);
+          if (theirs) {
+            takeBack(theirs, nextUid);
+            const seen2 = local, kept = toLibrary(theirs.local || emptyLibrary());
+            local = isEmpty(seen2) ? kept : toLibrary(mergeProfiles(null, seen2, kept, noRemovals()));
+            onLibrary(local, seen2, true);
+          } else {
+            saved.removed = noRemovals();
+          }
         }
-        if (!saved.owner) saved.removed = noRemovals();
         saved.owner = nextUid;
         persist();
         uid = nextUid;
@@ -523,6 +537,27 @@
         watch(nextUid, 0);
       },
       signOut: stop,
+      // Signing out on purpose: this account's lists, unsaved edits and all, are put
+      // away until it signs in here again, and the page starts empty. Lists that
+      // belong to nobody stay. Returns false, changing nothing, if they can't be put
+      // away (storage full or blocked).
+      putAway() {
+        stop();
+        if (!saved.owner) return true;
+        try {
+          storage.set(KEY + "-" + saved.owner, JSON.stringify({ saved, local }));
+        } catch (error) {
+          status("blocked", error);
+          return false;
+        }
+        saved = { owner: null, base: null, removed: noRemovals(), backupDay: null };
+        edits = noEdits();
+        const seen2 = local;
+        local = emptyLibrary();
+        persist();
+        onLibrary(local, seen2, true);
+        return true;
+      },
       // For an account that has been deleted: its lists go from this device. Lists
       // belonging to any other account, or to nobody, are left alone.
       forget(goneUid) {
@@ -5533,6 +5568,7 @@
       if (!auth) return;
       if (sync) await Promise.race([sync.flush(), new Promise((r) => setTimeout(r, 3e3))]);
       await auth.signOut();
+      if (sync && !sync.putAway()) return showToast("Signed out. Your lists stay on this page: the browser had no room to put them away.");
       showToast("Signed out.");
     }
     async function revokeApple(target, token) {

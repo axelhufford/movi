@@ -123,6 +123,13 @@ final class LibraryStore {
 
     func signOut() { engine.signOut() }
 
+    /// Signing out on purpose: this account's lists wait, put away, for its next
+    /// sign-in here, and the phone shows empty lists.
+    func putAway() {
+        guard loadError == nil else { return }
+        engine.putAway()
+    }
+
     /// After this account has been deleted. Nobody else's lists are touched.
     func forget(_ uid: String) {
         guard loadError == nil else { return }

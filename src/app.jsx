@@ -3627,6 +3627,8 @@
         // this account's next sign-in.
         if (sync) await Promise.race([sync.flush(), new Promise(r => setTimeout(r, 3000))]);
         await auth.signOut();
+        // The lists wait here, put away, for this account's next sign-in.
+        if (sync && !sync.putAway()) return showToast("Signed out. Your lists stay on this page: the browser had no room to put them away.");
         showToast("Signed out.");
       }
 
