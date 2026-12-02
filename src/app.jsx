@@ -2288,7 +2288,7 @@
 
     function AuthBar({ user, onAppleSignIn, card, syncStatus, onAccount, onRestore, onSignIn, onSignOut, authLoading, authMode, setAuthMode,
       authEmail, setAuthEmail, authPassword, setAuthPassword, authDisplayName, setAuthDisplayName,
-      authError, onEmailSignIn, onEmailSignUp, onForgotPassword }) {
+      authError, onEmailSignIn, onEmailSignUp, onForgotPassword, hint }) {
       if (!FIREBASE_READY) return null;
 
       if (authLoading) {
@@ -2347,6 +2347,7 @@
       if (!user) {
         return (
           <div className="auth-bar" style={{flexDirection: "column", alignItems: "stretch", gap: "8px"}}>
+            {hint && <p className="auth-hint">{hint}</p>}
             <button className="auth-btn auth-btn-signin" onClick={onSignIn}>
               Sign in with Google
             </button>
@@ -4194,7 +4195,8 @@
                 authEmail={authEmail} setAuthEmail={setAuthEmail}
                 authPassword={authPassword} setAuthPassword={setAuthPassword}
                 authDisplayName={authDisplayName} setAuthDisplayName={setAuthDisplayName}
-                authError={authError} onEmailSignIn={handleEmailSignIn} onEmailSignUp={handleEmailSignUp} onAppleSignIn={handleAppleSignIn} onForgotPassword={handleForgotPassword} />
+                authError={authError} onEmailSignIn={handleEmailSignIn} onEmailSignUp={handleEmailSignUp} onAppleSignIn={handleAppleSignIn} onForgotPassword={handleForgotPassword}
+                hint={activeList.length > 0 ? "Sign in to save your rankings to the cloud and share them with friends." : null} />
 
           {titleRoute && (
             <TitlePage id={titleRoute.id} isTV={titleRoute.isTV} rankedList={activeList}
@@ -4205,21 +4207,6 @@
           )}
 
           {!titleRoute && <>
-          {FIREBASE_READY && !user && !authLoading && !authMode && activeList.length > 0 && (
-            <div className="signin-prompt">
-              <p>Sign in to save your rankings to the cloud and share them with friends.</p>
-              <button className="auth-btn auth-btn-signin" onClick={handleSignIn}>
-                Sign in with Google
-              </button>
-              <div style={{height: 8}} />
-              <AppleButton onClick={handleAppleSignIn} />
-              <div className="auth-divider" style={{margin:"8px 0"}}>or</div>
-              <button className="auth-btn auth-btn-email" onClick={() => setAuthMode("signin")}>
-                Sign in with Email
-              </button>
-            </div>
-          )}
-
           <div className="nav-tabs">
             <button className={`nav-tab ${tab === "rank" ? "active" : ""}`} onClick={() => setTab("rank")}>
               My Rankings
