@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Import your Letterboxd ratings and rank them head to head | Movirank</title>
+  <meta name="description" content="Bring your Letterboxd star ratings into Movirank and turn them into one ranked list. How to export your data, what gets imported, and how ties are settled." />
+  <link rel="canonical" href="https://movirank.com/letterboxd-import" />
+  <meta property="og:title" content="Import your Letterboxd ratings into Movirank" />
+  <meta property="og:description" content="Turn your star ratings into one ranked list, then settle the ties one matchup at a time." />
+  <meta property="og:image" content="https://movirank.com/og-image.png?v=4" />
+  <meta property="og:url" content="https://movirank.com/letterboxd-import" />
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="Movirank" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <meta name="apple-itunes-app" content="app-id=6841715070" />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700;9..144,800&family=Instrument+Sans:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/pages.css" />
+</head>
+<body>
+  <header>
+    <a class="logo" href="/" aria-label="Movirank home"><span class="strip" aria-hidden="true"><i>3</i><b>1</b><i>2</i></span>Movirank</a>
+    <nav><a href="/how-it-works">How it works</a><a href="/iphone">iPhone app</a><a href="/support">Support</a></nav>
+  </header>
+  <main>
+    <h1>Import your Letterboxd ratings</h1>
+    <p class="lead">Already rate films on Letterboxd? Bring those ratings into Movirank and turn them into one ranked list, from your favorite down.</p>
+
+    <h2>Why rank instead of rate?</h2>
+    <p>Star ratings bunch up. If forty films have four stars, which is your favorite of them? Movirank keeps films in one order, and asks <a href="/how-it-works">which of two you prefer</a> whenever it needs to know. Importing gives you a head start: your stars set the rough order, and you can sort out the ties from there.</p>
+
+    <h2>How to import</h2>
+    <ol>
+      <li>On Letterboxd, go to <b>Settings</b>, then <b>Data</b>, and choose <b>Export your data</b>. You’ll get a ZIP file.</li>
+      <li>Sign in at <a href="/">movirank.com</a> and open your movie ranking.</li>
+      <li>Choose <b>Import</b>, then pick the ZIP file. You can also pick just the <code>ratings.csv</code> file inside it.</li>
+      <li>Movirank finds each film and shows how many it matched. Check the list of any it couldn’t match, then choose <b>Import</b>.</li>
+    </ol>
+
+    <h2>What gets imported</h2>
+    <ul>
+      <li><b>Films you’ve given a star rating.</b> Films logged without a rating aren’t included, and neither are reviews, diary dates or lists.</li>
+      <li><b>In order of your stars.</b> Five-star films go at the top. Films with the same rating are ordered by their average rating on TMDB, so you have a sensible start to adjust.</li>
+      <li><b>Matched by title and year.</b> A few films, often shorts or very new releases, may not be found. You can add those by searching for them.</li>
+    </ul>
+
+    <h2>If you’ve already ranked some films</h2>
+    <p>You can <b>Merge</b> or <b>Replace All</b>. Merging keeps your list as it is and slots the new films in by their stars: a five-star film goes near the top, a two-and-a-half-star film near the middle. Replacing starts your movie list over from the import. For a day afterwards, the same browser offers to undo the import.</p>
+
+    <h2>Then settle the ties</h2>
+    <p>Re-rank any film to put it through a few matchups, or drag it into place. Your scores out of 10 follow from the order.</p>
+
+    <h2>On your iPhone too</h2>
+    <p>Import on the website, then sign in to the <a href="/iphone">Movirank iPhone app</a> with the same account. Your ranking is already there.</p>
+
+    <p class="note">Movirank isn’t affiliated with or endorsed by Letterboxd. The import only reads the file you choose; Movirank never asks for your Letterboxd password.</p>
+  </main>
+  <footer>
+    <p><a href="/">movirank.com</a> · <a href="/how-it-works">How it works</a> · <a href="/letterboxd-import">Letterboxd import</a> · <a href="/iphone">iPhone app</a> · <a href="/privacy">Privacy</a> · <a href="/support">Support</a></p>
+    <p>Made by <a href="https://axelhufford.com">Axel Hufford</a>. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+  </footer>
+</body>
+</html>

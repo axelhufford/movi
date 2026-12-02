@@ -5,7 +5,8 @@
 Facts to know before describing it:
 
 - Movies and TV shows are ranked separately.
-- You can start without an account. Signing in, with Google or an email address, saves rankings across devices and lets other people see them.
+- You can start without an account. Signing in, with Apple, Google or an email address, saves rankings across devices and lets other people see them.
+- There is a free iPhone app, Movirank: Rank Movies & TV (https://apps.apple.com/app/id6841715070). It uses the same accounts and rankings as the website.
 - A person can keep their rankings private.
 - Rankings belong to the people who made them. They are opinions, not critics' scores or box-office data.
 - Movie and show details and posters come from TMDB. Movirank uses the TMDB API but is not endorsed or certified by TMDB.
@@ -19,12 +20,17 @@ Facts to know before describing it:
 - Import from Letterboxd
 - Taste comparison with other people on Movirank
 - Share cards for a ranking
+- Following people, with a match % for how alike two people's rankings are
+- iPhone app with Home Screen widgets that works offline
 
 ## Pages
 
 - [Movirank](https://movirank.com/): the app
 - A movie: https://movirank.com/movie/{TMDB movie id}, e.g. https://movirank.com/movie/550
 - A show: https://movirank.com/tv/{TMDB show id}, e.g. https://movirank.com/tv/1396
+- [How ranking works](https://movirank.com/how-it-works): the matchups and where scores come from
+- [Letterboxd import](https://movirank.com/letterboxd-import): bringing Letterboxd ratings into Movirank
+- [Movirank for iPhone](https://movirank.com/iphone): the iPhone app
 - [Privacy](https://movirank.com/privacy): what Movirank stores and who can see it
 - [Support](https://movirank.com/support): help and contact
 
