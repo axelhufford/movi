@@ -1046,12 +1046,7 @@
     }
 
     /* Sign-in prompt */
-    .signin-prompt {
-      text-align: center; padding: 16px; background: var(--surface);
-      border-radius: var(--radius); margin-bottom: 20px;
-      border: 1px solid var(--border);
-    }
-    .signin-prompt p { color: var(--text-muted); font-size: 0.85rem; margin-bottom: 10px; }
+    .auth-hint { text-align: center; color: var(--text-muted); font-size: 0.85rem; margin: 0 0 4px; }
 
     /* Loading spinner */
     .spinner {
@@ -1233,7 +1228,7 @@
 
     /* Elevation on cards/modals/panels. List rows stay flat. */
     .auth-form, .profile-banner, .community-card, .trophy-card,
-    .stats-accordion, .signin-prompt {
+    .stats-accordion {
       box-shadow: var(--shadow-sm);
     }
     .comparison-box, .movie-detail-box, .import-modal, .expanded-cat-modal, .sharecard-modal {
@@ -1670,6 +1665,6 @@
   <script src="/nyt-lists.js?v=f06f95b2d8"></script>
   <script src="/firebase-config.js?v=265ac4fcf9"></script>
 
-  <script src="/app.js?v=88f82b5f2d"></script>
+  <script src="/app.js?v=04cef29389"></script>
 </body>
 </html>
