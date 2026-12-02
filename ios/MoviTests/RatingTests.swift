@@ -1,0 +1,47 @@
+import Foundation
+import MoviCore
+import Testing
+@testable import Movi
+
+@MainActor
+struct RatingTests {
+    private let defaults = UserDefaults(suiteName: UUID().uuidString)!
+    private func store() -> LibraryStore { LibraryStore(file: URL.temporaryDirectory.appending(path: "\(UUID().uuidString).json")) }
+    private func title(_ id: Int) -> Title { Title(id: .tmdb(id), title: "T\(id)") }
+
+    @Test func asksAfterTheTenthNewRanking() {
+        let ranker = Ranker(store: store(), defaults: defaults)
+        for id in 1...9 { ranker.finish(title(id), at: 0, in: .movies) }
+        #expect(ranker.ratingMoments == 0)
+        ranker.finish(title(10), at: 0, in: .tv)
+        #expect(ranker.rankedHere == 10)
+        #expect(ranker.ratingMoments == 1)
+        ranker.finish(title(11), at: 0, in: .movies)
+        #expect(ranker.ratingMoments == 1)
+    }
+
+    @Test func reRankingDoesNotCount() {
+        let ranker = Ranker(store: store(), defaults: defaults)
+        ranker.finish(title(1), at: 0, in: .movies)
+        ranker.finish(title(2), at: 0, in: .movies)
+        for _ in 1...20 { ranker.finish(title(1), at: 1, in: .movies) }
+        #expect(ranker.rankedHere == 2)
+        #expect(ranker.ratingMoments == 0)
+    }
+
+    @Test func theCountOutlastsARestart() {
+        let library = store()
+        let first = Ranker(store: library, defaults: defaults)
+        for id in 1...8 { first.finish(title(id), at: 0, in: .movies) }
+        let reopened = Ranker(store: library, defaults: defaults)
+        reopened.finish(title(9), at: 0, in: .movies)
+        reopened.finish(title(10), at: 0, in: .movies)
+        #expect(reopened.ratingMoments == 1)
+    }
+
+    @Test func asksAgainOnlyMuchLater() {
+        let ranker = Ranker(store: store(), defaults: defaults)
+        for id in 1...200 { ranker.finish(title(id), at: 0, in: .movies) }
+        #expect(ranker.ratingMoments == 3)
+    }
+}

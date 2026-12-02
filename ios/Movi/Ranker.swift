@@ -26,9 +26,21 @@ final class Ranker {
     var sharing: ShareItem?
     /// Counts finished rankings, so a search can close after one.
     private(set) var finished = 0
+    /// Goes up at a good moment to ask for an App Store rating: after the 10th, 50th and 200th
+    /// title ranked on this phone. Apple decides whether the request shows, at most three times a year.
+    private(set) var ratingMoments = 0
+    static let askForRatingAfter: Set<Int> = [10, 50, 200]
+    private static let rankedHereKey = "rankedHere"
     private let store: LibraryStore
+    @ObservationIgnored private let defaults: UserDefaults
 
-    init(store: LibraryStore) { self.store = store }
+    init(store: LibraryStore, defaults: UserDefaults = .standard) {
+        self.store = store
+        self.defaults = defaults
+    }
+
+    /// New titles ranked on this phone. Re-ranking doesn't count.
+    var rankedHere: Int { defaults.integer(forKey: Self.rankedHereKey) }
 
     /// Ranks it among movies or shows: the ones showing, unless told otherwise.
     func start(_ title: Title, in kind: MediaKind? = nil) {
@@ -53,9 +65,15 @@ final class Ranker {
     }
 
     func finish(_ title: Title, at index: Int, in kind: MediaKind) {
+        let isNew = !isRanked(title.id, in: kind)
         store.place(title, at: index, in: kind)
         matchup = nil
         finished += 1
+        if isNew {
+            let count = rankedHere + 1
+            defaults.set(count, forKey: Self.rankedHereKey)
+            if Self.askForRatingAfter.contains(count) { ratingMoments += 1 }
+        }
         let value = score(index: index, total: store.ranked(kind).count)
         withAnimation { notice = "\(title.title) ranked #\(index + 1) (\(value.formatted(.number.precision(.fractionLength(1)))))" }
         shareable = ShareItem(title.id, in: store.ranked(kind), isTV: kind == .tv)
