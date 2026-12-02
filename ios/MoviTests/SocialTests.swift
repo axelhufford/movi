@@ -326,6 +326,41 @@ struct SocialTests {
         #expect(social.newFollowers.isEmpty)
     }
 
+    @Test func aDismissedFollowerLeavesTheListButStillFollows() async {
+        var social = await signedIn(following: [:])
+        cloud.watching["me"]?(connected([:], followers: [:]))
+        social = await signedIn(following: [:])
+        let cat = Date.now.addingTimeInterval(60)
+        cloud.watching["me"]?(connected([:], followers: ["cat": cat, "dot": .now.addingTimeInterval(90)]))
+        #expect(social.newFollowers == ["dot", "cat"])
+        #expect(social.badge == 2)
+        social.dismissFollower("cat")
+        #expect(social.newFollowers == ["dot"])
+        #expect(social.badge == 1)
+        #expect(social.followers == ["dot", "cat"]) // still a follower
+        // Remembered on the next visit.
+        social = await signedIn(following: [:])
+        cloud.watching["me"]?(connected([:], followers: ["cat": cat]))
+        #expect(social.dismissedFollowers["cat"] == cat)
+        // Unfollowing and following again makes them new again.
+        let again = Date.now.addingTimeInterval(120)
+        #expect(social.newFollowers.isEmpty)
+        cloud.watching["me"]?(connected([:], followers: ["cat": again]))
+        #expect(social.newFollowers == ["cat"])
+    }
+
+    @Test func theFollowersPageClearsWhoIsNew() async {
+        var social = await signedIn(following: [:])
+        cloud.watching["me"]?(connected([:], followers: [:]))
+        social = await signedIn(following: [:])
+        cloud.watching["me"]?(connected([:], followers: ["cat": .now.addingTimeInterval(60)], requests: ["pat": .now]))
+        #expect(social.newFollowers == ["cat"])
+        social.seeAllFollowers()
+        #expect(social.newFollowers.isEmpty)
+        #expect(social.badge == 1) // the request still waits
+        #expect(social.followers == ["cat"])
+    }
+
     // MARK: Username and privacy
 
     @Test func pickingAUsernameOpensTheFeed() async throws {

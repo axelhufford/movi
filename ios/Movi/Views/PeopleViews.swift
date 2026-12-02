@@ -56,27 +56,62 @@ struct PersonRow<Trailing: View>: View {
     let person: Person
     let theme: Theme
     var note: String?
+    /// An award among the people you follow, explained on a tap.
+    var badge: Awards.Badge?
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
         HStack(spacing: 12) {
-            NavigationLink(value: person.uid) {
-                HStack(spacing: 12) {
-                    Avatar(name: person.displayName, photo: person.photo)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(person.displayName)\(person.isPrivate ? Text(" \(Image(systemName: "lock.fill"))").font(.caption) : Text(""))").font(.headline)
-                        Text("@\(person.username)").font(.caption).foregroundStyle(theme.muted)
-                        if let note { Text(note).font(.caption).foregroundStyle(theme.muted) }
+            VStack(alignment: .leading, spacing: 4) {
+                NavigationLink(value: person.uid) {
+                    HStack(spacing: 12) {
+                        Avatar(name: person.displayName, photo: person.photo)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(person.displayName)\(person.isPrivate ? Text(" \(Image(systemName: "lock.fill"))").font(.caption) : Text(""))").font(.headline)
+                            Text("@\(person.username)").font(.caption).foregroundStyle(theme.muted)
+                            if let note { Text(note).font(.caption).foregroundStyle(theme.muted) }
+                        }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                    .contentShape(.rect)
                 }
-                .contentShape(.rect)
+                .navigationLinkIndicatorVisibility(.hidden)
+                .accessibilityLabel("\(person.displayName), @\(person.username)\(person.isPrivate ? ", private account" : "")\(note.map { ", \($0)" } ?? "")")
+                // Beside the name, under the avatar's width.
+                if let badge { BadgeChip(badge: badge, theme: theme).padding(.leading, 52) }
             }
-            .navigationLinkIndicatorVisibility(.hidden)
-            .accessibilityLabel("\(person.displayName), @\(person.username)\(person.isPrivate ? ", private account" : "")\(note.map { ", \($0)" } ?? "")")
             trailing
         }
         .listRowBackground(theme.surface)
+    }
+}
+
+/// An award: tap it to see what it means.
+struct BadgeChip: View {
+    let badge: Awards.Badge
+    let theme: Theme
+    @State private var isShown = false
+
+    var body: some View {
+        Button { isShown = true } label: {
+            Text("\(badge.emoji) \(badge.label)").font(.caption.bold()).foregroundStyle(theme.text).lineLimit(1)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(.quaternary, in: .capsule)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Award: \(badge.label)")
+        .accessibilityHint("Shows what it means.")
+        .popover(isPresented: $isShown) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(badge.emoji) \(badge.label)").font(.system(.headline, design: .serif, weight: .bold))
+                Text(badge.tooltip).font(.subheadline)
+                Text("An award among the people you follow.").font(.caption).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 280, alignment: .leading)
+            .padding()
+            .presentationCompactAdaptation(.popover)
+        }
     }
 }
 
@@ -105,7 +140,18 @@ struct NewConnections: View {
             }
             if !new.isEmpty {
                 heading("New followers")
-                ForEach(new) { person in PersonRow(person: person, theme: theme) { FollowButton(person: person, theme: theme) } }
+                ForEach(new) { person in
+                    PersonRow(person: person, theme: theme) {
+                        FollowButton(person: person, theme: theme)
+                        Button { withAnimation { social.dismissFollower(person.uid) } } label: {
+                            Image(systemName: "xmark").font(.caption.bold()).foregroundStyle(theme.muted)
+                                .frame(width: 32, height: 32).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Dismiss \(person.displayName)")
+                        .accessibilityHint("They still follow you.")
+                    }
+                }
             }
         }
     }

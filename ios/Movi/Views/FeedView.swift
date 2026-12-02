@@ -10,7 +10,7 @@ struct FeedView: View {
     @State private var page = Page.feed
     @State private var isPicking = false
 
-    private enum Page: String, CaseIterable { case feed = "Feed", following = "Following", find = "Find" }
+    private enum Page: String, CaseIterable { case feed = "Feed", following = "Following", followers = "Followers", find = "Find" }
 
     private var theme: Theme { .of(ranker.kind) }
 
@@ -29,6 +29,7 @@ struct FeedView: View {
                     switch page {
                     case .feed: FeedList(theme: theme) { page = .find }
                     case .following: FollowingList(theme: theme) { page = .find }
+                    case .followers: FollowersList(theme: theme) { page = .find }
                     case .find: FindPeople(theme: theme)
                     }
                 }
@@ -215,6 +216,67 @@ struct TitleMenu: View {
 
 // MARK: Following
 
+/// Everyone who follows you, newest first: follow them back, or remove them.
+private struct FollowersList: View {
+    let theme: Theme
+    let find: () -> Void
+    @Environment(Social.self) private var social
+    @Environment(Ranker.self) private var ranker
+    @State private var busy: Set<String> = []
+    @State private var removing: Person?
+    @State private var isLoaded = false
+
+    var body: some View {
+        let uids = social.followers
+        let people = uids.compactMap { social.people[$0] }
+        List(people) { person in
+            PersonRow(person: person, theme: theme) { FollowButton(person: person, theme: theme) }
+                .disabled(busy.contains(person.uid))
+                .swipeActions { Button("Remove", role: .destructive) { removing = person } }
+                .contextMenu { Button("Remove Follower", systemImage: "person.badge.minus", role: .destructive) { removing = person } }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        // An alert, which names them: a dialog would point at the list rather than the row.
+        .alert(removing.map { "Remove \($0.displayName) from your followers?" } ?? "", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } },
+               presenting: removing) { person in
+            Button("Remove", role: .destructive) { remove(person) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("They won't be told. They can follow you again.")
+        }
+        .overlay {
+            if uids.isEmpty {
+                ContentUnavailableView {
+                    Label("No followers yet", systemImage: "person.2")
+                } description: {
+                    Text("Invite friends to follow you.")
+                } actions: {
+                    Button("Find people", action: find).buttonStyle(.borderedProminent)
+                }
+            } else if people.isEmpty {
+                if isLoaded { ContentUnavailableView("Couldn't load", systemImage: "wifi.slash", description: Text("Check your connection and try again.")) }
+                else { ProgressView() }
+            }
+        }
+        .task(id: uids) {
+            await social.load(uids)
+            isLoaded = true
+        }
+        // Looking here counts as seeing everyone, so the Feed stops calling them new.
+        .onAppear { social.seeAllFollowers() }
+    }
+
+    private func remove(_ person: Person) {
+        busy.insert(person.uid)
+        Task {
+            let said = await social.removeFollower(person)
+            withAnimation { ranker.notice = said }
+            busy.remove(person.uid)
+        }
+    }
+}
+
 private struct FollowingList: View {
     let theme: Theme
     let find: () -> Void
@@ -235,7 +297,7 @@ private struct FollowingList: View {
         List {
             if let awards, !awards.trophies.isEmpty, !people.isEmpty { shelf(awards.trophies) }
             ForEach(people) { person in
-                PersonRow(person: person, theme: theme, note: awards?.badges[person.uid].map { "\($0.emoji) \($0.label)" }) {
+                PersonRow(person: person, theme: theme, badge: awards?.badges[person.uid]) {
                     if let score = scores[person.uid] { MatchBadge(score: score, theme: theme) }
                 }
             }

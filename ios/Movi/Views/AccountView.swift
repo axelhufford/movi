@@ -37,11 +37,15 @@ struct AccountView: View {
             .navigationTitle("Account")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
+            // Whoever signs in next starts with empty fields, and with the question unanswered.
             .onChange(of: account.uid) { _, uid in
+                password = ""
                 guard uid == nil else { return }
+                email = ""
                 problem = nil
                 hasAccount = false
             }
+            .onChange(of: account.isUndecided) { hasAccount = false }
             .sheet(item: $sheet) { sheet in
                 switch sheet {
                 case .username: UsernameView(current: social.me)
