@@ -2048,7 +2048,43 @@
     const open = () => ctx.onViewProfile(person.uid);
     return /* @__PURE__ */ React.createElement("div", { className: "person-row", role: "button", tabIndex: 0, onClick: open, onKeyDown: (e) => {
       if (e.key === "Enter" && e.target === e.currentTarget) open();
-    } }, /* @__PURE__ */ React.createElement(Avatar, { person }), /* @__PURE__ */ React.createElement("div", { className: "person-info" }, /* @__PURE__ */ React.createElement("div", { className: "person-name" }, person.displayName, person.isPrivate && /* @__PURE__ */ React.createElement("span", { title: "Private account" }, " \u{1F512}")), /* @__PURE__ */ React.createElement("div", { className: "person-username" }, "@", person.username, note ? ` \xB7 ${note}` : ""), badge && /* @__PURE__ */ React.createElement(BadgeChip, { badge, name: person.uid === ctx.uid ? null : person.displayName })), score != null && /* @__PURE__ */ React.createElement("div", { className: "compatibility-badge " + (score >= 70 ? "compatibility-high" : score >= 40 ? "compatibility-mid" : "compatibility-low"), title: "How alike your rankings are" }, score, "%"), actions || /* @__PURE__ */ React.createElement(FollowButton, { person, ctx, small: true }));
+    } }, /* @__PURE__ */ React.createElement(Avatar, { person }), /* @__PURE__ */ React.createElement("div", { className: "person-info" }, /* @__PURE__ */ React.createElement("div", { className: "person-name" }, person.displayName, person.isPrivate && /* @__PURE__ */ React.createElement("span", { title: "Private account" }, " \u{1F512}")), /* @__PURE__ */ React.createElement("div", { className: "person-username" }, "@", person.username, note ? ` \xB7 ${note}` : ""), badge && /* @__PURE__ */ React.createElement(BadgeChip, { badge, name: person.uid === ctx.uid ? null : person.displayName })), score != null && /* @__PURE__ */ React.createElement(
+      MatchChip,
+      {
+        score,
+        name: person.displayName,
+        tipSide: "right",
+        className: "compatibility-badge " + (score >= 70 ? "compatibility-high" : score >= 40 ? "compatibility-mid" : "compatibility-low")
+      },
+      score,
+      "%"
+    ), actions || /* @__PURE__ */ React.createElement(FollowButton, { person, ctx, small: true }));
+  }
+  function matchExplanation(name) {
+    return `How alike ${name ? `your rankings and ${name}'s` : "your rankings"} are. It looks at the movies and shows you've both ranked: mostly whether you put them in similar places, and partly how many you have in common.`;
+  }
+  function MatchChip({ score, name, className, tipSide, children }) {
+    const [open, setOpen] = useState(false);
+    const close = (e) => {
+      e.stopPropagation();
+      setOpen(false);
+    };
+    const text = matchExplanation(name);
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        type: "button",
+        className: className + " has-tip",
+        "aria-label": `${score}% match. ${text}`,
+        onClick: (e) => {
+          e.stopPropagation();
+          setOpen(true);
+        },
+        onKeyDown: (e) => e.stopPropagation()
+      },
+      children,
+      /* @__PURE__ */ React.createElement("span", { className: "personal-badge-tip" + (tipSide === "right" ? " tip-right" : ""), role: "tooltip" }, text)
+    ), open && /* @__PURE__ */ React.createElement("div", { className: "badge-modal-backdrop", onClick: close }, /* @__PURE__ */ React.createElement("div", { className: "badge-modal", role: "dialog", "aria-modal": "true", "aria-label": `${score}% match`, onClick: (e) => e.stopPropagation() }, /* @__PURE__ */ React.createElement("button", { className: "badge-modal-close", "aria-label": "Close", onClick: close }, "\xD7"), /* @__PURE__ */ React.createElement("div", { className: "badge-modal-emoji" }, score, "%"), /* @__PURE__ */ React.createElement("div", { className: "badge-modal-label" }, "Match", name ? ` with ${name}` : ""), /* @__PURE__ */ React.createElement("div", { className: "badge-modal-tooltip" }, text), /* @__PURE__ */ React.createElement("div", { className: "badge-modal-who", style: { marginTop: 12, marginBottom: 0 } }, "100% would be the same titles in the same order."), /* @__PURE__ */ React.createElement("button", { className: "badge-modal-action", onClick: close, autoFocus: true }, "Got it"))));
   }
   function BadgeChip({ badge, name }) {
     const [open, setOpen] = useState(false);
@@ -2334,7 +2370,7 @@
     const count = (list) => list === void 0 ? "\u2013" : list === null ? "\u{1F512}" : list.length >= 200 ? "200+" : list.length;
     const followsMe = connections.followers.has(person.uid);
     const blocked = connections.blocked.has(person.uid);
-    return /* @__PURE__ */ React.createElement("div", { className: "profile-social" }, /* @__PURE__ */ React.createElement("div", { className: "person-username" }, "@", person.username, followsMe && /* @__PURE__ */ React.createElement("span", { className: "follows-you" }, "Follows you")), uid && /* @__PURE__ */ React.createElement("div", { className: "profile-counts" }, /* @__PURE__ */ React.createElement("button", { disabled: !lists.followers, onClick: () => setOpen("followers") }, /* @__PURE__ */ React.createElement("b", null, count(lists.followers)), " ", lists.followers && lists.followers.length === 1 ? "follower" : "followers"), /* @__PURE__ */ React.createElement("button", { disabled: !lists.following, onClick: () => setOpen("following") }, /* @__PURE__ */ React.createElement("b", null, count(lists.following)), " following"), score != null && /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, score, "%"), " match")), /* @__PURE__ */ React.createElement("div", { className: "profile-actions" }, /* @__PURE__ */ React.createElement(FollowButton, { person, ctx }), uid && uid !== person.uid && /* @__PURE__ */ React.createElement("button", { className: "follow-btn", "aria-haspopup": "menu", "aria-expanded": menu, "aria-label": "More", onClick: () => setMenu((m) => !m) }, "\u2022\u2022\u2022")), menu && /* @__PURE__ */ React.createElement("div", { className: "social-links profile-menu", role: "menu" }, followsMe && /* @__PURE__ */ React.createElement("button", { role: "menuitem", onClick: () => {
+    return /* @__PURE__ */ React.createElement("div", { className: "profile-social" }, /* @__PURE__ */ React.createElement("div", { className: "person-username" }, "@", person.username, followsMe && /* @__PURE__ */ React.createElement("span", { className: "follows-you" }, "Follows you")), uid && /* @__PURE__ */ React.createElement("div", { className: "profile-counts" }, /* @__PURE__ */ React.createElement("button", { disabled: !lists.followers, onClick: () => setOpen("followers") }, /* @__PURE__ */ React.createElement("b", null, count(lists.followers)), " ", lists.followers && lists.followers.length === 1 ? "follower" : "followers"), /* @__PURE__ */ React.createElement("button", { disabled: !lists.following, onClick: () => setOpen("following") }, /* @__PURE__ */ React.createElement("b", null, count(lists.following)), " following"), score != null && /* @__PURE__ */ React.createElement(MatchChip, { score, name: person.displayName, className: "profile-match" }, /* @__PURE__ */ React.createElement("b", null, score, "%"), " match")), /* @__PURE__ */ React.createElement("div", { className: "profile-actions" }, /* @__PURE__ */ React.createElement(FollowButton, { person, ctx }), uid && uid !== person.uid && /* @__PURE__ */ React.createElement("button", { className: "follow-btn", "aria-haspopup": "menu", "aria-expanded": menu, "aria-label": "More", onClick: () => setMenu((m) => !m) }, "\u2022\u2022\u2022")), menu && /* @__PURE__ */ React.createElement("div", { className: "social-links profile-menu", role: "menu" }, followsMe && /* @__PURE__ */ React.createElement("button", { role: "menuitem", onClick: () => {
       setMenu(false);
       act.removeFollower(person);
     } }, "Remove follower"), /* @__PURE__ */ React.createElement("button", { role: "menuitem", onClick: () => {

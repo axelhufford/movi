@@ -535,7 +535,13 @@
       font-size: 0.75rem; font-weight: 500; line-height: 1.35; white-space: normal; text-align: left;
       opacity: 0; pointer-events: none; transform: translateY(2px); transition: opacity 0.12s, transform 0.12s;
     }
-    @media (hover: hover) { .personal-badge:hover .personal-badge-tip { opacity: 1; transform: none; } }
+    @media (hover: hover) { .personal-badge:hover .personal-badge-tip, .has-tip:hover .personal-badge-tip { opacity: 1; transform: none; } }
+    .has-tip { position: relative; font-family: inherit; }
+    .has-tip .personal-badge-tip { font-weight: 500; }
+    .personal-badge-tip.tip-right { left: auto; right: 0; }
+    button.compatibility-badge { border: none; cursor: pointer; }
+    .profile-match { background: none; border: none; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+    .profile-match:hover b { color: var(--accent); }
     .personal-badge:active { transform: scale(0.96); }
     .personal-badge-emoji { font-size: 0.85rem; line-height: 1; }
     .personal-badge-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1692,6 +1698,6 @@
   <script src="/nyt-lists.js?v=f06f95b2d8"></script>
   <script src="/firebase-config.js?v=265ac4fcf9"></script>
 
-  <script src="/app.js?v=0e7f1e69e8"></script>
+  <script src="/app.js?v=06efbf1843"></script>
 </body>
 </html>

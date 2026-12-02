@@ -298,7 +298,7 @@ private struct FollowingList: View {
             if let awards, !awards.trophies.isEmpty, !people.isEmpty { shelf(awards.trophies) }
             ForEach(people) { person in
                 PersonRow(person: person, theme: theme, badge: awards?.badges[person.uid]) {
-                    if let score = scores[person.uid] { MatchBadge(score: score, theme: theme) }
+                    if let score = scores[person.uid] { MatchBadge(score: score, theme: theme, name: person.displayName) }
                 }
             }
         }
@@ -371,13 +371,40 @@ private extension FollowingList {
     }
 }
 
+/// How alike someone's rankings are to yours. Tap it to see what that means.
 struct MatchBadge: View {
     let score: Int
     let theme: Theme
+    /// Whose it is, for the explanation.
+    var name: String? = nil
+    @State private var isShown = false
 
     var body: some View {
-        Text("\(score)%").font(.subheadline.bold().monospacedDigit())
-            .foregroundStyle(score >= 70 ? theme.scoreHigh : score >= 40 ? theme.scoreMid : theme.muted)
-            .accessibilityLabel("\(score) percent match with your rankings")
+        Button { isShown = true } label: {
+            Text("\(score)%").font(.subheadline.bold().monospacedDigit())
+                .foregroundStyle(score >= 70 ? theme.scoreHigh : score >= 40 ? theme.scoreMid : theme.muted)
+                .padding(.vertical, 4).contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("\(score) percent match with your rankings")
+        .accessibilityHint("Shows what it means.")
+        // Below the %, which sits at the edge of the row: beside it there's too little room.
+        .popover(isPresented: $isShown, arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(score)% match").font(.system(.headline, design: .serif, weight: .bold))
+                Text(Self.explanation(name)).font(.subheadline)
+                Text("100% would be the same titles in the same order.").font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(width: 270, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding()
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    /// Matches `computeCompatibility`: mostly how alike the shared titles are placed,
+    /// partly how many titles are shared.
+    static func explanation(_ name: String?) -> String {
+        "How alike \(name.map { "your rankings and \($0)'s" } ?? "your rankings") are. It looks at the movies and shows you've both ranked: mostly whether you put them in similar places, and partly how many you have in common."
     }
 }
