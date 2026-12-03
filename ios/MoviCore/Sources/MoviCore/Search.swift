@@ -1,0 +1,59 @@
+// Finding people by any word of their name. Mirrors src/core/people.mjs;
+// shared/fixtures/people.json holds the two to the same answers.
+
+private let keyLength = 15
+private let keyCount = 100
+private let letters: Set<Unicode.GeneralCategory> = [.uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter, .decimalNumber, .letterNumber, .otherNumber]
+private let marks: Set<Unicode.GeneralCategory> = [.nonspacingMark, .spacingMark, .enclosingMark]
+
+/// The words of a name, for searching: lowercase, without accents, split at anything that
+/// isn't a letter or a digit. "Zoë O'Brien-Smith" is zoe, o, brien, smith.
+public func searchWords(_ text: String) -> [String] {
+    var lowered = String.UnicodeScalarView()
+    for scalar in text.unicodeScalars {
+        for low in String(scalar).lowercased().unicodeScalars { lowered.append(low == "\u{3C2}" ? "\u{3C3}" : low) }
+    }
+    var words: [String] = [], word = String.UnicodeScalarView()
+    for scalar in String(lowered).decomposedStringWithCompatibilityMapping.unicodeScalars {
+        let category = scalar.properties.generalCategory
+        if marks.contains(category) { continue }
+        if letters.contains(category) {
+            word.append(scalar)
+        } else if !word.isEmpty {
+            words.append(String(word))
+            word = String.UnicodeScalarView()
+        }
+    }
+    if !word.isEmpty { words.append(String(word)) }
+    return words
+}
+
+/// What a card can be found by: the start of every word of its name and username, two
+/// letters or more.
+public func nameKeys(displayName: String, username: String) -> [String] {
+    var keys: [String] = [], seen = Set<[Unicode.Scalar]>()
+    for word in searchWords(displayName) + searchWords(username) {
+        let scalars = Array(word.unicodeScalars)
+        guard scalars.count >= 2 else { continue }
+        for length in 2...min(scalars.count, keyLength) where seen.insert(Array(scalars[..<length])).inserted {
+            keys.append(String(String.UnicodeScalarView(scalars[..<length])))
+        }
+    }
+    return Array(keys.prefix(keyCount))
+}
+
+/// The key to look a search up by: its longest word, as long as a stored key can be. Nil if
+/// nothing typed is two letters long.
+public func searchKey(_ text: String) -> String? {
+    let words = searchWords(text).map { Array($0.unicodeScalars) }.filter { $0.count >= 2 }
+    guard var longest = words.first else { return nil }
+    for word in words.dropFirst() where word.count > longest.count { longest = word }
+    return String(String.UnicodeScalarView(longest.prefix(keyLength)))
+}
+
+/// Whether every word typed starts a word of the person's name or username.
+public func matchesSearch(_ text: String, displayName: String, username: String) -> Bool {
+    let typed = searchWords(text).map { Array($0.unicodeScalars) }
+    let words = (searchWords(displayName) + searchWords(username)).map { Array($0.unicodeScalars) }
+    return !typed.isEmpty && typed.allSatisfy { part in words.contains { $0.starts(with: part) } }
+}

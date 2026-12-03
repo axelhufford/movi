@@ -285,7 +285,7 @@ export function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onIn
     setError("");
     try {
       if (name !== card.username) await social.claimUsername(user, name, { displayName: shown });
-      else await social.setDisplayName(user.uid, shown);
+      else await social.setDisplayName(user.uid, shown, card.username);
       await onCard();
       onToast("Saved.");
     } catch (e) {
@@ -344,6 +344,7 @@ export function InviteModal({ card, onClose, onToast }) {
     else copy();
   };
   const copy = () => navigator.clipboard ? navigator.clipboard.writeText(link).then(() => onToast("Link copied."), () => onToast(link)) : onToast(link);
+  const message = `Follow me on Movirank, where I rank the movies and shows I've seen: ${link}`;
   return (
     <Modal title="Invite friends" onClose={onClose}>
       <p>They'll see your profile with a Follow button.</p>
@@ -352,6 +353,10 @@ export function InviteModal({ card, onClose, onToast }) {
       <div className="import-btns">
         <button className="import-btn import-btn-primary" onClick={share}>Share</button>
         <button className="import-btn import-btn-secondary" onClick={copy}>Copy link</button>
+      </div>
+      <div className="import-btns">
+        <a className="import-btn import-btn-secondary" href={`sms:?&body=${encodeURIComponent(message)}`}>Text</a>
+        <a className="import-btn import-btn-secondary" href={`mailto:?subject=${encodeURIComponent("Follow me on Movirank")}&body=${encodeURIComponent(message)}`}>Email</a>
       </div>
     </Modal>
   );
@@ -651,32 +656,84 @@ function Following({ ctx, myMovies, myTv, me, tools, onFind }) {
   );
 }
 
-function FindPeople({ ctx, library, onInvite }) {
+// Who to suggest following, from four places, each person once and in this
+// order. Loaded once while the Feed tab is open, so following someone doesn't
+// reshuffle the lists.
+const SUGGESTED = ["back", "friends", "alike", "taste", "fresh"];
+function useSuggestions(ctx, library) {
+  const { social, uid, connections } = ctx;
+  const [found, setFound] = useState(null);
+  useEffect(() => {
+    if (!connections.ready) return;
+    let on = true;
+    const safe = (promise, what) => promise.catch(e => { console.error(`${what} suggestions couldn't load:`, e); return []; });
+    Promise.all([
+      social.suggestFollowBack(uid, connections).slice(0, 30),
+      safe(social.suggestFriends(uid, connections), "Friends of friends"),
+      safe(social.suggestAlike(uid, connections), "Similar follows"),
+      safe(social.suggestTaste(uid, library, connections), "Similar taste"),
+      safe(social.suggestNew(uid, connections), "New account"),
+    ]).then(async lists => {
+      const cards = await social.getCards([...new Set(lists.flat().flatMap(s => [s.uid, ...(s.via || [])]))]);
+      const seen = new Set();
+      const out = {};
+      SUGGESTED.forEach((kind, i) => {
+        out[kind] = lists[i].filter(s => cards.get(s.uid) && !seen.has(s.uid) && seen.add(s.uid)).map(s => ({
+          ...s, kind, person: cards.get(s.uid), names: (s.via || []).map(v => cards.get(v) && cards.get(v).displayName).filter(Boolean),
+        }));
+      });
+      if (on) setFound(out);
+    }).catch(e => { console.error("Suggestions couldn't load:", e); if (on) setFound(Object.fromEntries(SUGGESTED.map(kind => [kind, []]))); });
+    return () => { on = false; };
+  }, [connections.ready]);
+  return found;
+}
+
+function suggestionNote(s) {
+  const n = s.names;
+  if (s.kind === "back") return "Follows you";
+  if (s.kind === "fresh") {
+    const day = t => new Date(t).setHours(0, 0, 0, 0);
+    const days = Math.round((day(Date.now()) - day(s.joined)) / 86_400_000);
+    return days < 1 ? "Joined today" : days === 1 ? "Joined yesterday" : `Joined ${days} days ago`;
+  }
+  if (s.kind === "taste") return `${s.shared} shared ${s.shared === 1 ? "favorite" : "favorites"}`;
+  if (s.kind === "alike") return n.length === 2 ? `Follows ${n[0]} and ${n[1]} too` : `Follows ${n[0]} and ${n.length - 1} others you follow`;
+  return n.length === 1 ? `Followed by ${n[0]}` : n.length === 2 ? `Followed by ${n[0]} and ${n[1]}` : `Followed by ${n[0]} and ${n.length - 1} others`;
+}
+
+// A few suggestions at the top of the Feed. ✕ stops suggesting someone, here and in Find.
+function SuggestedForYou({ ctx, suggestions, shows, onHide, onSeeAll }) {
+  if (!suggestions) return null;
+  const list = SUGGESTED.flatMap(kind => suggestions[kind]).filter(shows).slice(0, 3);
+  if (!list.length) return null;
+  return (
+    <div className="social-card">
+      <div className="community-section-label">Suggested for you</div>
+      {list.map(s => <PersonRow key={s.uid} person={s.person} ctx={ctx} note={suggestionNote(s)} actions={<div className="person-actions">
+        <FollowButton person={s.person} ctx={ctx} small />
+        <button className="dismiss-btn" aria-label={`Stop suggesting ${s.person.displayName}`} title="Don't suggest"
+          onClick={e => { e.stopPropagation(); onHide(s.uid); }}>&times;</button>
+      </div>} />)}
+      <button className="activity-more" onClick={onSeeAll}>See more people</button>
+    </div>
+  );
+}
+
+const SUGGESTION_LABELS = { back: "Follows you", friends: "Friends of friends", alike: "Follows the same people", taste: "Similar taste", fresh: "New on Movirank" };
+
+function FindPeople({ ctx, suggestions, shows, onInvite }) {
   const { social, uid, connections } = ctx;
   const [text, setText] = useState("");
   const [found, setFound] = useState(null);
-  const [friends, setFriends] = useState(null);
-  const [taste, setTaste] = useState(null);
   useEffect(() => {
     if (text.trim().length < 2) return setFound(null);
     let on = true;
     const t = setTimeout(() => social.search(text).then(r => { if (on) setFound(r); }, e => { console.error(e); if (on) setFound([]); }), 300);
     return () => { on = false; clearTimeout(t); };
   }, [text]);
-  // Loaded once per visit, so following someone doesn't reshuffle the list.
-  useEffect(() => {
-    if (!connections.ready) return;
-    let on = true;
-    const load = (promise, set) => promise.then(async list => {
-      const cards = await social.getCards([...new Set(list.flatMap(s => [s.uid, ...(s.via || [])]))]);
-      if (on) set(list.filter(s => cards.get(s.uid)).map(s => ({ ...s, person: cards.get(s.uid), names: (s.via || []).map(v => cards.get(v) && cards.get(v).displayName).filter(Boolean) })));
-    }).catch(e => { console.error("Suggestions couldn't load:", e); if (on) set([]); });
-    load(social.suggestFriends(uid, connections), setFriends);
-    load(social.suggestTaste(uid, library, connections), setTaste);
-    return () => { on = false; };
-  }, [connections.ready]);
   const visible = p => p.uid !== uid && !connections.blocked.has(p.uid);
-  const mutual = names => (names.length === 1 ? `Followed by ${names[0]}` : names.length === 2 ? `Followed by ${names[0]} and ${names[1]}` : `Followed by ${names[0]} and ${names.length - 1} others`);
+  const sections = suggestions && SUGGESTED.map(kind => [kind, suggestions[kind].filter(shows)]).filter(([, list]) => list.length);
   return (
     <>
       <div className="find-row">
@@ -686,13 +743,10 @@ function FindPeople({ ctx, library, onInvite }) {
       {found ? (found.filter(visible).length
         ? <div className="person-list">{found.filter(visible).map(p => <PersonRow key={p.uid} person={p} ctx={ctx} />)}</div>
         : <Empty><p>No one found. Check the spelling, or invite them.</p></Empty>) : <>
-        {!friends || !taste ? <Loading /> : <>
-          {friends.filter(s => visible(s.person)).length > 0 && <><div className="community-section-label">Friends of friends</div>
-            <div className="person-list">{friends.filter(s => visible(s.person)).map(s => <PersonRow key={s.uid} person={s.person} ctx={ctx} note={mutual(s.names)} />)}</div></>}
-          {taste.filter(s => visible(s.person)).length > 0 && <><div className="community-section-label">Similar taste</div>
-            <div className="person-list">{taste.filter(s => visible(s.person)).map(s => <PersonRow key={s.uid} person={s.person} ctx={ctx} note={`${s.shared} shared ${s.shared === 1 ? "favorite" : "favorites"}`} />)}</div></>}
-          {!friends.length && !taste.length && <Empty><p>No suggestions yet. Search for friends, or invite them.</p></Empty>}
-        </>}
+        {!sections ? <Loading /> : sections.length ? sections.map(([kind, list]) => <React.Fragment key={kind}>
+          <div className="community-section-label">{SUGGESTION_LABELS[kind]}</div>
+          <div className="person-list">{list.map(s => <PersonRow key={s.uid} person={s.person} ctx={ctx} note={kind === "back" ? null : suggestionNote(s)} />)}</div>
+        </React.Fragment>) : <Empty><p>No suggestions yet. Search for friends, or invite them.</p></Empty>}
       </>}
     </>
   );
@@ -700,6 +754,25 @@ function FindPeople({ ctx, library, onInvite }) {
 
 export function FeedTab({ ctx, user, account, library, tools, onMovieClick, onInvite, onSignIn, onPickUsername, seenAt, dismissed, onDismissFollower, onSeeFollowers, adminPanel }) {
   const [view, setView] = useState("feed");
+  const suggestions = useSuggestions(ctx, library);
+  // Suggestions hidden with ✕, kept on this device.
+  const hiddenKey = ctx.uid ? "movi-hidden-suggestions-" + ctx.uid : null;
+  const [hidden, setHidden] = useState(() => new Set());
+  useEffect(() => {
+    let stored = [];
+    try { stored = JSON.parse(hiddenKey && localStorage.getItem(hiddenKey)) || []; } catch { /* unreadable: none */ }
+    setHidden(new Set(stored));
+  }, [hiddenKey]);
+  function hide(uid) {
+    const next = new Set([...hidden, uid].slice(-500));
+    setHidden(next);
+    try { localStorage.setItem(hiddenKey, JSON.stringify([...next])); } catch { /* private window */ }
+  }
+  // Someone dismissed from "New followers" isn't suggested to follow back either.
+  const shows = s => s.uid !== ctx.uid && !ctx.connections.blocked.has(s.uid) && !hidden.has(s.uid)
+    && !(s.kind === "back" && dismissed[s.uid] >= ctx.connections.followers.get(s.uid));
+  // New followers are listed on their own just above, so not suggested twice.
+  const inFeed = s => shows(s) && !(s.kind === "back" && ctx.connections.followers.get(s.uid) > seenAt);
   // Looking at the Followers list counts as seeing everyone on it.
   const open = id => { setView(id); if (id === "followers") onSeeFollowers(); };
   if (!user) return <div className="community-section"><Empty><p>Sign in to follow friends and see what they're ranking.</p><button className="import-btn import-btn-primary" onClick={onSignIn}>Sign in</button></Empty></div>;
@@ -711,10 +784,10 @@ export function FeedTab({ ctx, user, account, library, tools, onMovieClick, onIn
   return (
     <div className="community-section">
       <div className="profile-subtabs" role="tablist">{tabs.map(([id, label]) => <button key={id} role="tab" aria-selected={view === id} className={"profile-subtab" + (view === id ? " active" : "")} onClick={() => open(id)}>{label}</button>)}</div>
-      {view === "feed" && <><Requests ctx={ctx} /><NewFollowers ctx={ctx} since={seenAt} dismissed={dismissed} onDismiss={onDismissFollower} /><Feed ctx={ctx} onMovieClick={onMovieClick} timeAgo={tools.timeAgo} onFind={() => setView("find")} /></>}
+      {view === "feed" && <><Requests ctx={ctx} /><NewFollowers ctx={ctx} since={seenAt} dismissed={dismissed} onDismiss={onDismissFollower} /><SuggestedForYou ctx={ctx} suggestions={suggestions} shows={inFeed} onHide={hide} onSeeAll={() => setView("find")} /><Feed ctx={ctx} onMovieClick={onMovieClick} timeAgo={tools.timeAgo} onFind={() => setView("find")} /></>}
       {view === "following" && <Following ctx={ctx} myMovies={library.movies} myTv={library.tvShows} me={account.card} tools={tools} onFind={() => setView("find")} />}
       {view === "followers" && <Followers ctx={ctx} onFind={() => setView("find")} />}
-      {view === "find" && <FindPeople ctx={ctx} library={library} onInvite={onInvite} />}
+      {view === "find" && <FindPeople ctx={ctx} suggestions={suggestions} shows={shows} onInvite={onInvite} />}
       {adminPanel}
     </div>
   );

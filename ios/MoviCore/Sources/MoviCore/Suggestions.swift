@@ -1,3 +1,5 @@
+import Foundation
+
 // Who to follow. Mirrors src/core/people.mjs; shared/fixtures/suggestions.json holds
 // the two to the same answers.
 
@@ -38,4 +40,32 @@ public func similarTaste(_ mine: [String], _ people: [Person], me: String, follo
     }
     found.sort { $0.score != $1.score ? $0.score > $1.score : $0.suggestion.uid < $1.suggestion.uid }
     return found.map(\.suggestion)
+}
+
+/// People who follow me that I don't follow or haven't asked to follow, newest first.
+public func followBack(_ followers: [String: Date], me: String, following: Set<String>, hidden: Set<String> = []) -> [String] {
+    followers.filter { $0.key != me && !following.contains($0.key) && !hidden.contains($0.key) }
+        .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
+}
+
+/// `connections` are follows of people I follow. People who follow at least `least` of the
+/// same people as me; `via` holds the ones we both follow. Most in common first.
+/// Public accounts that joined in the last `days` days, newest first: not me, nobody
+/// I follow or have asked to, nobody hidden. As on the website.
+public func newcomers(_ people: [Person], me: String, following: Set<String>, hidden: Set<String> = [], now: Date = .now, days: Int = 30) -> [String] {
+    people.compactMap { person -> (uid: String, joined: Date)? in
+        guard let joined = person.joined, !person.isPrivate, now.timeIntervalSince(joined) <= Double(days) * 86_400,
+              person.uid != me, !following.contains(person.uid), !hidden.contains(person.uid) else { return nil }
+        return (person.uid, joined)
+    }
+    .sorted { $0.joined != $1.joined ? $0.joined > $1.joined : $0.uid < $1.uid }.map(\.uid)
+}
+
+public func similarFollows(_ connections: [(follower: String, followee: String)], me: String, following: Set<String>, hidden: Set<String> = [], least: Int = 2) -> [FriendSuggestion] {
+    var via: [String: [String]] = [:]
+    for (follower, followee) in connections where follower != me && !following.contains(follower) && !hidden.contains(follower) {
+        if !via[follower, default: []].contains(followee) { via[follower, default: []].append(followee) }
+    }
+    return via.filter { $0.value.count >= least }.map { FriendSuggestion(uid: $0.key, via: $0.value) }
+        .sorted { $0.via.count != $1.via.count ? $0.via.count > $1.via.count : $0.uid < $1.uid }
 }

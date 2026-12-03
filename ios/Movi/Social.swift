@@ -28,10 +28,33 @@ final class Social {
     /// Lists of the people followed, for comparing with yours. Nil until loaded.
     private(set) var rankings: [String: Rankings]?
 
+    /// Each person once, in the first list they fit.
     struct Suggestions: Equatable {
+        /// People who follow you that you don't follow, newest first.
+        var back: [String] = []
         var friends: [FriendSuggestion] = []
+        /// People who follow two or more of the people you follow.
+        var alike: [FriendSuggestion] = []
         var taste: [TasteSuggestion] = []
+        /// Public accounts from the last 30 days, newest first.
+        var fresh: [String] = []
+
+        var all: [Suggested] {
+            back.map { Suggested(uid: $0, kind: .back) } + friends.map { Suggested(uid: $0.uid, kind: .friends, via: $0.via) }
+                + alike.map { Suggested(uid: $0.uid, kind: .alike, via: $0.via) } + taste.map { Suggested(uid: $0.uid, kind: .taste, shared: $0.shared) }
+                + fresh.map { Suggested(uid: $0, kind: .fresh) }
+        }
     }
+    struct Suggested: Identifiable, Equatable {
+        enum Kind: CaseIterable { case back, friends, alike, taste, fresh }
+        let uid: String
+        let kind: Kind
+        var via: [String] = []
+        var shared = 0
+        var id: String { uid }
+    }
+    /// Not to be suggested again, with ✕. Kept on this phone only.
+    private(set) var hiddenSuggestions: Set<String> = []
     /// Nil until loaded. Kept for the visit, so following someone doesn't reshuffle it.
     private(set) var suggestions: Suggestions?
 
@@ -41,6 +64,7 @@ final class Social {
     @ObservationIgnored private var hasCard = false
     @ObservationIgnored private var hasConnections = false
     @ObservationIgnored private var settled: (uid: String, isPrivate: Bool)?
+    @ObservationIgnored private var keysCheckedFor: String?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var feedFor: (uids: Set<String>, at: Date)?
     @ObservationIgnored private var rankingsFor: Set<String>?
@@ -112,6 +136,7 @@ final class Social {
         seenFollowersAt = .distantFuture
         countedAt = .distantPast
         dismissedFollowers = [:]
+        hiddenSuggestions = []
         settled = nil
         people = [:]
         posts = nil
@@ -125,6 +150,7 @@ final class Social {
     func forget(_ uid: String) {
         if self.uid == uid { signOut() }
         defaults.removeObject(forKey: seenKey(uid))
+        defaults.removeObject(forKey: hiddenKey(uid))
     }
 
     /// Starts over after a failure, or to see whether a username has been picked.
@@ -288,7 +314,14 @@ final class Social {
         let found = try await backend.search(query, limit: 12)
         guard mine == generation else { throw CancellationError() }
         remember(found)
-        return found.filter { $0.uid != uid && !connections.blocked.contains($0.uid) }
+        // Usernames that start with it first, then whole names, then any word of a name.
+        func rank(_ person: Person) -> Int {
+            person.username.hasPrefix(query) ? 0 : person.displayName.lowercased().hasPrefix(query) ? 1 : 2
+        }
+        return Array(found.filter { $0.uid != uid && !connections.blocked.contains($0.uid) }
+            .filter { rank($0) < 2 || matchesSearch(query, displayName: $0.displayName, username: $0.username) }
+            .sorted { (rank($0), $0.displayName.lowercased(), $0.uid) < (rank($1), $1.displayName.lowercased(), $1.uid) }
+            .prefix(12))
     }
 
     /// Nil when this account may not see.
@@ -303,23 +336,58 @@ final class Social {
         remember(found, for: mine)
     }
 
-    /// Friends of friends, and people with favorites in common.
+    /// People who follow you, friends of friends, people who follow the same people
+    /// you do, people with favorites in common, and people new to Movirank.
     func loadSuggestions(_ library: Library, force: Bool = false) async {
         guard state == .ready, let uid, let backend, force || suggestions == nil else { return }
         let mine = generation, known = following.union(requested), hidden = connections.blocked
-        let asked = following.sorted().prefix(15).map { friend in (friend, Task { try await backend.follows(of: friend, .following) ?? [] }) }
-        var pairs: [(follower: String, followee: String)] = []
-        for (friend, answer) in asked { pairs += (try? await answer.value)?.map { (friend, $0) } ?? [] }
+        let back = Array(followBack(connections.followers, me: uid, following: known, hidden: hidden).prefix(30))
+        // Who each of the first 15 people I follow follows, and who follows them.
+        let friendsAsked = following.sorted().prefix(15).map { friend in (friend, Task { try await backend.follows(of: friend, .following) ?? [] }) }
+        let followersAsked = following.sorted().prefix(15).map { friend in (friend, Task { try await backend.follows(of: friend, .followers) ?? [] }) }
+        var pairs: [(follower: String, followee: String)] = [], theirs: [(follower: String, followee: String)] = []
+        for (friend, answer) in friendsAsked { pairs += (try? await answer.value)?.map { (friend, $0) } ?? [] }
+        for (friend, answer) in followersAsked { theirs += (try? await answer.value)?.map { ($0, friend) } ?? [] }
         let friends = Array(friendsOfFriends(pairs, me: uid, following: known, hidden: hidden).prefix(24))
-        await load(Set(friends.map(\.uid) + friends.flatMap(\.via)))
+        let alike = Array(similarFollows(theirs, me: uid, following: known, hidden: hidden).prefix(24))
+        await load(Set(back + (friends + alike).flatMap { [$0.uid] + $0.via }))
         let top = CardFields(library).top
         // Too few to go on.
         let sharing = top.count < 3 ? [] : (try? await backend.sharing(top, limit: 60)) ?? []
+        let newest = (try? await backend.newest(limit: 60)) ?? []
         guard mine == generation else { return }
         remember(sharing)
+        remember(newest)
+        // Only cards that loaded, and only public ones unless they follow you.
+        var seen = Set<String>()
+        let isPublic = { (uid: String) in self.people[uid]?.isPrivate == false }
         suggestions = Suggestions(
-            friends: Array(friends.filter { people[$0.uid]?.isPrivate == false }.prefix(12)),
-            taste: Array(similarTaste(top, sharing, me: uid, following: known, hidden: hidden).prefix(12)))
+            back: back.filter { people[$0] != nil && seen.insert($0).inserted },
+            friends: Array(friends.filter { isPublic($0.uid) && seen.insert($0.uid).inserted }.prefix(12)),
+            alike: Array(alike.filter { isPublic($0.uid) && seen.insert($0.uid).inserted }.prefix(12)),
+            taste: Array(similarTaste(top, sharing, me: uid, following: known, hidden: hidden).filter { seen.insert($0.uid).inserted }.prefix(12)),
+            fresh: Array(newcomers(newest, me: uid, following: known, hidden: hidden).filter { seen.insert($0).inserted }.prefix(12)))
+    }
+
+    /// The suggestions to show now: nobody blocked or hidden since they loaded, and
+    /// no follower dismissed from the new-followers list.
+    var shownSuggestions: [Suggested] {
+        (suggestions?.all ?? []).filter { item in
+            item.uid != uid && !connections.blocked.contains(item.uid) && !hiddenSuggestions.contains(item.uid)
+                && !(item.kind == .back && connections.followers[item.uid].map { isDismissed(item.uid, followedAt: $0) } == true)
+        }
+    }
+
+    /// A few for the top of the feed. New followers are listed there already.
+    var feedSuggestions: [Suggested] {
+        let new = Set(newFollowers)
+        return Array(shownSuggestions.filter { $0.kind != .back || !new.contains($0.uid) }.prefix(3))
+    }
+
+    func hideSuggestion(_ person: String) {
+        guard let uid else { return }
+        hiddenSuggestions.insert(person)
+        defaults.set(hiddenSuggestions.sorted(), forKey: hiddenKey(uid))
     }
 
     // MARK: Blocking and reporting
@@ -344,10 +412,12 @@ final class Social {
 
     private func seenKey(_ uid: String) -> String { "seen-followers-\(uid)" }
     private func dismissedKey(_ uid: String) -> String { "dismissed-followers-\(uid)" }
+    private func hiddenKey(_ uid: String) -> String { "hidden-suggestions-\(uid)" }
 
     private func loadSeen(_ uid: String) {
         let stored = defaults.dictionary(forKey: dismissedKey(uid)) as? [String: Double] ?? [:]
         dismissedFollowers = stored.mapValues { Date(timeIntervalSinceReferenceDate: $0) }
+        hiddenSuggestions = Set(defaults.stringArray(forKey: hiddenKey(uid)) ?? [])
         if let seen = defaults.object(forKey: seenKey(uid)) as? Date {
             seenFollowersAt = seen
         } else {
@@ -421,7 +491,7 @@ final class Social {
 
     func rename(_ name: String) async throws {
         guard let uid, let backend else { throw URLError(.notConnectedToInternet) }
-        try await backend.rename(uid, name)
+        try await backend.rename(uid, name, username: me?.username ?? "")
         try await reloadCard()
     }
 
@@ -448,5 +518,7 @@ final class Social {
         } catch {
             if self.uid == uid { settled = nil }
         }
+        // Cards from before name search get their keys once someone signs in here.
+        if keysCheckedFor != uid, (try? await backend.keepSearchable(uid)) != nil { keysCheckedFor = uid }
     }
 }

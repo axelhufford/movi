@@ -11,9 +11,12 @@ public struct Person: Hashable, Sendable, Identifiable {
     public var tvShowCount: Int
     /// Favorites to match people on, as in `CardFields`.
     public var top: [String]
+    /// When they picked a username. Nil on cards from before that was kept.
+    public var joined: Date?
     public var id: String { uid }
 
-    public init(uid: String, username: String = "", displayName: String, photo: URL? = nil, isPrivate: Bool = false, movieCount: Int = 0, tvShowCount: Int = 0, top: [String] = []) {
+    public init(uid: String, username: String = "", displayName: String, photo: URL? = nil, isPrivate: Bool = false, movieCount: Int = 0, tvShowCount: Int = 0,
+                top: [String] = [], joined: Date? = nil) {
         self.uid = uid
         self.username = username
         self.displayName = displayName
@@ -22,6 +25,7 @@ public struct Person: Hashable, Sendable, Identifiable {
         self.movieCount = movieCount
         self.tvShowCount = tvShowCount
         self.top = top
+        self.joined = joined
     }
 }
 
@@ -95,10 +99,11 @@ public struct StoredPerson: Decodable, Sendable {
     let isPrivate: Bool?
     let movieCount, tvShowCount: Int?
     let top: [String]?
+    let createdAt: Date?
 
     public func person(uid: String) -> Person {
         Person(uid: uid, username: username ?? "", displayName: displayName ?? "Someone", photo: safePhoto(photoURL),
-               isPrivate: isPrivate ?? false, movieCount: movieCount ?? 0, tvShowCount: tvShowCount ?? 0, top: top ?? [])
+               isPrivate: isPrivate ?? false, movieCount: movieCount ?? 0, tvShowCount: tvShowCount ?? 0, top: top ?? [], joined: createdAt)
     }
 }
 

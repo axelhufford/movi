@@ -1,3 +1,5 @@
+import ContactsUI
+import MessageUI
 import MoviCore
 import SwiftUI
 
@@ -117,6 +119,75 @@ struct BadgeChip: View {
 
 /// People waiting for approval, and people who followed since the last visit. Empty
 /// until their cards are loaded, so whatever holds it has to load them.
+extension Social.Suggested.Kind {
+    var heading: String {
+        switch self {
+        case .back: "Follows you"
+        case .friends: "Friends of friends"
+        case .alike: "Follows the same people"
+        case .taste: "Similar taste"
+        case .fresh: "New on Movirank"
+        }
+    }
+}
+
+extension Social {
+    /// Why someone is suggested, in a few words.
+    func note(for item: Suggested) -> String {
+        let names = item.via.compactMap { people[$0]?.displayName }.sorted()
+        switch item.kind {
+        case .back: return "Follows you"
+        case .fresh:
+            guard let joined = people[item.uid]?.joined else { return "" }
+            let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: joined), to: Calendar.current.startOfDay(for: .now)).day ?? 0
+            return days < 1 ? "Joined today" : days == 1 ? "Joined yesterday" : "Joined \(days) days ago"
+        case .taste: return "\(item.shared) shared \(item.shared == 1 ? "favorite" : "favorites")"
+        case .alike:
+            return switch names.count {
+            case 0: ""
+            case 1: "Follows \(names[0])"
+            case 2: "Follows \(names[0]) and \(names[1]) too"
+            default: "Follows \(names[0]) and \(names.count - 1) others you follow"
+            }
+        case .friends:
+            return switch names.count {
+            case 0: ""
+            case 1: "Followed by \(names[0])"
+            case 2: "Followed by \(names[0]) and \(names[1])"
+            default: "Followed by \(names[0]) and \(names.count - 1) others"
+            }
+        }
+    }
+}
+
+/// A few people to follow, at the top of the feed. ✕ stops suggesting someone.
+struct SuggestedForYou: View {
+    let theme: Theme
+    let seeAll: () -> Void
+    @Environment(Social.self) private var social
+
+    var body: some View {
+        let shown = social.feedSuggestions.compactMap { item in social.people[item.uid].map { (item: item, person: $0) } }
+        if !shown.isEmpty {
+            Text("Suggested for you").font(.system(.headline, design: .serif, weight: .bold)).accessibilityAddTraits(.isHeader)
+                .listRowBackground(theme.background).listRowSeparator(.hidden)
+            ForEach(shown, id: \.person.uid) { entry in
+                PersonRow(person: entry.person, theme: theme, note: social.note(for: entry.item)) {
+                    FollowButton(person: entry.person, theme: theme)
+                    Button { withAnimation { social.hideSuggestion(entry.person.uid) } } label: {
+                        Image(systemName: "xmark").font(.caption.bold()).foregroundStyle(theme.muted)
+                            .frame(width: 32, height: 32).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Stop suggesting \(entry.person.displayName)")
+                }
+            }
+            Button("See more people", action: seeAll).font(.subheadline.weight(.semibold)).foregroundStyle(theme.accentText)
+                .listRowBackground(theme.surface)
+        }
+    }
+}
+
 struct NewConnections: View {
     let theme: Theme
     @Environment(Social.self) private var social
@@ -201,9 +272,15 @@ struct FindPeople: View {
             } else {
                 Button { isInviting = true } label: { Label("Invite friends", systemImage: "qrcode").foregroundStyle(theme.accentText) }
                     .listRowBackground(theme.surface)
-                if let suggestions = social.suggestions {
-                    section("Friends of friends", suggestions.friends.map { ($0.uid, mutual($0.via)) })
-                    section("Similar taste", suggestions.taste.map { ($0.uid, "\($0.shared) shared \($0.shared == 1 ? "favorite" : "favorites")") })
+                if social.suggestions != nil {
+                    let shown = social.shownSuggestions
+                    ForEach(Social.Suggested.Kind.allCases, id: \.self) { kind in
+                        section(kind.heading, shown.filter { $0.kind == kind }.map { ($0.uid, kind == .back ? nil : social.note(for: $0)) })
+                    }
+                    if !shown.contains(where: { social.people[$0.uid] != nil }) {
+                        Text("No suggestions yet. Search for friends, or invite them.")
+                            .foregroundStyle(theme.muted).listRowBackground(theme.background).listRowSeparator(.hidden)
+                    }
                 } else {
                     ProgressView().frame(maxWidth: .infinity).listRowBackground(theme.background).listRowSeparator(.hidden)
                 }
@@ -232,7 +309,7 @@ struct FindPeople: View {
         }
     }
 
-    @ViewBuilder private func section(_ title: String, _ found: [(uid: String, note: String)]) -> some View {
+    @ViewBuilder private func section(_ title: String, _ found: [(uid: String, note: String?)]) -> some View {
         let visible = found.compactMap { item in social.people[item.uid].map { (person: $0, note: item.note) } }
             .filter { !social.connections.blocked.contains($0.person.uid) }
         if !visible.isEmpty {
@@ -241,16 +318,6 @@ struct FindPeople: View {
             ForEach(visible, id: \.person.uid) { item in
                 PersonRow(person: item.person, theme: theme, note: item.note) { FollowButton(person: item.person, theme: theme) }
             }
-        }
-    }
-
-    private func mutual(_ via: [String]) -> String {
-        let names = via.compactMap { social.people[$0]?.displayName }.sorted()
-        return switch names.count {
-        case 0: ""
-        case 1: "Followed by \(names[0])"
-        case 2: "Followed by \(names[0]) and \(names[1])"
-        default: "Followed by \(names[0]) and \(names.count - 1) others"
         }
     }
 }
@@ -395,6 +462,7 @@ struct FollowListView: View {
 struct InviteView: View {
     let person: Person
     @Environment(\.dismiss) private var dismiss
+    @State private var isPickingContacts = false
 
     private var link: URL { URL(string: "https://movirank.com/u/\(person.username)")! }
 
@@ -412,6 +480,14 @@ struct InviteView: View {
                     Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large)
+                Button { isPickingContacts = true } label: {
+                    Label("Invite from Contacts", systemImage: "person.crop.circle.badge.plus").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered).controlSize(.large)
+                .background(ContactInviter(isPresented: $isPickingContacts,
+                                            message: "Follow me on Movirank, where I rank the movies and shows I've seen: \(link.absoluteString)"))
+                Text("Pick people to text your link to. Movirank doesn't see or keep your contacts.")
+                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 Spacer()
             }
             .padding()
@@ -428,5 +504,78 @@ struct InviteView: View {
         filter.setValue("M", forKey: "inputCorrectionLevel")
         guard let image = filter.outputImage, let drawn = CIContext().createCGImage(image, from: image.extent) else { return nil }
         return UIImage(cgImage: drawn)
+    }
+}
+
+/// Picks people from Contacts, then writes them a text with your link to send.
+/// The picker runs outside the app, which sees only the numbers picked, and those
+/// go only into a message the person sends themself. Without Messages (an iPad,
+/// or the simulator), the share sheet offers the same message.
+struct ContactInviter: UIViewControllerRepresentable {
+    @Binding var isPresented: Bool
+    let message: String
+
+    func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
+
+    func updateUIViewController(_ host: UIViewController, context: Context) {
+        context.coordinator.parent = self
+        guard isPresented, !context.coordinator.isShowing else { return }
+        context.coordinator.isShowing = true
+        let picker = CNContactPickerViewController()
+        picker.delegate = context.coordinator
+        picker.displayedPropertyKeys = [CNContactPhoneNumbersKey]
+        picker.predicateForEnablingContact = NSPredicate(format: "phoneNumbers.@count > 0")
+        context.coordinator.host = host
+        host.present(picker, animated: true)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    @MainActor final class Coordinator: NSObject, @preconcurrency CNContactPickerDelegate, @preconcurrency MFMessageComposeViewControllerDelegate {
+        var parent: ContactInviter
+        weak var host: UIViewController?
+        var isShowing = false
+
+        init(parent: ContactInviter) { self.parent = parent }
+
+        func contactPickerDidCancel(_ picker: CNContactPickerViewController) { finish() }
+
+        // Choosing several at once, with a Done button.
+        func contactPicker(_ picker: CNContactPickerViewController, didSelect contacts: [CNContact]) {
+            let numbers = contacts.compactMap { contact in
+                (contact.phoneNumbers.first { $0.label == CNLabelPhoneNumberMobile || $0.label == CNLabelPhoneNumberiPhone } ?? contact.phoneNumbers.first)?.value.stringValue
+            }
+            // The picker closes itself; write once it has gone.
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                self.write(to: numbers)
+            }
+        }
+
+        private func write(to numbers: [String]) {
+            guard let host, !numbers.isEmpty else { return finish() }
+            if MFMessageComposeViewController.canSendText() {
+                let compose = MFMessageComposeViewController()
+                compose.messageComposeDelegate = self
+                compose.recipients = numbers
+                compose.body = parent.message
+                host.present(compose, animated: true)
+            } else {
+                let share = UIActivityViewController(activityItems: [parent.message], applicationActivities: nil)
+                share.completionWithItemsHandler = { [weak self] _, _, _, _ in self?.finish() }
+                share.popoverPresentationController?.sourceView = host.view
+                host.present(share, animated: true)
+            }
+        }
+
+        func messageComposeViewController(_ controller: MFMessageComposeViewController, didFinishWith result: MessageComposeResult) {
+            controller.dismiss(animated: true)
+            finish()
+        }
+
+        private func finish() {
+            isShowing = false
+            parent.isPresented = false
+        }
     }
 }

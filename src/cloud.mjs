@@ -1,6 +1,6 @@
 // The Firestore side of the sync engine (src/core/sync.mjs). `firebase` and the
 // database are passed in, so tests can point this at the emulator.
-import { cardFields } from "./core/people.mjs";
+import { cardFields, nameKeys } from "./core/people.mjs";
 
 const KEEP_BACKUPS = 30;
 
@@ -53,7 +53,8 @@ export function createCloud({ db, firebase, identity, documents, token, hasCard 
           updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
         }, { merge: true });
         if (card && card.exists) {
-          tx.set(card.ref, { ...cardFields(fields, fields.isPrivate), photoURL: identity().photoURL }, { merge: true });
+          const { displayName, username } = card.data();
+          tx.set(card.ref, { ...cardFields(fields, fields.isPrivate), nameKeys: nameKeys(displayName, username), photoURL: identity().photoURL }, { merge: true });
         }
       });
       if (!hasCard(uid)) return run(false);

@@ -97,7 +97,7 @@ func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
 }
 
 @Test func namesMatch() throws {
-    struct Case: Decodable { let text, clean: String, blocked: Bool, username, displayName: String?, suggestions, untaken: [String] }
+    struct Case: Decodable { let text, clean: String, blocked: Bool, username, displayName: String?, suggestions, untaken: [String], keys: [String], key: String?, matches: [String: Bool] }
     let cases = try fixture("people", as: [Case].self)
     #expect(cases.count > 50)
     for c in cases {
@@ -107,6 +107,9 @@ func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
         #expect(displayNameProblem(c.text) == c.displayName, "\(c.text)")
         #expect(suggestUsernames(c.text) == c.suggestions, "\(c.text)")
         #expect(suggestUsernames(c.text, taken: Set(c.suggestions.prefix(2)), count: 4) == c.untaken, "\(c.text)")
+        #expect(nameKeys(displayName: c.text, username: c.clean) == c.keys, "\(c.text)")
+        #expect(searchKey(c.text) == c.key, "\(c.text)")
+        for (query, yes) in c.matches { #expect(matchesSearch(query, displayName: c.text, username: c.clean) == yes, "\(query) in \(c.text)") }
     }
 }
 
@@ -115,7 +118,19 @@ func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
     struct Card: Decodable { let uid: String, isPrivate: Bool, top: [String] }
     struct Friend: Decodable { let uid: String, via: [String] }
     struct Taste: Decodable { let uid: String, shared: Int }
-    struct Case: Decodable { let me: String, following, hidden: [String], connections: [Connection], mine: [String], cards: [Card], friends: [Friend], taste: [Taste] }
+    struct Follower: Decodable {
+        let uid: String, at: Double
+        init(from decoder: any Decoder) throws {
+            var pair = try decoder.unkeyedContainer()
+            uid = try pair.decode(String.self)
+            at = try pair.decode(Double.self)
+        }
+    }
+    struct Joined: Decodable { let uid: String, isPrivate: Bool, joined: Double? }
+    struct Case: Decodable {
+        let me: String, following, hidden: [String], connections: [Connection], mine: [String], cards: [Card], friends: [Friend], taste: [Taste]
+        let followers: [Follower], theirFollowers: [Connection], back: [String], alike: [Friend], now: Double, joined: [Joined], fresh: [String]
+    }
     let cases = try fixture("suggestions", as: [Case].self)
     #expect(cases.count >= 50)
     for c in cases {
@@ -123,6 +138,12 @@ func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
         #expect(friendsOfFriends(c.connections.map { ($0.follower, $0.followee) }, me: c.me, following: Set(c.following), hidden: Set(c.hidden))
             == c.friends.map { FriendSuggestion(uid: $0.uid, via: $0.via) })
         #expect(similarTaste(c.mine, people, me: c.me, following: Set(c.following), hidden: Set(c.hidden)) == c.taste.map { TasteSuggestion(uid: $0.uid, shared: $0.shared) })
+        let followers = Dictionary(c.followers.map { ($0.uid, Date(timeIntervalSince1970: $0.at / 1000)) }, uniquingKeysWith: { first, _ in first })
+        #expect(followBack(followers, me: c.me, following: Set(c.following), hidden: Set(c.hidden)) == c.back)
+        #expect(similarFollows(c.theirFollowers.map { ($0.follower, $0.followee) }, me: c.me, following: Set(c.following), hidden: Set(c.hidden))
+            == c.alike.map { FriendSuggestion(uid: $0.uid, via: $0.via) })
+        let joined = c.joined.map { Person(uid: $0.uid, displayName: "", isPrivate: $0.isPrivate, joined: $0.joined.map { Date(timeIntervalSince1970: $0 / 1000) }) }
+        #expect(newcomers(joined, me: c.me, following: Set(c.following), hidden: Set(c.hidden), now: Date(timeIntervalSince1970: c.now / 1000)) == c.fresh)
     }
 }
 

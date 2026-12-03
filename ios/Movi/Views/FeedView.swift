@@ -92,6 +92,7 @@ private struct FeedList: View {
     let theme: Theme
     let find: () -> Void
     @Environment(Social.self) private var social
+    @Environment(LibraryStore.self) private var store
     @State private var opened: TitleRef?
 
     var body: some View {
@@ -101,6 +102,11 @@ private struct FeedList: View {
                     .listRowBackground(theme.background)
             }
             NewConnections(theme: theme)
+            SuggestedForYou(theme: theme, seeAll: find)
+            if social.posts?.isEmpty == true && !social.feedSuggestions.isEmpty {
+                Text(social.following.isEmpty ? "Follow people to see what they're ranking." : "Nothing yet from the people you follow.")
+                    .foregroundStyle(theme.muted).listRowBackground(theme.background).listRowSeparator(.hidden)
+            }
             ForEach(social.posts ?? []) { post in
                 PostRow(post: post, theme: theme) { opened = $0 }.listRowBackground(theme.surface)
             }
@@ -108,11 +114,15 @@ private struct FeedList: View {
         .navigationDestination(item: $opened) { TitlePage(ref: $0) }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable { await social.loadFeed(force: true) }
+        .refreshable {
+            async let feed: Void = social.loadFeed(force: true)
+            async let suggestions: Void = social.loadSuggestions(store.library, force: true)
+            _ = await (feed, suggestions)
+        }
         .overlay {
             if social.posts == nil && !social.feedFailed {
                 ProgressView()
-            } else if social.posts?.isEmpty == true {
+            } else if social.posts?.isEmpty == true && social.feedSuggestions.isEmpty {
                 ContentUnavailableView {
                     Label("Nothing here yet", systemImage: "person.2")
                 } description: {
@@ -123,6 +133,7 @@ private struct FeedList: View {
             }
         }
         .task(id: social.following) { await social.loadFeed() }
+        .task { await social.loadSuggestions(store.library) }
         .task(id: social.connections) { await social.load(Array(social.connections.requests.keys) + social.newFollowers) }
         // Seen once this has been open a moment.
         .task {

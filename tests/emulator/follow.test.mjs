@@ -51,6 +51,9 @@ test("a card can't lie", async () => {
   await no(commit("ann", ["users/ann", card("ann", { displayName: "x".repeat(51), nameLower: "x".repeat(51) })]), "a long name");
   await no(commit("ann", ["users/ann", card("ann", { admin: true })]), "an extra field");
   await yes(commit("ann", ["users/ann", card("ann", { movieCount: 9 })]));
+  await yes(commit("ann", ["users/ann", card("ann", { nameKeys: ["an", "ann"] })]), "search keys");
+  await no(commit("ann", ["users/ann", card("ann", { nameKeys: "ann" })]), "search keys that aren't a list");
+  await no(commit("ann", ["users/ann", card("ann", { nameKeys: Array.from({ length: 101 }, (_, i) => "k" + i) })]), "too many search keys");
 });
 
 test("going private takes the profile and card together", async () => {
@@ -186,6 +189,8 @@ test("connections: yours, public accounts', and private ones you follow", async 
 });
 
 test("finding people", async () => {
+  await commit("ann", ["users/ann", card("ann", { nameKeys: ["an", "ann", "le", "lee"] })]);
+  assert.equal(await query(null, "users", [where("nameKeys", "ARRAY_CONTAINS", "lee")]), 1);
   assert.equal(await query(null, "users", [where("nameLower", "GREATER_THAN_OR_EQUAL", "a"), where("nameLower", "LESS_THAN", "a~")]), 1);
   assert.equal(await query("ann", "users", [where("isPrivate", "EQUAL", false), where("top", "ARRAY_CONTAINS_ANY", ["m1", "m2"])]), 3);
 });

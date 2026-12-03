@@ -106,4 +106,72 @@ export function similarTaste(myTop, cards, me, following, hidden = new Set()) {
     .sort((a, b) => b.score - a.score || a.uid.localeCompare(b.uid));
 }
 
+// People who follow me that I don't follow or haven't asked to follow, newest
+// first. `followers` holds [uid, when in ms] pairs, or is a Map of them.
+export function followBack(followers, me, following, hidden = new Set()) {
+  return [...followers].filter(([uid]) => uid !== me && !following.has(uid) && !hidden.has(uid))
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([uid]) => uid);
+}
+
+// `connections` are { follower, followee } where each followee is someone I
+// follow. Returns people who follow at least `least` of the same people as me,
+// [{ uid, via: [uids we both follow] }], most in common first.
+export function similarFollows(connections, me, following, hidden = new Set(), least = 2) {
+  const via = new Map();
+  connections.forEach(({ follower, followee }) => {
+    if (follower === me || following.has(follower) || hidden.has(follower)) return;
+    if (!via.has(follower)) via.set(follower, new Set());
+    via.get(follower).add(followee);
+  });
+  return [...via].map(([uid, who]) => ({ uid, via: [...who] })).filter(s => s.via.length >= least)
+    .sort((a, b) => b.via.length - a.via.length || a.uid.localeCompare(b.uid));
+}
+
+// Public accounts that joined in the last `days` days, newest first: not me, nobody
+// I follow or have asked to, nobody hidden. `joined` is in milliseconds.
+const DAY = 24 * 60 * 60 * 1000;
+export function newcomers(cards, me, following, hidden = new Set(), now = Date.now(), days = 30) {
+  return cards.filter(c => !c.isPrivate && c.joined && now - c.joined <= days * DAY && c.uid !== me && !following.has(c.uid) && !hidden.has(c.uid))
+    .sort((a, b) => b.joined - a.joined || a.uid.localeCompare(b.uid)).map(c => c.uid);
+}
+
+// ─── Searching by name ──────────────────────────────────────
+
+const KEY = 15; // the longest start of a word kept for searching
+const KEYS = 100;
+
+// The words of a name, for searching: lowercase, without accents, split at
+// anything that isn't a letter or a digit. "Zoë O'Brien-Smith" is zoe, o, brien, smith.
+export function searchWords(text) {
+  return Array.from(String(text || "")).map(c => c.toLowerCase()).join("").replace(/ς/g, "σ").normalize("NFKD").replace(/\p{M}/gu, "")
+    .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+// What a card can be found by: the start of every word of its name and
+// username, two letters or more. Stored on the card, so a search for "huff"
+// finds Axel Hufford.
+export function nameKeys(displayName, username) {
+  const keys = new Set();
+  [...searchWords(displayName), ...searchWords(username)].forEach(word => {
+    const letters = Array.from(word);
+    for (let n = 2; n <= Math.min(letters.length, KEY); n++) keys.add(letters.slice(0, n).join(""));
+  });
+  return [...keys].slice(0, KEYS);
+}
+
+// The key to look a search up by: its longest word, as long as a stored key
+// can be. Null if nothing typed is two letters long.
+export function searchKey(text) {
+  const words = searchWords(text).map(w => Array.from(w)).filter(w => w.length >= 2);
+  if (!words.length) return null;
+  return words.reduce((a, b) => (b.length > a.length ? b : a)).slice(0, KEY).join("");
+}
+
+// Whether every word typed starts a word of the card's name or username.
+export function matchesSearch(text, card) {
+  const typed = searchWords(text);
+  const words = [...searchWords(card.displayName), ...searchWords(card.username)];
+  return typed.length > 0 && typed.every(t => words.some(w => w.startsWith(t)));
+}
+
 export const chunks = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));

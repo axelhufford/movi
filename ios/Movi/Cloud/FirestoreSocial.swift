@@ -25,13 +25,17 @@ import MoviCore
     /// Claims a username and makes the account's card, and an empty profile for a new
     /// account. Says whether it made the profile. Throws `SocialError.taken`.
     func claim(_ username: String, for uid: String, name: String, photo: String?, isPrivate: Bool) async throws -> Bool
-    func rename(_ uid: String, _ name: String) async throws
+    func rename(_ uid: String, _ name: String, username: String) async throws
+    /// Gives a card from before name search its search keys.
+    func keepSearchable(_ uid: String) async throws
     /// Blocks someone, and ends any follow or request between the two.
     func block(_ me: String, _ uid: String, ending: [Follow]) async throws
     func unblock(_ me: String, _ uid: String) async throws
     func report(_ me: String, _ uid: String, _ reason: ReportReason, details: String) async throws
     /// Public people with any of these favorites.
     func sharing(_ top: [String], limit: Int) async throws -> [Person]
+    /// The cards made most recently, newest first.
+    func newest(limit: Int) async throws -> [Person]
     /// Who may see older posts follows the account's privacy.
     func matchPosts(of uid: String, isPrivate: Bool) async throws
 }
@@ -185,14 +189,27 @@ final class FirestoreSocial: SocialBackend {
         }
     }
 
+    /// Cards whose username or whole name starts with `text`, and cards with a word
+    /// of the name or username starting with its longest word. Each once, unsorted.
     nonisolated func search(_ text: String, limit: Int) async throws -> [Person] {
         func starting(_ field: String) -> Query {
             Self.db.collection("users").whereField(field, isGreaterThanOrEqualTo: text).whereField(field, isLessThan: text + "\u{F8FF}").limit(to: limit)
         }
         async let byUsername = Self.cards(starting("username"))
         async let byName = Self.cards(starting("nameLower"))
+        async let byWord = Self.byWord(text, limit: limit * 3)
         var seen = Set<String>()
-        return Array(try await (byUsername + byName).filter { seen.insert($0.uid).inserted }.prefix(limit))
+        return try await (byUsername + byName + byWord).filter { seen.insert($0.uid).inserted }
+    }
+
+    /// Cards from before name search have no keys yet; the other two queries still find those.
+    private nonisolated static func byWord(_ text: String, limit: Int) async -> [Person] {
+        guard let key = searchKey(text) else { return [] }
+        return (try? await cards(db.collection("users").whereField("nameKeys", arrayContains: key).limit(to: limit))) ?? []
+    }
+
+    nonisolated func newest(limit: Int) async throws -> [Person] {
+        try await Self.cards(Self.db.collection("users").order(by: "createdAt", descending: true).limit(to: limit))
     }
 
     nonisolated func sharing(_ top: [String], limit: Int) async throws -> [Person] {
@@ -209,7 +226,7 @@ final class FirestoreSocial: SocialBackend {
         case approve(String, String)
         case endFollow(String, String)
         case visibility(String, String)
-        case rename(String, String)
+        case rename(String, String, username: String)
         case block(String, String)
         case unblock(String, String)
         case report(String, String, String, String)
@@ -228,8 +245,9 @@ final class FirestoreSocial: SocialBackend {
                     transaction.deleteDocument(db.collection("follows").document("\(follower)_\(followee)"))
                 case .visibility(let post, let visibility):
                     transaction.updateData(["visibility": visibility], forDocument: db.collection("activity").document(post))
-                case .rename(let uid, let name):
-                    transaction.updateData(["displayName": name, "nameLower": name.lowercased()], forDocument: db.collection("users").document(uid))
+                case .rename(let uid, let name, let username):
+                    transaction.updateData(["displayName": name, "nameLower": name.lowercased(), "nameKeys": nameKeys(displayName: name, username: username)],
+                                           forDocument: db.collection("users").document(uid))
                 case .block(let me, let uid):
                     transaction.setData(["blocker": me, "blocked": uid, "createdAt": FieldValue.serverTimestamp()], forDocument: db.collection("blocks").document("\(me)_\(uid)"))
                 case .unblock(let me, let uid):
@@ -284,7 +302,19 @@ final class FirestoreSocial: SocialBackend {
         }
     }
 
-    nonisolated func rename(_ uid: String, _ name: String) async throws { try await Self.send([.rename(uid, name)]) }
+    nonisolated func rename(_ uid: String, _ name: String, username: String) async throws { try await Self.send([.rename(uid, name, username: username)]) }
+
+    /// Writes only when the keys are missing or out of date.
+    nonisolated func keepSearchable(_ uid: String) async throws {
+        _ = try await Self.transact { transaction in
+            let card = try transaction.getDocument(Self.db.collection("users").document(uid))
+            guard let name = card.get("displayName") as? String, let username = card.get("username") as? String else { return false }
+            let keys = nameKeys(displayName: name, username: username)
+            guard card.get("nameKeys") as? [String] != keys else { return false }
+            transaction.updateData(["nameKeys": keys], forDocument: card.reference)
+            return true
+        }
+    }
 
     nonisolated func block(_ me: String, _ uid: String, ending: [Follow]) async throws {
         try await Self.send([.block(me, uid)] + ending.map { .endFollow($0.follower, $0.followee) })
@@ -332,7 +362,8 @@ final class FirestoreSocial: SocialBackend {
             }
             if !taken.exists { transaction.setData(["uid": uid], forDocument: usernames.document(username)) }
             let shown = CardFields(library)
-            transaction.setData(["username": username, "displayName": name, "nameLower": name.lowercased(), "photoURL": photo ?? NSNull(),
+            transaction.setData(["username": username, "displayName": name, "nameLower": name.lowercased(),
+                                 "nameKeys": nameKeys(displayName: name, username: username), "photoURL": photo ?? NSNull(),
                                  "isPrivate": shown.isPrivate, "movieCount": shown.movieCount, "tvShowCount": shown.tvShowCount, "top": shown.top,
                                  "createdAt": card.get("createdAt") as? Timestamp ?? FieldValue.serverTimestamp()], forDocument: cardRef)
             if let old = card.get("username") as? String, old != username { transaction.deleteDocument(usernames.document(old)) }

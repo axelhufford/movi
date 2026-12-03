@@ -40,8 +40,11 @@ private final class FakeCloud: SocialBackend {
         if unreachable.contains(uid) { throw URLError(.timedOut) }
         return lists[uid]
     }
-    var followedBy: [String: [String]] = [:]
-    func follows(of uid: String, _ side: FollowSide) async throws -> [String]? { refused.contains(uid) ? nil : followedBy[uid] ?? [] }
+    /// Who each person follows, and who follows them.
+    var followedBy: [String: [String]] = [:], followersOf: [String: [String]] = [:]
+    func follows(of uid: String, _ side: FollowSide) async throws -> [String]? {
+        refused.contains(uid) ? nil : (side == .following ? followedBy[uid] : followersOf[uid]) ?? []
+    }
     func search(_ text: String, limit: Int) async throws -> [Person] {
         if isDown { throw URLError(.notConnectedToInternet) }
         sent.append("search \(text)")
@@ -64,10 +67,15 @@ private final class FakeCloud: SocialBackend {
         cards[uid] = Person(uid: uid, username: username, displayName: name, isPrivate: isPrivate)
         return !hasProfile
     }
-    func rename(_ uid: String, _ name: String) async throws { try send("rename \(name)") }
+    func rename(_ uid: String, _ name: String, username: String) async throws { try send("rename \(name) @\(username)") }
+    func keepSearchable(_ uid: String) async throws { try send("keys") }
     func block(_ me: String, _ uid: String, ending: [Follow]) async throws { try send("block \(uid) \(ending.map { "\($0.follower)>\($0.followee)" }.joined(separator: " "))") }
     func unblock(_ me: String, _ uid: String) async throws { try send("unblock \(uid)") }
     func report(_ me: String, _ uid: String, _ reason: ReportReason, details: String) async throws { try send("report \(uid) \(reason.rawValue) \(details)") }
+    func newest(limit: Int) async throws -> [Person] {
+        try send("newest")
+        return cards.values.sorted { ($0.joined ?? .distantPast, $0.uid) > ($1.joined ?? .distantPast, $1.uid) }
+    }
     func sharing(_ top: [String], limit: Int) async throws -> [Person] {
         try send("sharing \(top.count)")
         return cards.values.filter { !$0.isPrivate }.sorted { $0.uid < $1.uid }
@@ -301,7 +309,7 @@ struct SocialTests {
     @Test func searchLeavesOutYouAndPeopleYouBlocked() async throws {
         let social = await signedIn(following: [:])
         cloud.watching["me"]?(connected([:], blocked: ["cat"]))
-        #expect(try await social.search(" @AN ").map(\.uid) == ["ann", "pat"])
+        #expect(try await social.search(" @AN ").map(\.uid) == ["ann"])
         #expect(cloud.sent == ["search an"])
         #expect(try await social.search("a").isEmpty)
         #expect(try await social.search("@a").isEmpty)
@@ -388,10 +396,11 @@ struct SocialTests {
         cloud.watching["me"]?(connected([:], requests: ["pat": .now]))
         await social.settlePrivacy(isPrivate: true)
         await social.settlePrivacy(isPrivate: true)
-        #expect(cloud.sent == ["posts followers"])
+        // The card's search keys are checked once.
+        #expect(cloud.sent == ["posts followers", "keys"])
         // Going public lets waiting requests in.
         await social.settlePrivacy(isPrivate: false)
-        #expect(cloud.sent == ["posts followers", "posts public", "approve pat"])
+        #expect(cloud.sent == ["posts followers", "keys", "posts public", "approve pat"])
     }
 
     @Test func unsettledPrivacyIsTriedAgain() async {
@@ -400,7 +409,7 @@ struct SocialTests {
         await social.settlePrivacy(isPrivate: true)
         cloud.isDown = false
         await social.settlePrivacy(isPrivate: true)
-        #expect(cloud.sent == ["posts followers"])
+        #expect(cloud.sent == ["posts followers", "keys"])
     }
 
     @Test func switchingPrivacyTouchesNoList() {
@@ -441,13 +450,15 @@ struct SocialTests {
         let social = await signedIn(following: ["ann": true])
         cloud.followedBy = ["ann": ["me", "cat", "pat", "dan", "gone"]]
         cloud.cards["dan"] = Person(uid: "dan", displayName: "dan", top: ["m1", "m2"])
+        cloud.cards["gil"] = Person(uid: "gil", displayName: "gil", top: ["m3", "m4"])
         cloud.watching["me"]?(connected(["ann": true], blocked: ["cat"]))
         var library = Library()
         library.movies = (1...5).map { Title(id: .tmdb($0)) }
         await social.loadSuggestions(library)
         // Not me, people I follow, blocked, private, or people with no card.
         #expect(social.suggestions?.friends.map(\.uid) == ["dan"])
-        #expect(social.suggestions?.taste.map { [$0.uid, String($0.shared)] } == [["dan", "2"]])
+        // Dan is suggested once, as a friend of a friend.
+        #expect(social.suggestions?.taste.map { [$0.uid, String($0.shared)] } == [["gil", "2"]])
         // Following someone doesn't reshuffle them.
         let before = cloud.sent.count
         cloud.watching["me"]?(connected(["ann": true, "dan": true]))
@@ -457,11 +468,65 @@ struct SocialTests {
         #expect(social.suggestions == nil)
     }
 
+    @Test func searchFindsAnyWordOfAName() async throws {
+        let social = await signedIn(following: [:])
+        cloud.cards["ax"] = Person(uid: "ax", username: "movifan", displayName: "Axel Hufford")
+        cloud.cards["hu"] = Person(uid: "hu", username: "huffy", displayName: "Zoë Brown")
+        cloud.cards["zo"] = Person(uid: "zo", username: "zoe_b", displayName: "Someone")
+        // The username match first, then any word of a name.
+        #expect(try await social.search("huf").map(\.uid) == ["hu", "ax"])
+        #expect(try await social.search("hufford axel").map(\.uid) == ["ax"])
+        #expect(try await social.search("zoe").map(\.uid) == ["zo", "hu"])
+        #expect(try await social.search("brown x").isEmpty)
+    }
+
+    @Test func suggestsFollowingBackAndPeopleWhoFollowTheSamePeople() async {
+        let social = await signedIn(following: ["ann": true, "cat": true])
+        for uid in ["dan", "eve", "fay"] { cloud.cards[uid] = person(uid) }
+        cloud.followersOf = ["ann": ["me", "dan", "eve", "pat"], "cat": ["dan", "eve", "pat", "fay"]]
+        cloud.followedBy = ["ann": ["fay"]]
+        let old = Date.now.addingTimeInterval(-600)
+        cloud.watching["me"]?(connected(["ann": true, "cat": true], followers: ["fay": old, "eve": old.addingTimeInterval(60), "ann": old]))
+        await social.loadSuggestions(Library())
+        // Newest follower first; each person once, in the first list they fit; private people only if they follow you.
+        #expect(social.suggestions?.back == ["eve", "fay"])
+        #expect(social.suggestions?.friends.isEmpty == true)
+        #expect(social.suggestions?.alike.map(\.uid) == ["dan"])
+        #expect(social.shownSuggestions.map(\.uid) == ["eve", "fay", "dan"])
+        #expect(social.note(for: social.shownSuggestions[2]) == "Follows ann and cat too")
+        // ✕ hides someone here and in Find, and stays hidden.
+        social.hideSuggestion("dan")
+        #expect(social.shownSuggestions.map(\.uid) == ["eve", "fay"])
+        // A follower dismissed from the new-followers list isn't suggested back.
+        social.dismissFollower("eve")
+        #expect(social.feedSuggestions.map(\.uid) == ["fay"])
+        social.signOut()
+        social.signIn("me")
+        cloud.watching["me"]?(connected(["ann": true, "cat": true], followers: ["fay": old, "eve": old.addingTimeInterval(60)]))
+        await settle()
+        await social.loadSuggestions(Library())
+        #expect(social.shownSuggestions.map(\.uid) == ["fay"])
+    }
+
     @Test func tooFewRankingsAskForNoTaste() async {
         let social = await signedIn(following: [:])
         await social.loadSuggestions(Library())
         #expect(social.suggestions == Social.Suggestions())
-        #expect(cloud.sent.isEmpty)
+        #expect(cloud.sent == ["newest"])
+    }
+
+    @Test func suggestsPublicAccountsNewThisMonth() async {
+        let social = await signedIn(following: ["ann": true])
+        let day: TimeInterval = 86_400
+        cloud.cards["new"] = Person(uid: "new", username: "new", displayName: "new", joined: .now.addingTimeInterval(-day))
+        cloud.cards["newer"] = Person(uid: "newer", username: "newer", displayName: "newer", joined: .now.addingTimeInterval(-60))
+        cloud.cards["old"] = Person(uid: "old", username: "old", displayName: "old", joined: .now.addingTimeInterval(-40 * day))
+        cloud.cards["shy"] = Person(uid: "shy", username: "shy", displayName: "shy", isPrivate: true, joined: .now)
+        cloud.cards["ann"]?.joined = .now
+        await social.loadSuggestions(Library())
+        // Not old accounts, private ones, or people already followed.
+        #expect(social.suggestions?.fresh == ["newer", "new"])
+        #expect(social.shownSuggestions.map { social.note(for: $0) } == ["Joined today", "Joined yesterday"])
     }
 
     @Test func awardsComeFromTheWebsitesCode() async {
