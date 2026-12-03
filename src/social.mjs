@@ -1,7 +1,7 @@
 // Following, over Firestore. The rules in firebase/firestore.rules decide what is
 // allowed; this only asks. `db` and `firebase` are passed in so tests can use the
 // emulator.
-import { USERNAME, cardFields, chunks, friendsOfFriends, similarTaste, topIds } from "./core/people.mjs";
+import { USERNAME, cardFields, chunks, followBack, friendsOfFriends, matchesSearch, nameKeys, newcomers, searchKey, similarFollows, similarTaste, topIds } from "./core/people.mjs";
 
 const IN = 30; // Firestore's limit for an "in" query
 const PAGE = 200;
@@ -50,7 +50,7 @@ export function createSocial({ db, firebase }) {
       }
       if (!taken.exists) tx.set(usernames.doc(name), { uid: user.uid });
       tx.set(cardRef, {
-        username: name, displayName: shown, nameLower: shown.toLowerCase(), photoURL: user.photoURL || null,
+        username: name, displayName: shown, nameLower: shown.toLowerCase(), nameKeys: nameKeys(shown, name), photoURL: user.photoURL || null,
         ...cardFields(profile.exists ? profile.data() : library || {}, hidden),
         createdAt: card.exists && card.data().createdAt ? card.data().createdAt : now(),
       });
@@ -60,11 +60,12 @@ export function createSocial({ db, firebase }) {
     return { card: (await getCards([user.uid])).get(user.uid), created };
   }
 
-  // Brings the card into line with the lists, if it isn't. True if it changed.
+  // Brings the card into line with the lists and the name, if it isn't. True if
+  // it changed. (Cards made before name search get their search keys here.)
   async function refreshCard(card, library, isPrivate) {
-    const next = cardFields(library, isPrivate);
+    const next = { ...cardFields(library, isPrivate), nameKeys: nameKeys(card.displayName, card.username) };
     const same = card.isPrivate === next.isPrivate && card.movieCount === next.movieCount && card.tvShowCount === next.tvShowCount
-      && JSON.stringify(card.top || []) === JSON.stringify(next.top);
+      && JSON.stringify(card.top || []) === JSON.stringify(next.top) && JSON.stringify(card.nameKeys || []) === JSON.stringify(next.nameKeys);
     if (same) return false;
     await users.doc(card.uid).update(next);
     cards.delete(card.uid);
@@ -82,9 +83,9 @@ export function createSocial({ db, firebase }) {
     return snap.exists ? snap.data().uid : null;
   }
 
-  async function setDisplayName(uid, name) {
+  async function setDisplayName(uid, name, username) {
     const shown = name.trim();
-    await users.doc(uid).update({ displayName: shown, nameLower: shown.toLowerCase() });
+    await users.doc(uid).update({ displayName: shown, nameLower: shown.toLowerCase(), nameKeys: nameKeys(shown, username) });
     cards.delete(uid);
   }
 
@@ -208,14 +209,38 @@ export function createSocial({ db, firebase }) {
 
   // ─── Finding people ───────────────────────────────────────
 
+  // By the start of a username, the start of a whole name, or the start of any
+  // word in a name ("huff" finds Axel Hufford). Usernames that match come first.
   async function search(text, limit = 12) {
     const q = text.trim().toLowerCase().replace(/^@/, "");
     if (q.length < 2) return [];
     const starts = field => users.where(field, ">=", q).where(field, "<", q + "").limit(limit).get();
-    const [byUsername, byName] = await Promise.all([starts("username"), starts("nameLower")]);
+    const key = searchKey(q);
+    // Cards from before name search have no keys yet; the two range queries still find those.
+    const byWord = key ? users.where("nameKeys", "array-contains", key).limit(limit * 3).get().catch(e => { console.error("Name search failed:", e); return { docs: [] }; }) : { docs: [] };
+    const [byUsername, byName, byKeys] = await Promise.all([starts("username"), starts("nameLower"), byWord]);
     const found = new Map();
-    [...byUsername.docs, ...byName.docs].forEach(d => found.set(d.id, keep(d)));
-    return [...found.values()].slice(0, limit);
+    [...byUsername.docs, ...byName.docs, ...byKeys.docs].forEach(d => found.set(d.id, keep(d)));
+    const rank = c => ((c.username || "").startsWith(q) ? 0 : (c.nameLower || "").startsWith(q) ? 1 : 2);
+    return [...found.values()].filter(c => rank(c) < 2 || matchesSearch(q, c))
+      .sort((a, b) => rank(a) - rank(b) || a.displayName.localeCompare(b.displayName)).slice(0, limit);
+  }
+
+  // People who follow me that I don't follow back, newest first.
+  function suggestFollowBack(me, connections, hidden = new Set()) {
+    const known = new Set([...connections.following.keys(), ...connections.requested.keys()]);
+    return followBack(connections.followers, me, known, new Set([...hidden, ...connections.blocked])).map(uid => ({ uid }));
+  }
+
+  // People who follow two or more of the people I follow. Reads the followers of
+  // up to 15 of them; private people I don't follow aren't suggested.
+  async function suggestAlike(me, connections, limit = 12) {
+    const mine = [...connections.following.keys()].slice(0, 15);
+    const lists = await Promise.all(mine.map(async uid => (await people(uid, "followee").catch(() => null) || []).map(follower => ({ follower, followee: uid }))));
+    const known = new Set([...connections.following.keys(), ...connections.requested.keys()]);
+    const found = similarFollows(lists.flat(), me, known, connections.blocked);
+    const info = await getCards(found.slice(0, limit * 2).map(s => s.uid));
+    return found.filter(s => info.get(s.uid) && !info.get(s.uid).isPrivate).slice(0, limit);
   }
 
   async function suggestFriends(me, connections, limit = 12) {
@@ -235,6 +260,16 @@ export function createSocial({ db, firebase }) {
     return similarTaste(mine, snap.docs.map(keep), me, known, connections.blocked).slice(0, limit);
   }
 
+  // Public accounts that joined in the last 30 days, newest first, from the 60
+  // newest cards. [{ uid, joined }], joined in milliseconds.
+  async function suggestNew(me, connections, limit = 12) {
+    const snap = await users.orderBy("createdAt", "desc").limit(60).get();
+    const joined = snap.docs.map(keep).map(c => ({ ...c, joined: c.createdAt && c.createdAt.toMillis ? c.createdAt.toMillis() : 0 }));
+    const when = new Map(joined.map(c => [c.uid, c.joined]));
+    const known = new Set([...connections.following.keys(), ...connections.requested.keys()]);
+    return newcomers(joined, me, known, connections.blocked).slice(0, limit).map(uid => ({ uid, joined: when.get(uid) }));
+  }
+
   // Full profiles of these people that I'm allowed to see.
   async function visibleProfiles(uids) {
     const got = await Promise.all(uids.map(uid => profiles.doc(uid).get().then(s => (s.exists ? { uid, ...s.data() } : null), () => null)));
@@ -244,7 +279,7 @@ export function createSocial({ db, firebase }) {
   return {
     getCards, claimUsername, refreshCard, usernameFree, uidFor, setDisplayName,
     watchConnections, follow, unfollow, removeFollower, approve, approveAll, block, unblock, report, people,
-    feed, matchPostsToPrivacy, search, suggestFriends, suggestTaste, visibleProfiles,
+    feed, matchPostsToPrivacy, search, suggestFriends, suggestTaste, suggestFollowBack, suggestAlike, suggestNew, visibleProfiles,
     forget: uid => cards.delete(uid),
   };
 }

@@ -664,6 +664,45 @@
       return { uid: card.uid, shared, score: shared + closeness };
     }).filter((s) => s.shared > 0).sort((a, b) => b.score - a.score || a.uid.localeCompare(b.uid));
   }
+  function followBack(followers, me, following, hidden = /* @__PURE__ */ new Set()) {
+    return [...followers].filter(([uid]) => uid !== me && !following.has(uid) && !hidden.has(uid)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([uid]) => uid);
+  }
+  function similarFollows(connections, me, following, hidden = /* @__PURE__ */ new Set(), least = 2) {
+    const via = /* @__PURE__ */ new Map();
+    connections.forEach(({ follower, followee }) => {
+      if (follower === me || following.has(follower) || hidden.has(follower)) return;
+      if (!via.has(follower)) via.set(follower, /* @__PURE__ */ new Set());
+      via.get(follower).add(followee);
+    });
+    return [...via].map(([uid, who]) => ({ uid, via: [...who] })).filter((s) => s.via.length >= least).sort((a, b) => b.via.length - a.via.length || a.uid.localeCompare(b.uid));
+  }
+  var DAY = 24 * 60 * 60 * 1e3;
+  function newcomers(cards, me, following, hidden = /* @__PURE__ */ new Set(), now = Date.now(), days = 30) {
+    return cards.filter((c) => !c.isPrivate && c.joined && now - c.joined <= days * DAY && c.uid !== me && !following.has(c.uid) && !hidden.has(c.uid)).sort((a, b) => b.joined - a.joined || a.uid.localeCompare(b.uid)).map((c) => c.uid);
+  }
+  var KEY2 = 15;
+  var KEYS = 100;
+  function searchWords(text) {
+    return Array.from(String(text || "")).map((c) => c.toLowerCase()).join("").replace(/ς/g, "\u03C3").normalize("NFKD").replace(/\p{M}/gu, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  }
+  function nameKeys(displayName, username) {
+    const keys = /* @__PURE__ */ new Set();
+    [...searchWords(displayName), ...searchWords(username)].forEach((word) => {
+      const letters = Array.from(word);
+      for (let n = 2; n <= Math.min(letters.length, KEY2); n++) keys.add(letters.slice(0, n).join(""));
+    });
+    return [...keys].slice(0, KEYS);
+  }
+  function searchKey(text) {
+    const words = searchWords(text).map((w) => Array.from(w)).filter((w) => w.length >= 2);
+    if (!words.length) return null;
+    return words.reduce((a, b) => b.length > a.length ? b : a).slice(0, KEY2).join("");
+  }
+  function matchesSearch(text, card) {
+    const typed = searchWords(text);
+    const words = [...searchWords(card.displayName), ...searchWords(card.username)];
+    return typed.length > 0 && typed.every((t) => words.some((w) => w.startsWith(t)));
+  }
   var chunks = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
 
   // src/cloud.mjs
@@ -706,7 +745,8 @@
             updatedAt: firebase2.firestore.FieldValue.serverTimestamp()
           }, { merge: true });
           if (card && card.exists) {
-            tx.set(card.ref, { ...cardFields(fields, fields.isPrivate), photoURL: identity().photoURL }, { merge: true });
+            const { displayName, username } = card.data();
+            tx.set(card.ref, { ...cardFields(fields, fields.isPrivate), nameKeys: nameKeys(displayName, username), photoURL: identity().photoURL }, { merge: true });
           }
         });
         if (!hasCard(uid)) return run(false);
@@ -790,6 +830,7 @@
           username: name,
           displayName: shown,
           nameLower: shown.toLowerCase(),
+          nameKeys: nameKeys(shown, name),
           photoURL: user.photoURL || null,
           ...cardFields(profile.exists ? profile.data() : library || {}, hidden),
           createdAt: card.exists && card.data().createdAt ? card.data().createdAt : now()
@@ -800,8 +841,8 @@
       return { card: (await getCards([user.uid])).get(user.uid), created };
     }
     async function refreshCard(card, library, isPrivate) {
-      const next = cardFields(library, isPrivate);
-      const same = card.isPrivate === next.isPrivate && card.movieCount === next.movieCount && card.tvShowCount === next.tvShowCount && JSON.stringify(card.top || []) === JSON.stringify(next.top);
+      const next = { ...cardFields(library, isPrivate), nameKeys: nameKeys(card.displayName, card.username) };
+      const same = card.isPrivate === next.isPrivate && card.movieCount === next.movieCount && card.tvShowCount === next.tvShowCount && JSON.stringify(card.top || []) === JSON.stringify(next.top) && JSON.stringify(card.nameKeys || []) === JSON.stringify(next.nameKeys);
       if (same) return false;
       await users.doc(card.uid).update(next);
       cards.delete(card.uid);
@@ -816,9 +857,9 @@
       const snap = await usernames.doc(name).get();
       return snap.exists ? snap.data().uid : null;
     }
-    async function setDisplayName(uid, name) {
+    async function setDisplayName(uid, name, username) {
       const shown = name.trim();
-      await users.doc(uid).update({ displayName: shown, nameLower: shown.toLowerCase() });
+      await users.doc(uid).update({ displayName: shown, nameLower: shown.toLowerCase(), nameKeys: nameKeys(shown, username) });
       cards.delete(uid);
     }
     function watchConnections(uid, onChange, onError) {
@@ -929,10 +970,28 @@
       const q = text.trim().toLowerCase().replace(/^@/, "");
       if (q.length < 2) return [];
       const starts = (field) => users.where(field, ">=", q).where(field, "<", q + "\uF8FF").limit(limit).get();
-      const [byUsername, byName] = await Promise.all([starts("username"), starts("nameLower")]);
+      const key = searchKey(q);
+      const byWord = key ? users.where("nameKeys", "array-contains", key).limit(limit * 3).get().catch((e) => {
+        console.error("Name search failed:", e);
+        return { docs: [] };
+      }) : { docs: [] };
+      const [byUsername, byName, byKeys] = await Promise.all([starts("username"), starts("nameLower"), byWord]);
       const found = /* @__PURE__ */ new Map();
-      [...byUsername.docs, ...byName.docs].forEach((d) => found.set(d.id, keep(d)));
-      return [...found.values()].slice(0, limit);
+      [...byUsername.docs, ...byName.docs, ...byKeys.docs].forEach((d) => found.set(d.id, keep(d)));
+      const rank = (c) => (c.username || "").startsWith(q) ? 0 : (c.nameLower || "").startsWith(q) ? 1 : 2;
+      return [...found.values()].filter((c) => rank(c) < 2 || matchesSearch(q, c)).sort((a, b) => rank(a) - rank(b) || a.displayName.localeCompare(b.displayName)).slice(0, limit);
+    }
+    function suggestFollowBack(me, connections, hidden = /* @__PURE__ */ new Set()) {
+      const known = /* @__PURE__ */ new Set([...connections.following.keys(), ...connections.requested.keys()]);
+      return followBack(connections.followers, me, known, /* @__PURE__ */ new Set([...hidden, ...connections.blocked])).map((uid) => ({ uid }));
+    }
+    async function suggestAlike(me, connections, limit = 12) {
+      const mine = [...connections.following.keys()].slice(0, 15);
+      const lists = await Promise.all(mine.map(async (uid) => (await people(uid, "followee").catch(() => null) || []).map((follower) => ({ follower, followee: uid }))));
+      const known = /* @__PURE__ */ new Set([...connections.following.keys(), ...connections.requested.keys()]);
+      const found = similarFollows(lists.flat(), me, known, connections.blocked);
+      const info = await getCards(found.slice(0, limit * 2).map((s) => s.uid));
+      return found.filter((s) => info.get(s.uid) && !info.get(s.uid).isPrivate).slice(0, limit);
     }
     async function suggestFriends(me, connections, limit = 12) {
       const friends = [...connections.following.keys()].slice(0, 15);
@@ -948,6 +1007,13 @@
       const snap = await users.where("isPrivate", "==", false).where("top", "array-contains-any", mine.slice(0, IN)).limit(60).get();
       const known = /* @__PURE__ */ new Set([...connections.following.keys(), ...connections.requested.keys()]);
       return similarTaste(mine, snap.docs.map(keep), me, known, connections.blocked).slice(0, limit);
+    }
+    async function suggestNew(me, connections, limit = 12) {
+      const snap = await users.orderBy("createdAt", "desc").limit(60).get();
+      const joined = snap.docs.map(keep).map((c) => ({ ...c, joined: c.createdAt && c.createdAt.toMillis ? c.createdAt.toMillis() : 0 }));
+      const when = new Map(joined.map((c) => [c.uid, c.joined]));
+      const known = /* @__PURE__ */ new Set([...connections.following.keys(), ...connections.requested.keys()]);
+      return newcomers(joined, me, known, connections.blocked).slice(0, limit).map((uid) => ({ uid, joined: when.get(uid) }));
     }
     async function visibleProfiles(uids) {
       const got = await Promise.all(uids.map((uid) => profiles.doc(uid).get().then((s) => s.exists ? { uid, ...s.data() } : null, () => null)));
@@ -975,6 +1041,9 @@
       search,
       suggestFriends,
       suggestTaste,
+      suggestFollowBack,
+      suggestAlike,
+      suggestNew,
       visibleProfiles,
       forget: (uid) => cards.delete(uid)
     };
@@ -2230,7 +2299,7 @@
       setError("");
       try {
         if (name !== card.username) await social2.claimUsername(user, name, { displayName: shown });
-        else await social2.setDisplayName(user.uid, shown);
+        else await social2.setDisplayName(user.uid, shown, card.username);
         await onCard();
         onToast("Saved.");
       } catch (e) {
@@ -2268,7 +2337,8 @@
       else copy();
     };
     const copy = () => navigator.clipboard ? navigator.clipboard.writeText(link).then(() => onToast("Link copied."), () => onToast(link)) : onToast(link);
-    return /* @__PURE__ */ React.createElement(Modal, { title: "Invite friends", onClose }, /* @__PURE__ */ React.createElement("p", null, "They'll see your profile with a Follow button."), /* @__PURE__ */ React.createElement("svg", { className: "invite-qr", viewBox: `0 0 ${n} ${n}`, role: "img", "aria-label": `QR code for ${link}`, shapeRendering: "crispEdges" }, /* @__PURE__ */ React.createElement("rect", { width: n, height: n, fill: "#fff" }), /* @__PURE__ */ React.createElement("path", { d: path, fill: "#000" })), /* @__PURE__ */ React.createElement("div", { className: "invite-link" }, link.replace("https://", "")), /* @__PURE__ */ React.createElement("div", { className: "import-btns" }, /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: share }, "Share"), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: copy }, "Copy link")));
+    const message = `Follow me on Movirank, where I rank the movies and shows I've seen: ${link}`;
+    return /* @__PURE__ */ React.createElement(Modal, { title: "Invite friends", onClose }, /* @__PURE__ */ React.createElement("p", null, "They'll see your profile with a Follow button."), /* @__PURE__ */ React.createElement("svg", { className: "invite-qr", viewBox: `0 0 ${n} ${n}`, role: "img", "aria-label": `QR code for ${link}`, shapeRendering: "crispEdges" }, /* @__PURE__ */ React.createElement("rect", { width: n, height: n, fill: "#fff" }), /* @__PURE__ */ React.createElement("path", { d: path, fill: "#000" })), /* @__PURE__ */ React.createElement("div", { className: "invite-link" }, link.replace("https://", "")), /* @__PURE__ */ React.createElement("div", { className: "import-btns" }, /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: share }, "Share"), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary", onClick: copy }, "Copy link")), /* @__PURE__ */ React.createElement("div", { className: "import-btns" }, /* @__PURE__ */ React.createElement("a", { className: "import-btn import-btn-secondary", href: `sms:?&body=${encodeURIComponent(message)}` }, "Text"), /* @__PURE__ */ React.createElement("a", { className: "import-btn import-btn-secondary", href: `mailto:?subject=${encodeURIComponent("Follow me on Movirank")}&body=${encodeURIComponent(message)}` }, "Email")));
   }
   function NewcomerModal({ onStartNew, onJoin, onJoined, onCancel }) {
     const [view, setView] = useState("ask");
@@ -2501,12 +2571,81 @@
     const sorted = [...people].sort((a, b) => (score(b) ?? -1) - (score(a) ?? -1) || a.displayName.localeCompare(b.displayName));
     return /* @__PURE__ */ React.createElement(React.Fragment, null, extra && /* @__PURE__ */ React.createElement(tools.TrophyShelf, { title: "Awards among people you follow", trophies: extra.trophies, onViewProfile: ctx.onViewProfile }), /* @__PURE__ */ React.createElement("div", { className: "person-list" }, sorted.map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: p, ctx, score: score(p), badge: extra && extra.badges.get(p.uid) }))));
   }
-  function FindPeople({ ctx, library, onInvite }) {
+  var SUGGESTED = ["back", "friends", "alike", "taste", "fresh"];
+  function useSuggestions(ctx, library) {
+    const { social: social2, uid, connections } = ctx;
+    const [found, setFound] = useState(null);
+    useEffect(() => {
+      if (!connections.ready) return;
+      let on = true;
+      const safe = (promise, what) => promise.catch((e) => {
+        console.error(`${what} suggestions couldn't load:`, e);
+        return [];
+      });
+      Promise.all([
+        social2.suggestFollowBack(uid, connections).slice(0, 30),
+        safe(social2.suggestFriends(uid, connections), "Friends of friends"),
+        safe(social2.suggestAlike(uid, connections), "Similar follows"),
+        safe(social2.suggestTaste(uid, library, connections), "Similar taste"),
+        safe(social2.suggestNew(uid, connections), "New account")
+      ]).then(async (lists) => {
+        const cards = await social2.getCards([...new Set(lists.flat().flatMap((s) => [s.uid, ...s.via || []]))]);
+        const seen2 = /* @__PURE__ */ new Set();
+        const out = {};
+        SUGGESTED.forEach((kind, i) => {
+          out[kind] = lists[i].filter((s) => cards.get(s.uid) && !seen2.has(s.uid) && seen2.add(s.uid)).map((s) => ({
+            ...s,
+            kind,
+            person: cards.get(s.uid),
+            names: (s.via || []).map((v) => cards.get(v) && cards.get(v).displayName).filter(Boolean)
+          }));
+        });
+        if (on) setFound(out);
+      }).catch((e) => {
+        console.error("Suggestions couldn't load:", e);
+        if (on) setFound(Object.fromEntries(SUGGESTED.map((kind) => [kind, []])));
+      });
+      return () => {
+        on = false;
+      };
+    }, [connections.ready]);
+    return found;
+  }
+  function suggestionNote(s) {
+    const n = s.names;
+    if (s.kind === "back") return "Follows you";
+    if (s.kind === "fresh") {
+      const day = (t) => new Date(t).setHours(0, 0, 0, 0);
+      const days = Math.round((day(Date.now()) - day(s.joined)) / 864e5);
+      return days < 1 ? "Joined today" : days === 1 ? "Joined yesterday" : `Joined ${days} days ago`;
+    }
+    if (s.kind === "taste") return `${s.shared} shared ${s.shared === 1 ? "favorite" : "favorites"}`;
+    if (s.kind === "alike") return n.length === 2 ? `Follows ${n[0]} and ${n[1]} too` : `Follows ${n[0]} and ${n.length - 1} others you follow`;
+    return n.length === 1 ? `Followed by ${n[0]}` : n.length === 2 ? `Followed by ${n[0]} and ${n[1]}` : `Followed by ${n[0]} and ${n.length - 1} others`;
+  }
+  function SuggestedForYou({ ctx, suggestions, shows, onHide, onSeeAll }) {
+    if (!suggestions) return null;
+    const list = SUGGESTED.flatMap((kind) => suggestions[kind]).filter(shows).slice(0, 3);
+    if (!list.length) return null;
+    return /* @__PURE__ */ React.createElement("div", { className: "social-card" }, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Suggested for you"), list.map((s) => /* @__PURE__ */ React.createElement(PersonRow, { key: s.uid, person: s.person, ctx, note: suggestionNote(s), actions: /* @__PURE__ */ React.createElement("div", { className: "person-actions" }, /* @__PURE__ */ React.createElement(FollowButton, { person: s.person, ctx, small: true }), /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        className: "dismiss-btn",
+        "aria-label": `Stop suggesting ${s.person.displayName}`,
+        title: "Don't suggest",
+        onClick: (e) => {
+          e.stopPropagation();
+          onHide(s.uid);
+        }
+      },
+      "\xD7"
+    )) })), /* @__PURE__ */ React.createElement("button", { className: "activity-more", onClick: onSeeAll }, "See more people"));
+  }
+  var SUGGESTION_LABELS = { back: "Follows you", friends: "Friends of friends", alike: "Follows the same people", taste: "Similar taste", fresh: "New on Movirank" };
+  function FindPeople({ ctx, suggestions, shows, onInvite }) {
     const { social: social2, uid, connections } = ctx;
     const [text, setText] = useState("");
     const [found, setFound] = useState(null);
-    const [friends, setFriends] = useState(null);
-    const [taste, setTaste] = useState(null);
     useEffect(() => {
       if (text.trim().length < 2) return setFound(null);
       let on = true;
@@ -2521,28 +2660,33 @@
         clearTimeout(t);
       };
     }, [text]);
-    useEffect(() => {
-      if (!connections.ready) return;
-      let on = true;
-      const load = (promise, set) => promise.then(async (list) => {
-        const cards = await social2.getCards([...new Set(list.flatMap((s) => [s.uid, ...s.via || []]))]);
-        if (on) set(list.filter((s) => cards.get(s.uid)).map((s) => ({ ...s, person: cards.get(s.uid), names: (s.via || []).map((v) => cards.get(v) && cards.get(v).displayName).filter(Boolean) })));
-      }).catch((e) => {
-        console.error("Suggestions couldn't load:", e);
-        if (on) set([]);
-      });
-      load(social2.suggestFriends(uid, connections), setFriends);
-      load(social2.suggestTaste(uid, library, connections), setTaste);
-      return () => {
-        on = false;
-      };
-    }, [connections.ready]);
     const visible = (p) => p.uid !== uid && !connections.blocked.has(p.uid);
-    const mutual = (names) => names.length === 1 ? `Followed by ${names[0]}` : names.length === 2 ? `Followed by ${names[0]} and ${names[1]}` : `Followed by ${names[0]} and ${names.length - 1} others`;
-    return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "find-row" }, /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "search", placeholder: "Search by name or @username", "aria-label": "Search for people", value: text, onChange: (e) => setText(e.target.value) }), /* @__PURE__ */ React.createElement("button", { className: "follow-btn primary", onClick: onInvite }, "Invite")), found ? found.filter(visible).length ? /* @__PURE__ */ React.createElement("div", { className: "person-list" }, found.filter(visible).map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: p, ctx }))) : /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "No one found. Check the spelling, or invite them.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, !friends || !taste ? /* @__PURE__ */ React.createElement(Loading, null) : /* @__PURE__ */ React.createElement(React.Fragment, null, friends.filter((s) => visible(s.person)).length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Friends of friends"), /* @__PURE__ */ React.createElement("div", { className: "person-list" }, friends.filter((s) => visible(s.person)).map((s) => /* @__PURE__ */ React.createElement(PersonRow, { key: s.uid, person: s.person, ctx, note: mutual(s.names) })))), taste.filter((s) => visible(s.person)).length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Similar taste"), /* @__PURE__ */ React.createElement("div", { className: "person-list" }, taste.filter((s) => visible(s.person)).map((s) => /* @__PURE__ */ React.createElement(PersonRow, { key: s.uid, person: s.person, ctx, note: `${s.shared} shared ${s.shared === 1 ? "favorite" : "favorites"}` })))), !friends.length && !taste.length && /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "No suggestions yet. Search for friends, or invite them.")))));
+    const sections = suggestions && SUGGESTED.map((kind) => [kind, suggestions[kind].filter(shows)]).filter(([, list]) => list.length);
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "find-row" }, /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "search", placeholder: "Search by name or @username", "aria-label": "Search for people", value: text, onChange: (e) => setText(e.target.value) }), /* @__PURE__ */ React.createElement("button", { className: "follow-btn primary", onClick: onInvite }, "Invite")), found ? found.filter(visible).length ? /* @__PURE__ */ React.createElement("div", { className: "person-list" }, found.filter(visible).map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: p, ctx }))) : /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "No one found. Check the spelling, or invite them.")) : /* @__PURE__ */ React.createElement(React.Fragment, null, !sections ? /* @__PURE__ */ React.createElement(Loading, null) : sections.length ? sections.map(([kind, list]) => /* @__PURE__ */ React.createElement(React.Fragment, { key: kind }, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, SUGGESTION_LABELS[kind]), /* @__PURE__ */ React.createElement("div", { className: "person-list" }, list.map((s) => /* @__PURE__ */ React.createElement(PersonRow, { key: s.uid, person: s.person, ctx, note: kind === "back" ? null : suggestionNote(s) }))))) : /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "No suggestions yet. Search for friends, or invite them."))));
   }
   function FeedTab({ ctx, user, account, library, tools, onMovieClick, onInvite, onSignIn, onPickUsername, seenAt, dismissed, onDismissFollower, onSeeFollowers, adminPanel }) {
     const [view, setView] = useState("feed");
+    const suggestions = useSuggestions(ctx, library);
+    const hiddenKey = ctx.uid ? "movi-hidden-suggestions-" + ctx.uid : null;
+    const [hidden, setHidden] = useState(() => /* @__PURE__ */ new Set());
+    useEffect(() => {
+      let stored = [];
+      try {
+        stored = JSON.parse(hiddenKey && localStorage.getItem(hiddenKey)) || [];
+      } catch {
+      }
+      setHidden(new Set(stored));
+    }, [hiddenKey]);
+    function hide(uid) {
+      const next = new Set([...hidden, uid].slice(-500));
+      setHidden(next);
+      try {
+        localStorage.setItem(hiddenKey, JSON.stringify([...next]));
+      } catch {
+      }
+    }
+    const shows = (s) => s.uid !== ctx.uid && !ctx.connections.blocked.has(s.uid) && !hidden.has(s.uid) && !(s.kind === "back" && dismissed[s.uid] >= ctx.connections.followers.get(s.uid));
+    const inFeed = (s) => shows(s) && !(s.kind === "back" && ctx.connections.followers.get(s.uid) > seenAt);
     const open = (id) => {
       setView(id);
       if (id === "followers") onSeeFollowers();
@@ -2553,7 +2697,7 @@
     if (account.card === null) return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Pick a username to follow friends and be found."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: onPickUsername }, "Pick a username")));
     const n = ctx.connections;
     const tabs = [["feed", "Feed"], ["following", `Following${n.ready ? ` (${n.following.size})` : ""}`], ["followers", `Followers${n.ready ? ` (${n.followers.size})` : ""}`], ["find", "Find people"]];
-    return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement("div", { className: "profile-subtabs", role: "tablist" }, tabs.map(([id, label]) => /* @__PURE__ */ React.createElement("button", { key: id, role: "tab", "aria-selected": view === id, className: "profile-subtab" + (view === id ? " active" : ""), onClick: () => open(id) }, label))), view === "feed" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Requests, { ctx }), /* @__PURE__ */ React.createElement(NewFollowers, { ctx, since: seenAt, dismissed, onDismiss: onDismissFollower }), /* @__PURE__ */ React.createElement(Feed, { ctx, onMovieClick, timeAgo: tools.timeAgo, onFind: () => setView("find") })), view === "following" && /* @__PURE__ */ React.createElement(Following, { ctx, myMovies: library.movies, myTv: library.tvShows, me: account.card, tools, onFind: () => setView("find") }), view === "followers" && /* @__PURE__ */ React.createElement(Followers, { ctx, onFind: () => setView("find") }), view === "find" && /* @__PURE__ */ React.createElement(FindPeople, { ctx, library, onInvite }), adminPanel);
+    return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement("div", { className: "profile-subtabs", role: "tablist" }, tabs.map(([id, label]) => /* @__PURE__ */ React.createElement("button", { key: id, role: "tab", "aria-selected": view === id, className: "profile-subtab" + (view === id ? " active" : ""), onClick: () => open(id) }, label))), view === "feed" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Requests, { ctx }), /* @__PURE__ */ React.createElement(NewFollowers, { ctx, since: seenAt, dismissed, onDismiss: onDismissFollower }), /* @__PURE__ */ React.createElement(SuggestedForYou, { ctx, suggestions, shows: inFeed, onHide: hide, onSeeAll: () => setView("find") }), /* @__PURE__ */ React.createElement(Feed, { ctx, onMovieClick, timeAgo: tools.timeAgo, onFind: () => setView("find") })), view === "following" && /* @__PURE__ */ React.createElement(Following, { ctx, myMovies: library.movies, myTv: library.tvShows, me: account.card, tools, onFind: () => setView("find") }), view === "followers" && /* @__PURE__ */ React.createElement(Followers, { ctx, onFind: () => setView("find") }), view === "find" && /* @__PURE__ */ React.createElement(FindPeople, { ctx, suggestions, shows, onInvite }), adminPanel);
   }
   function AdminPanel({ db: db2, ctx, loadProfiles, deleteProfile: deleteProfile2 }) {
     const [open, setOpen] = useState(false);

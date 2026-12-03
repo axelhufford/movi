@@ -6,7 +6,7 @@ import { getScore } from "../src/core/score.mjs";
 import { createSession, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
-import { cardFields, cleanUsername, displayNameProblem, friendsOfFriends, hasBlockedWord, similarTaste, suggestUsernames, usernameProblem } from "../src/core/people.mjs";
+import { cardFields, cleanUsername, displayNameProblem, followBack, friendsOfFriends, hasBlockedWord, matchesSearch, nameKeys, newcomers, searchKey, similarFollows, similarTaste, suggestUsernames, usernameProblem } from "../src/core/people.mjs";
 
 const OUT = new URL("../shared/fixtures/", import.meta.url);
 mkdirSync(OUT, { recursive: true });
@@ -145,12 +145,17 @@ const cards = [[0, 0, false], [3, 2, false], [3, 2, true], [60, 55, false], [12,
 });
 write("cards", cards);
 
+// What someone might search for.
+const searches = ["ax", "axel", "huff", "axel huff", "hu ax", "huffordx", "zoe", "zoë", "o brien", "smith zoe", "istanbul", "film", "kelvin", "strasse", "straße", "日本", "émilie", "emi", "movie", "fan", "12", "a", "", "οδος"];
+
 // Everything someone might type as a name.
 const typed = ["", " ", "a", "ab", "abc", "axel", "Axel Hufford", "@Axel", "@@axel", "a_b", "a__b", "_a_", "a.b-c d", "a -. b", "Zo\u00eb O'Brien-Smith", "Zoe\u0308", "\u65e5\u672c\u8a9e", "\u00c9milie",
   "x".repeat(20), "x".repeat(21), "y".repeat(50), "y".repeat(51), "\ud83c\udfac Movie Fan", "\ud83c\udfac".repeat(26), "admin", "Movi", "user", "invite", "f_u_c_k", "FU\u0308CK", "sh1t fan", "s h i t", "shits", "Nazis Rule", "nazir", "Ignazio", "Matsushita",
   "Scunthorpe", "Dickens", "$hit", "h!tler", "kkk", "kkkk", "b!tch", "Niger River", "Bo", "A Very Long Name That Goes On And On", "line\nbreak", "tab\tname", "nb\u00a0space", "\u0130stanbul", "\ufb01lm", "\u212aelvin", "stra\u00dfe", "12345", "0_0", "moviefan"];
 write("people", typed.map(text => ({ text, clean: cleanUsername(text), blocked: hasBlockedWord(text), username: usernameProblem(text), displayName: displayNameProblem(text),
-  suggestions: suggestUsernames(text), untaken: suggestUsernames(text, new Set(suggestUsernames(text).slice(0, 2)), 4) })));
+  suggestions: suggestUsernames(text), untaken: suggestUsernames(text, new Set(suggestUsernames(text).slice(0, 2)), 4),
+  keys: nameKeys(text, cleanUsername(text)), key: searchKey(text),
+  matches: Object.fromEntries(searches.map(q => [q, matchesSearch(q, { displayName: text, username: cleanUsername(text) })])) })));
 
 const suggestions = [];
 for (let n = 0; n < 60; n++) {
@@ -161,8 +166,17 @@ for (let n = 0; n < 60; n++) {
   following.forEach(follower => people.forEach(followee => { if (follower !== followee && rand() < 0.4) connections.push({ follower, followee }); }));
   const top = () => shuffled(Array.from({ length: 40 }, (_, i) => (i % 3 ? "m" : "t") + i)).slice(0, int(41));
   const mine = top(), cards = people.map(uid => ({ uid, isPrivate: rand() < 0.15, top: top() }));
-  suggestions.push({ me, following, hidden, connections, mine, cards,
+  const followers = some(0.4).map(uid => [uid, 1_700_000_000_000 + int(5) * 60_000]);
+  const theirFollowers = [];
+  following.forEach(followee => people.forEach(follower => { if (follower !== followee && rand() < 0.4) theirFollowers.push({ follower, followee }); }));
+  suggestions.push({ me, following, hidden, connections, mine, cards, followers, theirFollowers,
+    back: followBack(followers, me, new Set(following), new Set(hidden)),
+    alike: similarFollows(theirFollowers, me, new Set(following), new Set(hidden)).map(s => ({ uid: s.uid, via: s.via })),
     friends: friendsOfFriends(connections, me, new Set(following), new Set(hidden)).map(s => ({ uid: s.uid, via: s.via })),
     taste: similarTaste(mine, cards, me, new Set(following), new Set(hidden)).map(s => ({ uid: s.uid, shared: s.shared })) });
+  // Joined up to 40 days before `now`; some cards have no date.
+  const now = 1_700_000_000_000;
+  const joined = people.map(uid => ({ uid, isPrivate: rand() < 0.15, joined: rand() < 0.2 ? null : now - int(40 * 24) * 3_600_000 }));
+  Object.assign(suggestions.at(-1), { now, joined, fresh: newcomers(joined, me, new Set(following), new Set(hidden), now) });
 }
 write("suggestions", suggestions);

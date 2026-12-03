@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { USERNAME, cardFields, chunks, cleanUsername, displayNameProblem, friendsOfFriends, hasBlockedWord, similarTaste, suggestUsernames, usernameProblem } from "../src/core/people.mjs";
+import { USERNAME, cardFields, chunks, cleanUsername, displayNameProblem, followBack, friendsOfFriends, hasBlockedWord, matchesSearch, nameKeys, searchKey, similarFollows, similarTaste, suggestUsernames, usernameProblem, newcomers } from "../src/core/people.mjs";
 
 test("usernames", () => {
   for (const ok of ["axel", "a_b", "movie_fan_99", "x".repeat(20), "scunthorpe_fan", "matsushita"]) assert.equal(usernameProblem(ok), null, ok);
@@ -77,12 +77,46 @@ test("names match the fixtures the iPhone app is held to", () => {
     assert.equal(usernameProblem(c.text), c.username);
     assert.equal(displayNameProblem(c.text), c.displayName);
     assert.deepEqual(suggestUsernames(c.text), c.suggestions);
+    assert.deepEqual(nameKeys(c.text, c.clean), c.keys);
+    assert.equal(searchKey(c.text), c.key);
+    for (const [q, yes] of Object.entries(c.matches)) assert.equal(matchesSearch(q, { displayName: c.text, username: c.clean }), yes, `${q} in ${c.text}`);
   }
+});
+
+test("a search finds a card by any word of the name", () => {
+  const card = { displayName: "Axel Hufford", username: "ahuff" };
+  for (const q of ["axel", "Hufford", "huff", "AX hu", "ahu", "@ahuff"]) assert.ok(matchesSearch(q, card), q);
+  for (const q of ["xel", "hufforde", "axel bob"]) assert.ok(!matchesSearch(q, card), q);
+  // Every key a search can ask for is stored.
+  for (const q of ["huff", "Hufford", "axel h"]) assert.ok(nameKeys(card.displayName, card.username).includes(searchKey(q)), q);
+  assert.equal(searchKey("a b"), null);
+});
+
+test("follow back lists followers I don't follow, newest first", () => {
+  const followers = new Map([["a", 1], ["b", 3], ["c", 2], ["me", 4]]);
+  assert.deepEqual(followBack(followers, "me", new Set(["c"]), new Set()), ["b", "a"]);
+  assert.deepEqual(followBack(followers, "me", new Set(), new Set(["b"])), ["c", "a"]);
+});
+
+test("new on Movirank: public, from the last 30 days, newest first", () => {
+  const now = 100 * 86_400_000, day = n => now - n * 86_400_000;
+  const cards = [{ uid: "old", joined: day(31) }, { uid: "a", joined: day(2) }, { uid: "b", joined: day(1) }, { uid: "shy", isPrivate: true, joined: day(1) },
+    { uid: "me", joined: day(0) }, { uid: "known", joined: day(0) }, { uid: "undated" }];
+  assert.deepEqual(newcomers(cards, "me", new Set(["known"]), new Set(), now), ["b", "a"]);
+});
+
+test("similar follows needs two people in common", () => {
+  const follows = [["x", "nora"], ["x", "theo"], ["y", "nora"], ["me", "nora"], ["z", "nora"], ["z", "theo"], ["z", "ann"]].map(([follower, followee]) => ({ follower, followee }));
+  assert.deepEqual(similarFollows(follows, "me", new Set(["nora", "theo", "ann"])), [{ uid: "z", via: ["nora", "theo", "ann"] }, { uid: "x", via: ["nora", "theo"] }]);
+  assert.deepEqual(similarFollows(follows, "me", new Set(["x"])).map(s => s.uid), ["z"]);
 });
 
 test("suggestions match the fixtures the iPhone app is held to", () => {
   for (const c of JSON.parse(readFileSync(new URL("../shared/fixtures/suggestions.json", import.meta.url)))) {
     assert.deepEqual(friendsOfFriends(c.connections, c.me, new Set(c.following), new Set(c.hidden)), c.friends);
     assert.deepEqual(similarTaste(c.mine, c.cards, c.me, new Set(c.following), new Set(c.hidden)).map(({ uid, shared }) => ({ uid, shared })), c.taste);
+    assert.deepEqual(followBack(c.followers, c.me, new Set(c.following), new Set(c.hidden)), c.back);
+    assert.deepEqual(similarFollows(c.theirFollowers, c.me, new Set(c.following), new Set(c.hidden)), c.alike);
+    assert.deepEqual(newcomers(c.joined, c.me, new Set(c.following), new Set(c.hidden), c.now), c.fresh);
   }
 });

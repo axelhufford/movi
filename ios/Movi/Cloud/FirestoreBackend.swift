@@ -69,8 +69,10 @@ final class FirestoreBackend: SyncBackend {
                     transaction.setData(fields, forDocument: profile, merge: true)
                     if let card, card.exists {
                         let next = CardFields(outcome.merged)
+                        // Search keys too, so cards from before name search can be found by any word.
+                        let keys = nameKeys(displayName: card.get("displayName") as? String ?? "", username: card.get("username") as? String ?? "")
                         transaction.setData(["isPrivate": next.isPrivate, "movieCount": next.movieCount, "tvShowCount": next.tvShowCount,
-                                             "top": next.top, "photoURL": identity.photoURL ?? NSNull()], forDocument: cardRef, merge: true)
+                                             "top": next.top, "nameKeys": keys, "photoURL": identity.photoURL ?? NSNull()], forDocument: cardRef, merge: true)
                     }
                     return outcome
                 } catch {
