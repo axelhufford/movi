@@ -937,9 +937,6 @@
       }
     }
     async function feed(uids, limit = 30) {
-      const known = await getCards(uids);
-      const open = [], closed = [];
-      uids.forEach((uid) => (known.get(uid) && known.get(uid).isPrivate ? closed : open).push(uid));
       const read = async (query) => {
         try {
           return (await query.orderBy("timestamp", "desc").limit(limit).get()).docs.map((d) => ({ ...d.data(), _id: d.id }));
@@ -948,12 +945,14 @@
           return [];
         }
       };
-      const parts = await Promise.all([
-        ...chunks(open, IN).map((part) => read(activity.where("uid", "in", part).where("visibility", "==", "public"))),
-        ...closed.map((uid) => read(activity.where("uid", "==", uid)))
+      const [known, ...open] = await Promise.all([
+        getCards(uids),
+        ...chunks(uids, IN).map((part) => read(activity.where("uid", "in", part).where("visibility", "==", "public")))
       ]);
+      const closed = uids.filter((uid) => known.get(uid) && known.get(uid).isPrivate);
+      const shut = await Promise.all(closed.map((uid) => read(activity.where("uid", "==", uid))));
       const time = (e) => e.timestamp && e.timestamp.toMillis ? e.timestamp.toMillis() : 0;
-      const byId = new Map(parts.flat().map((e) => [e._id, e]));
+      const byId = new Map([...open, ...shut].flat().map((e) => [e._id, e]));
       return [...byId.values()].sort((a, b) => time(b) - time(a)).slice(0, limit);
     }
     async function matchPostsToPrivacy(uid, isPrivate) {
@@ -2117,7 +2116,7 @@
     const open = () => ctx.onViewProfile(person.uid);
     return /* @__PURE__ */ React.createElement("div", { className: "person-row", role: "button", tabIndex: 0, onClick: open, onKeyDown: (e) => {
       if (e.key === "Enter" && e.target === e.currentTarget) open();
-    } }, /* @__PURE__ */ React.createElement(Avatar, { person }), /* @__PURE__ */ React.createElement("div", { className: "person-info" }, /* @__PURE__ */ React.createElement("div", { className: "person-name" }, person.displayName, person.isPrivate && /* @__PURE__ */ React.createElement("span", { title: "Private account" }, " \u{1F512}")), /* @__PURE__ */ React.createElement("div", { className: "person-username" }, "@", person.username, note ? ` \xB7 ${note}` : ""), badge && /* @__PURE__ */ React.createElement(BadgeChip, { badge, name: person.uid === ctx.uid ? null : person.displayName })), score != null && /* @__PURE__ */ React.createElement(
+    } }, /* @__PURE__ */ React.createElement(Avatar, { person }), /* @__PURE__ */ React.createElement("div", { className: "person-info" }, /* @__PURE__ */ React.createElement("div", { className: "person-name" }, person.displayName, person.isPrivate && /* @__PURE__ */ React.createElement("span", { title: "Private account" }, " \u{1F512}")), /* @__PURE__ */ React.createElement("div", { className: "person-username" }, person.username ? "@" + person.username : "No username yet", note ? ` \xB7 ${note}` : ""), badge && /* @__PURE__ */ React.createElement(BadgeChip, { badge, name: person.uid === ctx.uid ? null : person.displayName })), score != null && /* @__PURE__ */ React.createElement(
       MatchChip,
       {
         score,
@@ -2466,7 +2465,7 @@
       ctx.onViewProfile(ev.uid);
     } }, /* @__PURE__ */ React.createElement(Avatar, { person: person || ev, size: 34 })), /* @__PURE__ */ React.createElement("div", { className: "activity-text" }, text), ev.type === "ranked" && ev.movie && ev.movie.poster && /* @__PURE__ */ React.createElement("img", { src: "https://image.tmdb.org/t/p/w92" + ev.movie.poster, alt: "", className: "activity-poster" }), /* @__PURE__ */ React.createElement("div", { className: "activity-time" }, timeAgo2(ev.timestamp)));
   }
-  function Feed({ ctx, onMovieClick, timeAgo: timeAgo2, onFind }) {
+  function Feed({ ctx, onMovieClick, timeAgo: timeAgo2, onFind, onLoaded }) {
     const { social: social2, uid, connections } = ctx;
     const uids = useMemo(() => [...connections.following.keys(), uid].sort(), [connections.following, uid]);
     const key = uids.join();
@@ -2485,6 +2484,8 @@
       }).catch((e) => {
         console.error("Feed couldn't load:", e);
         if (on) setPosts([]);
+      }).finally(() => {
+        if (on && onLoaded) onLoaded();
       });
       return () => {
         on = false;
@@ -2572,11 +2573,18 @@
     return /* @__PURE__ */ React.createElement(React.Fragment, null, extra && /* @__PURE__ */ React.createElement(tools.TrophyShelf, { title: "Awards among people you follow", trophies: extra.trophies, onViewProfile: ctx.onViewProfile }), /* @__PURE__ */ React.createElement("div", { className: "person-list" }, sorted.map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: p, ctx, score: score(p), badge: extra && extra.badges.get(p.uid) }))));
   }
   var SUGGESTED = ["back", "friends", "alike", "taste", "fresh"];
-  function useSuggestions(ctx, library) {
+  var keptSuggestions = null;
+  function useSuggestions(ctx, library, start) {
     const { social: social2, uid, connections } = ctx;
     const [found, setFound] = useState(null);
     useEffect(() => {
-      if (!connections.ready) return;
+      if (!connections.ready || !start || found) return;
+      const kept = keptSuggestions;
+      if (kept && kept.uid === uid && Date.now() - kept.at < 5 * 60 * 1e3) {
+        const known = (s) => connections.following.has(s.uid) || connections.requested.has(s.uid);
+        setFound(Object.fromEntries(SUGGESTED.map((kind) => [kind, kept.found[kind].filter((s) => !known(s))])));
+        return;
+      }
       let on = true;
       const safe = (promise, what) => promise.catch((e) => {
         console.error(`${what} suggestions couldn't load:`, e);
@@ -2600,6 +2608,7 @@
             names: (s.via || []).map((v) => cards.get(v) && cards.get(v).displayName).filter(Boolean)
           }));
         });
+        keptSuggestions = { uid, at: Date.now(), found: out };
         if (on) setFound(out);
       }).catch((e) => {
         console.error("Suggestions couldn't load:", e);
@@ -2608,7 +2617,7 @@
       return () => {
         on = false;
       };
-    }, [connections.ready]);
+    }, [connections.ready, start]);
     return found;
   }
   function suggestionNote(s) {
@@ -2666,7 +2675,8 @@
   }
   function FeedTab({ ctx, user, account, library, tools, onMovieClick, onInvite, onSignIn, onPickUsername, seenAt, dismissed, onDismissFollower, onSeeFollowers, adminPanel }) {
     const [view, setView] = useState("feed");
-    const suggestions = useSuggestions(ctx, library);
+    const [feedLoaded, setFeedLoaded] = useState(false);
+    const suggestions = useSuggestions(ctx, library, feedLoaded || view !== "feed");
     const hiddenKey = ctx.uid ? "movi-hidden-suggestions-" + ctx.uid : null;
     const [hidden, setHidden] = useState(() => /* @__PURE__ */ new Set());
     useEffect(() => {
@@ -2697,7 +2707,7 @@
     if (account.card === null) return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Pick a username to follow friends and be found."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: onPickUsername }, "Pick a username")));
     const n = ctx.connections;
     const tabs = [["feed", "Feed"], ["following", `Following${n.ready ? ` (${n.following.size})` : ""}`], ["followers", `Followers${n.ready ? ` (${n.followers.size})` : ""}`], ["find", "Find people"]];
-    return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement("div", { className: "profile-subtabs", role: "tablist" }, tabs.map(([id, label]) => /* @__PURE__ */ React.createElement("button", { key: id, role: "tab", "aria-selected": view === id, className: "profile-subtab" + (view === id ? " active" : ""), onClick: () => open(id) }, label))), view === "feed" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Requests, { ctx }), /* @__PURE__ */ React.createElement(NewFollowers, { ctx, since: seenAt, dismissed, onDismiss: onDismissFollower }), /* @__PURE__ */ React.createElement(SuggestedForYou, { ctx, suggestions, shows: inFeed, onHide: hide, onSeeAll: () => setView("find") }), /* @__PURE__ */ React.createElement(Feed, { ctx, onMovieClick, timeAgo: tools.timeAgo, onFind: () => setView("find") })), view === "following" && /* @__PURE__ */ React.createElement(Following, { ctx, myMovies: library.movies, myTv: library.tvShows, me: account.card, tools, onFind: () => setView("find") }), view === "followers" && /* @__PURE__ */ React.createElement(Followers, { ctx, onFind: () => setView("find") }), view === "find" && /* @__PURE__ */ React.createElement(FindPeople, { ctx, suggestions, shows, onInvite }), adminPanel);
+    return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement("div", { className: "profile-subtabs", role: "tablist" }, tabs.map(([id, label]) => /* @__PURE__ */ React.createElement("button", { key: id, role: "tab", "aria-selected": view === id, className: "profile-subtab" + (view === id ? " active" : ""), onClick: () => open(id) }, label))), view === "feed" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Requests, { ctx }), /* @__PURE__ */ React.createElement(NewFollowers, { ctx, since: seenAt, dismissed, onDismiss: onDismissFollower }), /* @__PURE__ */ React.createElement(SuggestedForYou, { ctx, suggestions, shows: inFeed, onHide: hide, onSeeAll: () => setView("find") }), /* @__PURE__ */ React.createElement(Feed, { ctx, onMovieClick, timeAgo: tools.timeAgo, onFind: () => setView("find"), onLoaded: () => setFeedLoaded(true) })), view === "following" && /* @__PURE__ */ React.createElement(Following, { ctx, myMovies: library.movies, myTv: library.tvShows, me: account.card, tools, onFind: () => setView("find") }), view === "followers" && /* @__PURE__ */ React.createElement(Followers, { ctx, onFind: () => setView("find") }), view === "find" && /* @__PURE__ */ React.createElement(FindPeople, { ctx, suggestions, shows, onInvite }), adminPanel);
   }
   function AdminPanel({ db: db2, ctx, loadProfiles, deleteProfile: deleteProfile2 }) {
     const [open, setOpen] = useState(false);
@@ -2709,9 +2719,12 @@
         console.error(e);
         setReports([]);
       });
-      loadProfiles().then(setProfiles);
+      loadProfiles().then(async (list) => {
+        const cards = await ctx.social.getCards(list.map((p) => p.uid)).catch(() => /* @__PURE__ */ new Map());
+        setProfiles(list.map((p) => ({ ...p, username: cards.get(p.uid) ? cards.get(p.uid).username : null })));
+      });
     }, [open]);
-    const person = (p) => ({ uid: p.uid, displayName: p.displayName || "Anonymous", username: p.uid.slice(0, 6), photoURL: p.photoURL, isPrivate: p.isPrivate });
+    const person = (p) => ({ uid: p.uid, displayName: p.displayName || "Anonymous", username: p.username, photoURL: p.photoURL, isPrivate: p.isPrivate });
     return /* @__PURE__ */ React.createElement("div", { className: "social-card" }, /* @__PURE__ */ React.createElement("button", { className: "activity-more", "aria-expanded": open, onClick: () => setOpen((o) => !o) }, "Admin"), open && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Reports"), !reports ? /* @__PURE__ */ React.createElement(Loading, null) : reports.length === 0 ? /* @__PURE__ */ React.createElement("p", { className: "person-username" }, "None.") : reports.map((r) => /* @__PURE__ */ React.createElement("div", { key: r.id, className: "person-row", role: "button", tabIndex: 0, onClick: () => ctx.onViewProfile(r.reported) }, /* @__PURE__ */ React.createElement("div", { className: "person-info" }, /* @__PURE__ */ React.createElement("div", { className: "person-name" }, r.reason), /* @__PURE__ */ React.createElement("div", { className: "person-username" }, r.details || "No details")), /* @__PURE__ */ React.createElement("button", { className: "follow-btn small", onClick: (e) => {
       e.stopPropagation();
       db2.collection("reports").doc(r.id).delete().then(() => setReports((list) => list.filter((x) => x.id !== r.id)));

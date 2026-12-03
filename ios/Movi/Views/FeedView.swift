@@ -114,10 +114,10 @@ private struct FeedList: View {
         .navigationDestination(item: $opened) { TitlePage(ref: $0) }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        // Posts first: suggestions take a few dozen queries and would slow them down.
         .refreshable {
-            async let feed: Void = social.loadFeed(force: true)
-            async let suggestions: Void = social.loadSuggestions(store.library, force: true)
-            _ = await (feed, suggestions)
+            await social.loadFeed(force: true)
+            await social.loadSuggestions(store.library, force: true)
         }
         .overlay {
             if social.posts == nil && !social.feedFailed {
@@ -132,8 +132,10 @@ private struct FeedList: View {
                 }
             }
         }
-        .task(id: social.following) { await social.loadFeed() }
-        .task { await social.loadSuggestions(store.library) }
+        .task(id: social.following) {
+            await social.loadFeed()
+            await social.loadSuggestions(store.library)
+        }
         .task(id: social.connections) { await social.load(Array(social.connections.requests.keys) + social.newFollowers) }
         // Seen once this has been open a moment.
         .task {

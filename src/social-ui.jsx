@@ -98,7 +98,7 @@ function PersonRow({ person, ctx, note, badge, score, actions }) {
       <Avatar person={person} />
       <div className="person-info">
         <div className="person-name">{person.displayName}{person.isPrivate && <span title="Private account"> 🔒</span>}</div>
-        <div className="person-username">@{person.username}{note ? ` · ${note}` : ""}</div>
+        <div className="person-username">{person.username ? "@" + person.username : "No username yet"}{note ? ` · ${note}` : ""}</div>
         {badge && <BadgeChip badge={badge} name={person.uid === ctx.uid ? null : person.displayName} />}
       </div>
       {score != null && <MatchChip score={score} name={person.displayName} tipSide="right"
@@ -538,7 +538,7 @@ function FeedPost({ ev, person, ctx, onMovieClick, timeAgo }) {
   );
 }
 
-function Feed({ ctx, onMovieClick, timeAgo, onFind }) {
+function Feed({ ctx, onMovieClick, timeAgo, onFind, onLoaded }) {
   const { social, uid, connections } = ctx;
   const uids = useMemo(() => [...connections.following.keys(), uid].sort(), [connections.following, uid]);
   const key = uids.join();
@@ -551,7 +551,7 @@ function Feed({ ctx, onMovieClick, timeAgo, onFind }) {
     social.feed(uids, 60).then(async p => {
       const cards = await social.getCards([...new Set(p.map(e => e.uid))]);
       if (on) { setPeople(cards); setPosts(p); }
-    }).catch(e => { console.error("Feed couldn't load:", e); if (on) setPosts([]); });
+    }).catch(e => { console.error("Feed couldn't load:", e); if (on) setPosts([]); }).finally(() => { if (on && onLoaded) onLoaded(); });
     return () => { on = false; };
   }, [key, connections.ready]);
   if (!posts) return <Loading />;
@@ -658,13 +658,22 @@ function Following({ ctx, myMovies, myTv, me, tools, onFind }) {
 
 // Who to suggest following, from four places, each person once and in this
 // order. Loaded once while the Feed tab is open, so following someone doesn't
-// reshuffle the lists.
+// reshuffle the lists. They take a few dozen queries, so they wait for `start`
+// (once the posts are in, or Find is open), and are kept for a few minutes.
 const SUGGESTED = ["back", "friends", "alike", "taste", "fresh"];
-function useSuggestions(ctx, library) {
+let keptSuggestions = null; // { uid, at, found }
+function useSuggestions(ctx, library, start) {
   const { social, uid, connections } = ctx;
   const [found, setFound] = useState(null);
   useEffect(() => {
-    if (!connections.ready) return;
+    if (!connections.ready || !start || found) return;
+    const kept = keptSuggestions;
+    if (kept && kept.uid === uid && Date.now() - kept.at < 5 * 60 * 1000) {
+      // Not anyone followed since.
+      const known = s => connections.following.has(s.uid) || connections.requested.has(s.uid);
+      setFound(Object.fromEntries(SUGGESTED.map(kind => [kind, kept.found[kind].filter(s => !known(s))])));
+      return;
+    }
     let on = true;
     const safe = (promise, what) => promise.catch(e => { console.error(`${what} suggestions couldn't load:`, e); return []; });
     Promise.all([
@@ -682,10 +691,11 @@ function useSuggestions(ctx, library) {
           ...s, kind, person: cards.get(s.uid), names: (s.via || []).map(v => cards.get(v) && cards.get(v).displayName).filter(Boolean),
         }));
       });
+      keptSuggestions = { uid, at: Date.now(), found: out };
       if (on) setFound(out);
     }).catch(e => { console.error("Suggestions couldn't load:", e); if (on) setFound(Object.fromEntries(SUGGESTED.map(kind => [kind, []]))); });
     return () => { on = false; };
-  }, [connections.ready]);
+  }, [connections.ready, start]);
   return found;
 }
 
@@ -754,7 +764,8 @@ function FindPeople({ ctx, suggestions, shows, onInvite }) {
 
 export function FeedTab({ ctx, user, account, library, tools, onMovieClick, onInvite, onSignIn, onPickUsername, seenAt, dismissed, onDismissFollower, onSeeFollowers, adminPanel }) {
   const [view, setView] = useState("feed");
-  const suggestions = useSuggestions(ctx, library);
+  const [feedLoaded, setFeedLoaded] = useState(false);
+  const suggestions = useSuggestions(ctx, library, feedLoaded || view !== "feed");
   // Suggestions hidden with ✕, kept on this device.
   const hiddenKey = ctx.uid ? "movi-hidden-suggestions-" + ctx.uid : null;
   const [hidden, setHidden] = useState(() => new Set());
@@ -784,7 +795,7 @@ export function FeedTab({ ctx, user, account, library, tools, onMovieClick, onIn
   return (
     <div className="community-section">
       <div className="profile-subtabs" role="tablist">{tabs.map(([id, label]) => <button key={id} role="tab" aria-selected={view === id} className={"profile-subtab" + (view === id ? " active" : "")} onClick={() => open(id)}>{label}</button>)}</div>
-      {view === "feed" && <><Requests ctx={ctx} /><NewFollowers ctx={ctx} since={seenAt} dismissed={dismissed} onDismiss={onDismissFollower} /><SuggestedForYou ctx={ctx} suggestions={suggestions} shows={inFeed} onHide={hide} onSeeAll={() => setView("find")} /><Feed ctx={ctx} onMovieClick={onMovieClick} timeAgo={tools.timeAgo} onFind={() => setView("find")} /></>}
+      {view === "feed" && <><Requests ctx={ctx} /><NewFollowers ctx={ctx} since={seenAt} dismissed={dismissed} onDismiss={onDismissFollower} /><SuggestedForYou ctx={ctx} suggestions={suggestions} shows={inFeed} onHide={hide} onSeeAll={() => setView("find")} /><Feed ctx={ctx} onMovieClick={onMovieClick} timeAgo={tools.timeAgo} onFind={() => setView("find")} onLoaded={() => setFeedLoaded(true)} /></>}
       {view === "following" && <Following ctx={ctx} myMovies={library.movies} myTv={library.tvShows} me={account.card} tools={tools} onFind={() => setView("find")} />}
       {view === "followers" && <Followers ctx={ctx} onFind={() => setView("find")} />}
       {view === "find" && <FindPeople ctx={ctx} suggestions={suggestions} shows={shows} onInvite={onInvite} />}
@@ -801,9 +812,13 @@ export function AdminPanel({ db, ctx, loadProfiles, deleteProfile }) {
   useEffect(() => {
     if (!open) return;
     db.collection("reports").get().then(s => setReports(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => { console.error(e); setReports([]); });
-    loadProfiles().then(setProfiles);
+    loadProfiles().then(async list => {
+      // Profiles don't hold usernames; the public cards do.
+      const cards = await ctx.social.getCards(list.map(p => p.uid)).catch(() => new Map());
+      setProfiles(list.map(p => ({ ...p, username: cards.get(p.uid) ? cards.get(p.uid).username : null })));
+    });
   }, [open]);
-  const person = p => ({ uid: p.uid, displayName: p.displayName || "Anonymous", username: p.uid.slice(0, 6), photoURL: p.photoURL, isPrivate: p.isPrivate });
+  const person = p => ({ uid: p.uid, displayName: p.displayName || "Anonymous", username: p.username, photoURL: p.photoURL, isPrivate: p.isPrivate });
   return (
     <div className="social-card">
       <button className="activity-more" aria-expanded={open} onClick={() => setOpen(o => !o)}>Admin</button>

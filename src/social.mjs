@@ -170,12 +170,10 @@ export function createSocial({ db, firebase }) {
 
   // ─── Feed ─────────────────────────────────────────────────
 
-  // The newest posts from these people, newest first. One query per 30 public
-  // people, and one for each private person.
+  // The newest posts from these people, newest first. Public posts need no
+  // lookup, so they're asked for at once (one query per 30 people), alongside the
+  // cards that say who is private; then one query for each private person.
   async function feed(uids, limit = 30) {
-    const known = await getCards(uids);
-    const open = [], closed = [];
-    uids.forEach(uid => (known.get(uid) && known.get(uid).isPrivate ? closed : open).push(uid));
     const read = async query => {
       try {
         return (await query.orderBy("timestamp", "desc").limit(limit).get()).docs.map(d => ({ ...d.data(), _id: d.id }));
@@ -185,12 +183,14 @@ export function createSocial({ db, firebase }) {
         return [];
       }
     };
-    const parts = await Promise.all([
-      ...chunks(open, IN).map(part => read(activity.where("uid", "in", part).where("visibility", "==", "public"))),
-      ...closed.map(uid => read(activity.where("uid", "==", uid))),
+    const [known, ...open] = await Promise.all([
+      getCards(uids),
+      ...chunks(uids, IN).map(part => read(activity.where("uid", "in", part).where("visibility", "==", "public"))),
     ]);
+    const closed = uids.filter(uid => known.get(uid) && known.get(uid).isPrivate);
+    const shut = await Promise.all(closed.map(uid => read(activity.where("uid", "==", uid))));
     const time = e => (e.timestamp && e.timestamp.toMillis ? e.timestamp.toMillis() : 0);
-    const byId = new Map(parts.flat().map(e => [e._id, e]));
+    const byId = new Map([...open, ...shut].flat().map(e => [e._id, e]));
     return [...byId.values()].sort((a, b) => time(b) - time(a)).slice(0, limit);
   }
 
