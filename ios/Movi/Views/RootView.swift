@@ -1,4 +1,5 @@
 import MoviCore
+import StoreKit
 import SwiftUI
 
 /// For movies or for TV shows: titles to choose from, your ranking, and what you want
@@ -9,6 +10,7 @@ struct RootView: View {
     @Environment(Account.self) private var account
     @Environment(Social.self) private var social
     @Environment(LibraryStore.self) private var store
+    @Environment(\.requestReview) private var requestReview
     @State private var screen = Screen.browse
     @State private var ranker: Ranker
     /// A new one shows a list from its start, not a page left open over it.
@@ -67,6 +69,13 @@ struct RootView: View {
             }
         }
         .sheet(item: $ranker.sharing) { ShareCardView(item: $0) }
+        // Once the matchup has closed and its new place has shown.
+        .task(id: ranker.ratingMoments) {
+            guard ranker.ratingMoments > 0 else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled, ranker.matchup == nil else { return }
+            requestReview()
+        }
         .environment(ranker)
         .task(id: store.status) {
             switch store.status {
