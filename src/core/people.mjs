@@ -10,9 +10,12 @@ const RESERVED = new Set(["admin", "administrator", "movi", "movirank", "support
 const ANYWHERE = ["fuck", "nigger", "nigga", "faggot", "bitch", "whore", "pornhub", "cocksuck"];
 const ALONE = ["shit", "cunt", "slut", "rapist", "nazi", "hitler", "kkk"];
 
+// Lowercase, without accents, and with look-alike digits and signs as letters.
+export const plainText = text => String(text).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/0/g, "o").replace(/[1!|]/g, "i").replace(/3/g, "e").replace(/[4@]/g, "a").replace(/[5$]/g, "s").replace(/7/g, "t");
+
 export function hasBlockedWord(text) {
-  const plain = String(text).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .replace(/0/g, "o").replace(/[1!|]/g, "i").replace(/3/g, "e").replace(/[4@]/g, "a").replace(/[5$]/g, "s").replace(/7/g, "t");
+  const plain = plainText(text);
   const letters = plain.replace(/[^a-z]/g, "");
   const words = plain.split(/[^a-z]+/);
   return ANYWHERE.some(w => letters.includes(w)) || ALONE.some(w => letters === w || words.includes(w) || words.includes(w + "s"));

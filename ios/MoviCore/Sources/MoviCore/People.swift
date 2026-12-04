@@ -17,12 +17,23 @@ private func withoutAccents(_ text: String) -> String {
     return String(scalars)
 }
 
+private let lookAlikes: [Unicode.Scalar: Unicode.Scalar] = ["0": "o", "1": "i", "!": "i", "|": "i", "3": "e", "4": "a", "@": "a", "5": "s", "$": "s", "7": "t"]
+private func isLetter(_ scalar: Unicode.Scalar) -> Bool { ("a"..."z").contains(scalar) }
+
+/// Lowercase, without accents, and with look-alike digits and signs as letters.
+func plainText(_ text: String) -> [Unicode.Scalar] {
+    withoutAccents(text.lowercased()).unicodeScalars.map { lookAlikes[$0] ?? $0 }
+}
+
+/// The runs of a to z in plain text.
+func plainWords(_ text: String) -> [String] {
+    plainText(text).split { !isLetter($0) }.map { String(String.UnicodeScalarView($0)) }
+}
+
 public func hasBlockedWord(_ text: String) -> Bool {
-    let lookAlikes: [Unicode.Scalar: Unicode.Scalar] = ["0": "o", "1": "i", "!": "i", "|": "i", "3": "e", "4": "a", "@": "a", "5": "s", "$": "s", "7": "t"]
-    let plain = withoutAccents(text.lowercased()).unicodeScalars.map { lookAlikes[$0] ?? $0 }
-    let isLetter: (Unicode.Scalar) -> Bool = { ("a"..."z").contains($0) }
+    let plain = plainText(text)
     let letters = String(String.UnicodeScalarView(plain.filter(isLetter)))
-    let words = plain.split { !isLetter($0) }.map { String(String.UnicodeScalarView($0)) }
+    let words = plainWords(text)
     return anywhere.contains { letters.contains($0) } || alone.contains(letters) || words.contains { word in
         alone.contains(word) || (word.hasSuffix("s") && alone.contains(String(word.dropLast())))
     }
