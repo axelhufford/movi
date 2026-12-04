@@ -9,7 +9,8 @@ struct ReviewTarget: Identifiable, Hashable {
 }
 
 /// A review's words. Ones marked as spoilers stay hidden until asked for, except from
-/// their author.
+/// their author. One with a slur, which the apps won't post but the database can't
+/// tell, is hidden from everyone else.
 struct ReviewWords: View {
     let review: Review
     let isMine: Bool
@@ -17,7 +18,10 @@ struct ReviewWords: View {
     @State private var isShown = false
 
     var body: some View {
-        if review.spoilers && !isMine && !isShown {
+        if !isMine && hasSlur(review.text) {
+            Text("Review hidden").font(.subheadline).italic().foregroundStyle(theme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else if review.spoilers && !isMine && !isShown {
             Button { withAnimation { isShown = true } } label: {
                 Label("Has spoilers. Show the review", systemImage: "eye.slash")
                     .font(.subheadline).foregroundStyle(theme.muted)
@@ -57,6 +61,8 @@ struct ReviewEditor: View {
 
     var body: some View {
         let count = reviewLength(text), over = count > reviewLimit
+        // Why Post is off, beyond what the count already shows (a slur), or why saving failed.
+        let said = problem ?? (count > 0 && !over ? reviewProblem(text) : nil)
         NavigationStack {
             Form {
                 Section {
@@ -66,7 +72,7 @@ struct ReviewEditor: View {
                         .accessibilityLabel("Your review")
                 } footer: {
                     HStack {
-                        if let problem { Text(problem).foregroundStyle(.red) }
+                        if let said { Text(said).foregroundStyle(.red) }
                         Spacer()
                         Text("\(count)/\(reviewLimit)").monospacedDigit().foregroundStyle(over ? .red : theme.muted).bold(over)
                             .accessibilityLabel("\(count) of \(reviewLimit) characters")

@@ -6,7 +6,7 @@ import Testing
 @Test func reviewsMatchTheWebsite() throws {
     struct Shown: Decodable { let _id, uid: String, at: Double }
     struct Case: Decodable {
-        let text, clean: String?, length: Int?, problem: String?
+        let text, clean: String?, length: Int?, problem: String?, slur: Bool?
         let uid: String?, title: TitleID?, isTV: Bool?, id: String?
         let following, blocked: [String]?, reviews: [Shown]?, shown: [String]?
     }
@@ -16,6 +16,7 @@ import Testing
             #expect(cleanReview(text) == c.clean, "\(text.debugDescription)")
             #expect(reviewLength(text) == c.length, "\(text.debugDescription)")
             #expect(reviewProblem(text) == c.problem, "\(text.debugDescription)")
+            #expect(hasSlur(text) == c.slur, "\(text.debugDescription)")
             words += 1
         } else if let id = c.id {
             #expect(reviewID(uid: c.uid!, title: c.title!, isTV: c.isTV!) == id)
@@ -26,7 +27,7 @@ import Testing
             pages += 1
         }
     }
-    #expect(words > 20 && ids == 3 && pages == 40)
+    #expect(words > 30 && ids == 3 && pages == 40)
 }
 
 @Test func aReviewAsStored() throws {

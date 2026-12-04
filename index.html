@@ -923,6 +923,10 @@
     .tab-count { display: inline-block; margin-left: 6px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 0.7rem; line-height: 18px; text-align: center; }
     .review-text { margin: 6px 0 0; color: var(--text); font-size: 0.85rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
     .review-spoiler { display: block; margin: 6px 0 0; padding: 6px 10px; border: 1px dashed var(--border-strong); border-radius: 8px; background: none; color: var(--text-muted); font: inherit; font-size: 0.78rem; cursor: pointer; text-align: left; }
+    .review-hidden { color: var(--text-muted); font-style: italic; }
+    .report-row { align-items: flex-start; }
+    .report-row .person-username { white-space: normal; }
+    .report-actions { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
     .review-spoiler:hover { color: var(--accent); border-color: var(--accent); }
     .review-rank { color: var(--text-muted); font-size: 0.75rem; }
     .reviews { margin-top: 20px; text-align: left; }
@@ -943,6 +947,7 @@
     .review-spoiler-check { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--text-muted); }
     .review-count { font-size: 0.75rem; color: var(--text-muted); }
     .review-count.over { color: #c0392b; font-weight: 600; }
+    .review-problem { margin: 0; font-size: 0.78rem; color: #c0392b; font-weight: 600; }
     .movie-detail-reviews { padding: 0 20px 20px; }
     .activity-more { background: none; border: none; color: var(--accent); font-size: 0.78rem; cursor: pointer; padding: 8px 0 0; font-weight: 500; }
     .activity-more:hover { text-decoration: underline; }
@@ -1677,7 +1682,8 @@
     .title-page-btn:hover:not(:disabled) { border-color: var(--border-strong); }
     .title-page-btn:disabled { color: var(--text-muted); cursor: default; }
     .title-page-btn.primary { background: var(--accent); border-color: transparent; color: #fff; }
-    .title-page-btn.primary:hover { background: var(--accent-hover); }
+    .title-page-btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .title-page-btn.primary:disabled { opacity: 0.45; }
     .title-page-status { padding: 48px 16px; text-align: center; color: var(--text-muted); }
     @media (max-width: 600px) {
       .title-page { margin-top: 12px; }
@@ -1734,6 +1740,6 @@
   <script src="/nyt-lists.js?v=f06f95b2d8"></script>
   <script src="/firebase-config.js?v=265ac4fcf9"></script>
 
-  <script src="/app.js?v=12caa357b2"></script>
+  <script src="/app.js?v=a5e0b15efe"></script>
 </body>
 </html>

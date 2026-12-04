@@ -1,4 +1,4 @@
-// Step 8: short reviews. (Before: rollout/7-likes.rules.)
+// Step 9: the admin can read reported reviews. (Before: rollout/8-reviews.rules.)
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -113,7 +113,8 @@ service cloud.firestore {
 
     match /activity/{post} {
       // A public post needs no lookup, so a feed can ask for many people at once.
-      allow read: if resource.data.visibility == 'public' || canSee(resource.data.uid);
+      // The admin reads any, to see what a report is about.
+      allow read: if isAdmin() || resource.data.visibility == 'public' || canSee(resource.data.uid);
       allow create: if signedIn() && request.resource.data.uid == me()
         && validVisibility(request.resource.data.visibility)
         && !isDeleted(me())
@@ -130,7 +131,7 @@ service cloud.firestore {
       // never to or from someone who blocked the other.
       match /likes/{liker} {
         function thePost() { return get(doc('activity', post)).data; }
-        allow read: if thePost().visibility == 'public' || canSee(thePost().uid);
+        allow read: if isAdmin() || thePost().visibility == 'public' || canSee(thePost().uid);
         allow create: if signedIn() && liker == me()
           && request.resource.data.keys().hasOnly(['liker', 'owner', 'createdAt'])
           && request.resource.data.liker == me()

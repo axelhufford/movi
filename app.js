@@ -695,8 +695,9 @@
   var RESERVED = /* @__PURE__ */ new Set(["admin", "administrator", "movi", "movirank", "support", "help", "about", "privacy", "terms", "settings", "login", "signin", "signup", "signout", "me", "you", "everyone", "official", "staff", "team", "moderator", "mod", "root", "system", "null", "undefined", "anonymous", "user", "users", "movie", "movies", "tv", "feed", "search", "invite"]);
   var ANYWHERE = ["fuck", "nigger", "nigga", "faggot", "bitch", "whore", "pornhub", "cocksuck"];
   var ALONE = ["shit", "cunt", "slut", "rapist", "nazi", "hitler", "kkk"];
+  var plainText = (text) => String(text).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/0/g, "o").replace(/[1!|]/g, "i").replace(/3/g, "e").replace(/[4@]/g, "a").replace(/[5$]/g, "s").replace(/7/g, "t");
   function hasBlockedWord(text) {
-    const plain = String(text).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/0/g, "o").replace(/[1!|]/g, "i").replace(/3/g, "e").replace(/[4@]/g, "a").replace(/[5$]/g, "s").replace(/7/g, "t");
+    const plain = plainText(text);
     const letters = plain.replace(/[^a-z]/g, "");
     const words = plain.split(/[^a-z]+/);
     return ANYWHERE.some((w) => letters.includes(w)) || ALONE.some((w) => letters === w || words.includes(w) || words.includes(w + "s"));
@@ -881,10 +882,26 @@
     return String(text || "").replace(/\r\n?/g, "\n").split("\n").map((line) => line.replace(/[ \t]+$/, "")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
   }
   var reviewLength = (text) => [...cleanReview(text)].length;
+  var SLURS = ["nigger", "nigga", "faggot", "kike", "wetback", "tranny", "trannie", "raghead"];
+  function hasSlur(text) {
+    const words = plainText(text).split(/[^a-z]+/).filter(Boolean);
+    if (words.some((w) => SLURS.includes(w) || w.endsWith("s") && SLURS.includes(w.slice(0, -1)))) return true;
+    let run = "";
+    for (const w of [...words, "end"]) {
+      if (w.length === 1) {
+        run += w;
+        continue;
+      }
+      if (SLURS.some((s) => run.includes(s))) return true;
+      run = "";
+    }
+    return false;
+  }
   function reviewProblem(text) {
     const n = reviewLength(text);
     if (n === 0) return "Write something first.";
     if (n > REVIEW_LIMIT) return `Keep it to ${REVIEW_LIMIT} characters. This is ${n}.`;
+    if (hasSlur(text)) return "Reviews can't include slurs.";
     return null;
   }
   function titleReviews(reviews, me, following = /* @__PURE__ */ new Set(), blocked = /* @__PURE__ */ new Set()) {
@@ -2692,6 +2709,7 @@
   }
   function ReviewText({ review, mine }) {
     const [shown, setShown] = useState(false);
+    if (!mine && hasSlur(review.text)) return /* @__PURE__ */ React.createElement("p", { className: "review-text review-hidden" }, "Review hidden");
     if (review.spoilers && !shown && !mine) {
       return /* @__PURE__ */ React.createElement("button", { className: "review-spoiler", onClick: (e) => {
         e.stopPropagation();
@@ -2722,7 +2740,7 @@
         placeholder: "What did you think?",
         "aria-label": "Your review"
       }
-    ), /* @__PURE__ */ React.createElement("div", { className: "review-editor-row" }, /* @__PURE__ */ React.createElement("label", { className: "review-spoiler-check" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: spoilers, onChange: (e) => setSpoilers(e.target.checked) }), " Has spoilers"), /* @__PURE__ */ React.createElement("span", { className: "review-count" + (n > REVIEW_LIMIT ? " over" : "") }, n, "/", REVIEW_LIMIT)), /* @__PURE__ */ React.createElement("div", { className: "review-editor-row" }, /* @__PURE__ */ React.createElement("button", { className: "title-page-btn", onClick: onCancel, disabled: busy }, "Cancel"), /* @__PURE__ */ React.createElement("button", { className: "title-page-btn primary", onClick: save, disabled: busy || !!problem }, busy ? "Saving\u2026" : review ? "Save" : "Post review")));
+    ), /* @__PURE__ */ React.createElement("div", { className: "review-editor-row" }, /* @__PURE__ */ React.createElement("label", { className: "review-spoiler-check" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: spoilers, onChange: (e) => setSpoilers(e.target.checked) }), " Has spoilers"), /* @__PURE__ */ React.createElement("span", { className: "review-count" + (n > REVIEW_LIMIT ? " over" : "") }, n, "/", REVIEW_LIMIT)), n > 0 && n <= REVIEW_LIMIT && problem && /* @__PURE__ */ React.createElement("p", { className: "review-problem", role: "alert" }, problem), /* @__PURE__ */ React.createElement("div", { className: "review-editor-row" }, /* @__PURE__ */ React.createElement("button", { className: "title-page-btn", onClick: onCancel, disabled: busy }, "Cancel"), /* @__PURE__ */ React.createElement("button", { className: "title-page-btn primary", onClick: save, disabled: busy || !!problem }, busy ? "Saving\u2026" : review ? "Save" : "Post review")));
   }
   function TitleReviews({ ctx, movie, isTV, myRank, startWriting, timeAgo: timeAgo2 }) {
     const following = useMemo(() => [...ctx.connections.following.keys()].sort(), [ctx.connections.following]);
@@ -3183,6 +3201,35 @@
     const tabs = [["feed", "Feed"], ["activity", /* @__PURE__ */ React.createElement(React.Fragment, null, "Activity", fresh > 0 && /* @__PURE__ */ React.createElement("span", { className: "tab-count", "aria-label": `, ${fresh} new` }, fresh))], ["following", `Following${n.ready ? ` (${n.following.size})` : ""}`], ["followers", `Followers${n.ready ? ` (${n.followers.size})` : ""}`], ["find", "Find people"]];
     return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement("div", { className: "profile-subtabs", role: "tablist" }, tabs.map(([id, label]) => /* @__PURE__ */ React.createElement("button", { key: id, role: "tab", "aria-selected": view === id, className: "profile-subtab" + (view === id ? " active" : ""), onClick: () => open(id) }, label))), view === "feed" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Requests, { ctx }), /* @__PURE__ */ React.createElement(NewFollowers, { ctx, since: seenAt, dismissed, onDismiss: onDismissFollower }), /* @__PURE__ */ React.createElement(SuggestedForYou, { ctx, suggestions, shows: inFeed, onHide: hide, onSeeAll: () => setView("find") }), /* @__PURE__ */ React.createElement(Feed, { ctx, onMovieClick, timeAgo: tools.timeAgo, onFind: () => setView("find"), onLoaded: () => setFeedLoaded(true) })), view === "activity" && /* @__PURE__ */ React.createElement(Activity, { ctx, activity, since: activitySeen.before, onMovieClick, timeAgo: tools.timeAgo }), view === "following" && /* @__PURE__ */ React.createElement(Following, { ctx, myMovies: library.movies, myTv: library.tvShows, me: account.card, tools, onFind: () => setView("find") }), view === "followers" && /* @__PURE__ */ React.createElement(Followers, { ctx, onFind: () => setView("find") }), view === "find" && /* @__PURE__ */ React.createElement(FindPeople, { ctx, suggestions, shows, onInvite }), adminPanel);
   }
+  function ReportRow({ report, db: db2, ctx, onDone }) {
+    const [review, setReview] = useState(report.post ? void 0 : null);
+    const [busy, setBusy] = useState(false);
+    useEffect(() => {
+      if (!report.post) return;
+      db2.collection("activity").doc(report.post).get().then((d) => setReview(d.exists ? { _id: d.id, ...d.data() } : null), (e) => {
+        console.error(e);
+        setReview(null);
+      });
+    }, [report.post]);
+    async function remove(e) {
+      e.stopPropagation();
+      if (!window.confirm(`Delete ${review.displayName || "this person"}'s review of ${review.movie && review.movie.title}? Its likes go with it.`)) return;
+      setBusy(true);
+      try {
+        await ctx.social.deleteReview(review);
+        setReview(null);
+      } catch (err) {
+        console.error(err);
+        window.alert("Couldn't delete the review.");
+      }
+      setBusy(false);
+    }
+    const done = (e) => {
+      e.stopPropagation();
+      db2.collection("reports").doc(report.id).delete().then(onDone);
+    };
+    return /* @__PURE__ */ React.createElement("div", { className: "person-row report-row", role: "button", tabIndex: 0, onClick: () => ctx.onViewProfile(report.reported) }, /* @__PURE__ */ React.createElement("div", { className: "person-info" }, /* @__PURE__ */ React.createElement("div", { className: "person-name" }, report.reason), /* @__PURE__ */ React.createElement("div", { className: "person-username" }, report.details || "No details"), report.post && (review === void 0 ? /* @__PURE__ */ React.createElement("div", { className: "person-username" }, "Loading the review\u2026") : review === null ? /* @__PURE__ */ React.createElement("div", { className: "person-username" }, "The review is gone.") : /* @__PURE__ */ React.createElement("div", { className: "report-review" }, /* @__PURE__ */ React.createElement("div", { className: "person-username" }, "Review of ", review.movie && review.movie.title, review.spoilers ? " \xB7 marked as spoilers" : ""), /* @__PURE__ */ React.createElement("p", { className: "review-text" }, review.text)))), /* @__PURE__ */ React.createElement("div", { className: "report-actions" }, review && /* @__PURE__ */ React.createElement("button", { className: "follow-btn small", disabled: busy, onClick: remove }, "Delete review"), /* @__PURE__ */ React.createElement("button", { className: "follow-btn small", onClick: done }, "Done")));
+  }
   function AdminPanel({ db: db2, ctx, loadProfiles, deleteProfile: deleteProfile2 }) {
     const [open, setOpen] = useState(false);
     const [reports, setReports] = useState(null);
@@ -3199,10 +3246,7 @@
       });
     }, [open]);
     const person = (p) => ({ uid: p.uid, displayName: p.displayName || "Anonymous", username: p.username, photoURL: p.photoURL, isPrivate: p.isPrivate });
-    return /* @__PURE__ */ React.createElement("div", { className: "social-card" }, /* @__PURE__ */ React.createElement("button", { className: "activity-more", "aria-expanded": open, onClick: () => setOpen((o) => !o) }, "Admin"), open && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Reports"), !reports ? /* @__PURE__ */ React.createElement(Loading, null) : reports.length === 0 ? /* @__PURE__ */ React.createElement("p", { className: "person-username" }, "None.") : reports.map((r) => /* @__PURE__ */ React.createElement("div", { key: r.id, className: "person-row", role: "button", tabIndex: 0, onClick: () => ctx.onViewProfile(r.reported) }, /* @__PURE__ */ React.createElement("div", { className: "person-info" }, /* @__PURE__ */ React.createElement("div", { className: "person-name" }, r.reason), /* @__PURE__ */ React.createElement("div", { className: "person-username" }, r.details || "No details")), /* @__PURE__ */ React.createElement("button", { className: "follow-btn small", onClick: (e) => {
-      e.stopPropagation();
-      db2.collection("reports").doc(r.id).delete().then(() => setReports((list) => list.filter((x) => x.id !== r.id)));
-    } }, "Done"))), /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Everyone"), !profiles ? /* @__PURE__ */ React.createElement(Loading, null) : profiles.map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: person(p), ctx, actions: p.uid === ctx.uid ? /* @__PURE__ */ React.createElement("span", null) : /* @__PURE__ */ React.createElement("button", { className: "follow-btn small", onClick: (e) => {
+    return /* @__PURE__ */ React.createElement("div", { className: "social-card" }, /* @__PURE__ */ React.createElement("button", { className: "activity-more", "aria-expanded": open, onClick: () => setOpen((o) => !o) }, "Admin"), open && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Reports"), !reports ? /* @__PURE__ */ React.createElement(Loading, null) : reports.length === 0 ? /* @__PURE__ */ React.createElement("p", { className: "person-username" }, "None.") : reports.map((r) => /* @__PURE__ */ React.createElement(ReportRow, { key: r.id, report: r, db: db2, ctx, onDone: () => setReports((list) => list.filter((x) => x.id !== r.id)) })), /* @__PURE__ */ React.createElement("div", { className: "community-section-label" }, "Everyone"), !profiles ? /* @__PURE__ */ React.createElement(Loading, null) : profiles.map((p) => /* @__PURE__ */ React.createElement(PersonRow, { key: p.uid, person: person(p), ctx, actions: p.uid === ctx.uid ? /* @__PURE__ */ React.createElement("span", null) : /* @__PURE__ */ React.createElement("button", { className: "follow-btn small", onClick: (e) => {
       e.stopPropagation();
       if (window.confirm(`Delete ${p.displayName || "this user"}'s profile?`)) deleteProfile2(p.uid).then(() => setProfiles((list) => list.filter((x) => x.uid !== p.uid)));
     } }, "Delete") }))));

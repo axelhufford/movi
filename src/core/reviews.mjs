@@ -2,6 +2,8 @@
 // per title. MoviCore's Reviews.swift must behave identically
 // (shared/fixtures/reviews.json).
 
+import { plainText } from "./people.mjs";
+
 export const REVIEW_LIMIT = 500;
 
 // Where a review is kept: activity/{uid}_review_{m or t}{title id}. The rules hold
@@ -22,11 +24,32 @@ export function cleanReview(text) {
 // same on the website and in the app.
 export const reviewLength = text => [...cleanReview(text)].length;
 
+// Slurs, which a review can't use. Narrower than the list for names: swearing is
+// fine in a review, and words like Nazi or Hitler come up in talk about films.
+// Matched as whole words (and their plurals) so ordinary words that contain one
+// pass, ignoring case, accents and look-alike digits. Letters typed one by one
+// ("k i k e") are joined up and searched, since "a" or "I" can sit next to them.
+// Report and block cover the rest.
+const SLURS = ["nigger", "nigga", "faggot", "kike", "wetback", "tranny", "trannie", "raghead"];
+
+export function hasSlur(text) {
+  const words = plainText(text).split(/[^a-z]+/).filter(Boolean);
+  if (words.some(w => SLURS.includes(w) || (w.endsWith("s") && SLURS.includes(w.slice(0, -1))))) return true;
+  let run = "";
+  for (const w of [...words, "end"]) {
+    if (w.length === 1) { run += w; continue; }
+    if (SLURS.some(s => run.includes(s))) return true;
+    run = "";
+  }
+  return false;
+}
+
 // Why the words can't be saved yet, or null.
 export function reviewProblem(text) {
   const n = reviewLength(text);
   if (n === 0) return "Write something first.";
   if (n > REVIEW_LIMIT) return `Keep it to ${REVIEW_LIMIT} characters. This is ${n}.`;
+  if (hasSlur(text)) return "Reviews can't include slurs.";
   return null;
 }
 

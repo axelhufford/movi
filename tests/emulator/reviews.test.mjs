@@ -1,7 +1,7 @@
 // Run with: npm run test:rules (needs Java). Talks only to the local emulator.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ADMIN, NOW, commit, get, query, reset, where } from "./client.mjs";
+import { ADMIN, NOW, commit, get, query, reset, status, where } from "./client.mjs";
 
 const yes = async (p, what) => assert.ok((await p) !== false, `${what || ""} should be allowed: ${commit.why || query.why || ""}`);
 const no = async (p, what) => assert.equal(await p, false, `${what || ""} should be refused`);
@@ -114,4 +114,16 @@ test("reporting a review", async () => {
   await yes(report({ reason: "harassment" }), "as before, without a post");
   await no(report({ post: 5 }), "a post that isn't an id");
   await no(report({ reason: "spam" }), "a reason not offered");
+});
+
+test("the admin can read a reported review, and its likes, to remove them", async () => {
+  await follow("ann", "pat");
+  await write("pat", { visibility: "followers" });
+  await commit("ann", [`activity/${id("pat")}/likes/ann`, { liker: "ann", owner: "pat", createdAt: NOW }]);
+  assert.equal(await get(ADMIN, `activity/${id("pat")}`), true, "a followers-only review");
+  assert.equal(await query(ADMIN, "likes", [], { under: `activity/${id("pat")}` }), 1, "its likes");
+  assert.equal(await get("bob", `activity/${id("pat")}`), false, "still not anyone else");
+  assert.equal(await query("bob", "likes", [], { under: `activity/${id("pat")}` }), false, "nor its likes");
+  assert.equal(await status(ADMIN, `activity/${id("ann")}`), 404, "one already gone reads as missing, not refused");
+  await yes(commit(ADMIN, [`activity/${id("pat")}/likes/ann`], [`activity/${id("pat")}`]), "and removes both");
 });

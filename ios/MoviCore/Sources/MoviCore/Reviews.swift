@@ -67,11 +67,32 @@ public func cleanReview(_ text: String) -> String {
 /// same on the website and in the app.
 public func reviewLength(_ text: String) -> Int { cleanReview(text).unicodeScalars.count }
 
+/// Slurs, which a review can't use. Narrower than the list for names: swearing is fine
+/// in a review, and words like Nazi or Hitler come up in talk about films. Matched as
+/// whole words (and their plurals) so ordinary words that contain one pass, ignoring
+/// case, accents and look-alike digits. Letters typed one by one ("k i k e") are
+/// joined up and searched, since "a" or "I" can sit next to them. Report and block
+/// cover the rest.
+private let slurs: Set = ["nigger", "nigga", "faggot", "kike", "wetback", "tranny", "trannie", "raghead"]
+
+public func hasSlur(_ text: String) -> Bool {
+    let words = plainWords(text)
+    if words.contains(where: { slurs.contains($0) || ($0.hasSuffix("s") && slurs.contains(String($0.dropLast()))) }) { return true }
+    var run = ""
+    for word in words + ["end"] {
+        if word.count == 1 { run += word; continue }
+        if slurs.contains(where: { run.contains($0) }) { return true }
+        run = ""
+    }
+    return false
+}
+
 /// Why the words can't be saved yet, or nil.
 public func reviewProblem(_ text: String) -> String? {
     let count = reviewLength(text)
     if count == 0 { return "Write something first." }
     if count > reviewLimit { return "Keep it to \(reviewLimit) characters. This is \(count)." }
+    if hasSlur(text) { return "Reviews can't include slurs." }
     return nil
 }
 

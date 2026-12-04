@@ -4,7 +4,7 @@ import { confirmsDeletion, deletionPhrase } from "./core/deletion.mjs";
 import { accountProof } from "./core/joining.mjs";
 import { qr } from "./core/qr.mjs";
 import { activityItems, likedWhat, unseen, visibleLikers } from "./core/likes.mjs";
-import { REVIEW_LIMIT, cleanReview, reviewLength, reviewProblem, titleReviews } from "./core/reviews.mjs";
+import { REVIEW_LIMIT, cleanReview, hasSlur, reviewLength, reviewProblem, titleReviews } from "./core/reviews.mjs";
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -523,9 +523,11 @@ export function ProfileHeader({ person, ctx, score, onToast }) {
 
 // ─── Reviews ────────────────────────────────────────────────
 // A review's words. Ones marked as spoilers stay hidden until asked for, except
-// from their author.
+// from their author. One with a slur, which the apps won't post but the database
+// can't tell, is hidden from everyone else.
 function ReviewText({ review, mine }) {
   const [shown, setShown] = useState(false);
+  if (!mine && hasSlur(review.text)) return <p className="review-text review-hidden">Review hidden</p>;
   if (review.spoilers && !shown && !mine) {
     return <button className="review-spoiler" onClick={e => { e.stopPropagation(); setShown(true); }}>Has spoilers. Show the review</button>;
   }
@@ -551,6 +553,7 @@ function ReviewEditor({ review, onSave, onCancel }) {
         <label className="review-spoiler-check"><input type="checkbox" checked={spoilers} onChange={e => setSpoilers(e.target.checked)} /> Has spoilers</label>
         <span className={"review-count" + (n > REVIEW_LIMIT ? " over" : "")}>{n}/{REVIEW_LIMIT}</span>
       </div>
+      {n > 0 && n <= REVIEW_LIMIT && problem && <p className="review-problem" role="alert">{problem}</p>}
       <div className="review-editor-row">
         <button className="title-page-btn" onClick={onCancel} disabled={busy}>Cancel</button>
         <button className="title-page-btn primary" onClick={save} disabled={busy || !!problem}>{busy ? "Saving…" : review ? "Save" : "Post review"}</button>
@@ -1041,6 +1044,46 @@ export function FeedTab({ ctx, user, account, library, tools, onMovieClick, onIn
 }
 
 // ─── Admin ──────────────────────────────────────────────────
+// One report. A review's report shows the review, which can be deleted with its
+// likes. Opening the row opens the reported person's profile.
+function ReportRow({ report, db, ctx, onDone }) {
+  // undefined while loading, null once gone.
+  const [review, setReview] = useState(report.post ? undefined : null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!report.post) return;
+    db.collection("activity").doc(report.post).get()
+      .then(d => setReview(d.exists ? { _id: d.id, ...d.data() } : null), e => { console.error(e); setReview(null); });
+  }, [report.post]);
+  async function remove(e) {
+    e.stopPropagation();
+    if (!window.confirm(`Delete ${review.displayName || "this person"}'s review of ${review.movie && review.movie.title}? Its likes go with it.`)) return;
+    setBusy(true);
+    try { await ctx.social.deleteReview(review); setReview(null); }
+    catch (err) { console.error(err); window.alert("Couldn't delete the review."); }
+    setBusy(false);
+  }
+  const done = e => { e.stopPropagation(); db.collection("reports").doc(report.id).delete().then(onDone); };
+  return (
+    <div className="person-row report-row" role="button" tabIndex={0} onClick={() => ctx.onViewProfile(report.reported)}>
+      <div className="person-info">
+        <div className="person-name">{report.reason}</div>
+        <div className="person-username">{report.details || "No details"}</div>
+        {report.post && (review === undefined ? <div className="person-username">Loading the review…</div>
+          : review === null ? <div className="person-username">The review is gone.</div>
+          : <div className="report-review">
+              <div className="person-username">Review of {review.movie && review.movie.title}{review.spoilers ? " · marked as spoilers" : ""}</div>
+              <p className="review-text">{review.text}</p>
+            </div>)}
+      </div>
+      <div className="report-actions">
+        {review && <button className="follow-btn small" disabled={busy} onClick={remove}>Delete review</button>}
+        <button className="follow-btn small" onClick={done}>Done</button>
+      </div>
+    </div>
+  );
+}
+
 export function AdminPanel({ db, ctx, loadProfiles, deleteProfile }) {
   const [open, setOpen] = useState(false);
   const [reports, setReports] = useState(null);
@@ -1061,10 +1104,7 @@ export function AdminPanel({ db, ctx, loadProfiles, deleteProfile }) {
       {open && <>
         <div className="community-section-label">Reports</div>
         {!reports ? <Loading /> : reports.length === 0 ? <p className="person-username">None.</p> : reports.map(r => (
-          <div key={r.id} className="person-row" role="button" tabIndex={0} onClick={() => ctx.onViewProfile(r.reported)}>
-            <div className="person-info"><div className="person-name">{r.reason}</div><div className="person-username">{r.details || "No details"}</div></div>
-            <button className="follow-btn small" onClick={e => { e.stopPropagation(); db.collection("reports").doc(r.id).delete().then(() => setReports(list => list.filter(x => x.id !== r.id))); }}>Done</button>
-          </div>))}
+          <ReportRow key={r.id} report={r} db={db} ctx={ctx} onDone={() => setReports(list => list.filter(x => x.id !== r.id))} />))}
         <div className="community-section-label">Everyone</div>
         {!profiles ? <Loading /> : profiles.map(p => <PersonRow key={p.uid} person={person(p)} ctx={ctx} actions={
           p.uid === ctx.uid ? <span /> : <button className="follow-btn small" onClick={e => { e.stopPropagation(); if (window.confirm(`Delete ${p.displayName || "this user"}'s profile?`)) deleteProfile(p.uid).then(() => setProfiles(list => list.filter(x => x.uid !== p.uid))); }}>Delete</button>} />)}

@@ -9,7 +9,7 @@ import { createSession, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
 import { activityItems, likedWhat, unseen, visibleLikers } from "../src/core/likes.mjs";
-import { cleanReview, reviewId, reviewLength, reviewProblem, titleReviews } from "../src/core/reviews.mjs";
+import { cleanReview, hasSlur, reviewId, reviewLength, reviewProblem, titleReviews } from "../src/core/reviews.mjs";
 import { cardFields, cleanUsername, displayNameProblem, followBack, friendsOfFriends, hasBlockedWord, matchesSearch, nameKeys, newcomers, searchKey, similarFollows, similarTaste, suggestUsernames, usernameProblem } from "../src/core/people.mjs";
 
 const OUT = new URL("../shared/fixtures/", import.meta.url);
@@ -270,8 +270,11 @@ const WORDS = [
   "\u00a0Heat\u00a0", "\u3000Heat\u2003", "\ufeffHeat", "Heat\u200b", "x".repeat(500), "x".repeat(501), "é".repeat(500),
   "👍".repeat(500), "👍".repeat(501), "👨‍👩‍👧".repeat(100), "e\u0301".repeat(250), "e\u0301".repeat(251),
   "  " + "y".repeat(500) + "\n\n\n", "Spoilers:\n\n\n\nHe dies.",
+  // Slurs, and ordinary words near them.
+  "N1GGERS", "faggots everywhere", "what a k i k e", "n.i.g.g.e.r", "K\u00eeke", "r a g h e a d s", "Trannies",
+  "Spick and span", "Nazis are the villains", "The fucking best", "a b c d", "sniggering at it", "spiked", "I a m Sam",
 ];
-const reviewCases = WORDS.map(text => ({ text, clean: cleanReview(text), length: reviewLength(text), problem: reviewProblem(text) }));
+const reviewCases = WORDS.map(text => ({ text, clean: cleanReview(text), length: reviewLength(text), problem: reviewProblem(text), slur: hasSlur(text) }));
 const reviewIds = [[ "ann", 949, false ], [ "ann", 1399, true ], [ "bob", "custom_abc", false ]].map(([uid, title, isTV]) => ({ uid, title, isTV, id: reviewId(uid, title, isTV) }));
 const pageCases = [];
 for (let n = 0; n < 40; n++) {
