@@ -2,6 +2,8 @@
     import { getScore, scoreClass } from "./core/score.mjs";
     import { globalIndexOf, createSession, recordChoice } from "./core/ranking.mjs";
     import { computeCompatibility } from "./core/compatibility.mjs";
+    import { computeStats } from "./core/stats.mjs";
+    import { mergeImported, parseLetterboxdRatings, ratingsFileName } from "./core/letterboxd.mjs";
     import { mergeLists } from "./core/merge.mjs";
     import { createSync, rebaseList } from "./core/sync.mjs";
     import { createCloud } from "./cloud.mjs";
@@ -720,62 +722,18 @@
     }
 
     // ─── Letterboxd Import ──────────────────────────────────────
-    // Parse a single CSV line preserving empty fields and handling quoted
-    // segments (including escaped double quotes). The regex previously used
-    // collapsed consecutive commas, which misaligned columns whenever a
-    // field like Year was blank.
-    function splitCsvLine(line) {
-      const out = [];
-      let cur = "";
-      let inQuotes = false;
-      for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
-        if (inQuotes) {
-          if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
-          else if (ch === '"') { inQuotes = false; }
-          else { cur += ch; }
-        } else {
-          if (ch === ',') { out.push(cur); cur = ""; }
-          else if (ch === '"') { inQuotes = true; }
-          else { cur += ch; }
-        }
-      }
-      out.push(cur);
-      return out;
-    }
-
+    // The rated films in a Letterboxd export (the ZIP, or ratings.csv), best first.
     async function extractLetterboxdRatings(file) {
       let csvText;
       if (file.name.endsWith(".zip")) {
         const zip = await JSZip.loadAsync(file);
-        const csvFile = Object.keys(zip.files).find(f => f.toLowerCase().endsWith("ratings.csv"));
+        const csvFile = ratingsFileName(Object.keys(zip.files));
         if (!csvFile) throw new Error("No ratings.csv found in ZIP");
         csvText = await zip.files[csvFile].async("string");
       } else {
         csvText = await file.text();
       }
-      const lines = csvText.split("\n").map(l => l.trim()).filter(l => l);
-      if (lines.length < 2) throw new Error("CSV file is empty");
-      // Parse header to find column indices
-      const header = splitCsvLine(lines[0]).map(h => h.trim().toLowerCase());
-      const nameIdx = header.indexOf("name");
-      const yearIdx = header.indexOf("year");
-      const ratingIdx = header.indexOf("rating");
-      if (nameIdx === -1 || ratingIdx === -1) throw new Error("CSV missing Name or Rating columns");
-      const entries = [];
-      for (let i = 1; i < lines.length; i++) {
-        const cols = splitCsvLine(lines[i]);
-        if (!cols.length) continue;
-        const name = (cols[nameIdx] || "").trim();
-        const year = yearIdx !== -1 ? (cols[yearIdx] || "").trim() : "";
-        const rating = parseFloat(cols[ratingIdx] || "0");
-        if (name && !isNaN(rating) && rating > 0) {
-          entries.push({ title: name, year, lbRating: rating });
-        }
-      }
-      // Sort by rating desc (ties resolved later by TMDB vote average)
-      entries.sort((a, b) => b.lbRating - a.lbRating);
-      return entries;
+      return parseLetterboxdRatings(csvText);
     }
 
     async function lookupTMDB(title, year) {
@@ -2435,68 +2393,16 @@
     function StatsView({ rankedList, watchlist, isTV }) {
       const itemLabel = isTV ? "shows" : "movies";
       const total = rankedList.length;
-      const wlCount = (watchlist || []).length;
 
       if (total === 0) {
         return <div className="stats-empty">Rank some {itemLabel} to see your stats!</div>;
       }
 
-      // Genre breakdown
-      const genreCounts = {};
-      rankedList.forEach(m => {
-        const genres = (m.genre || "Unknown").split(",").map(g => g.trim());
-        genres.forEach(g => { genreCounts[g] = (genreCounts[g] || 0) + 1; });
-      });
-      const genreSorted = Object.entries(genreCounts).sort((a, b) => b[1] - a[1]);
-      const maxGenre = genreSorted[0] ? genreSorted[0][1] : 1;
-      const topGenre = genreSorted[0] ? genreSorted[0][0] : "N/A";
-
-      // Decade breakdown
-      const decadeCounts = {};
-      rankedList.forEach(m => {
-        const yr = parseInt(m.year);
-        if (!isNaN(yr)) {
-          const decade = Math.floor(yr / 10) * 10 + "s";
-          decadeCounts[decade] = (decadeCounts[decade] || 0) + 1;
-        }
-      });
-      const decadeSorted = Object.entries(decadeCounts).sort((a, b) => {
-        return parseInt(b[0]) - parseInt(a[0]);
-      });
-      const maxDecade = decadeSorted.length ? Math.max(...decadeSorted.map(d => d[1])) : 1;
-
-      // Fun insights
-      const insights = [];
-      if (genreSorted.length > 0) {
-        insights.push({ icon: "🎬", text: `Your #1 genre is ${topGenre} with ${genreSorted[0][1]} ${itemLabel}` });
-      }
-      if (decadeSorted.length > 0) {
-        const topDecade = decadeSorted.reduce((a, b) => a[1] >= b[1] ? a : b);
-        insights.push({ icon: "📅", text: `Most of your ${itemLabel} are from the ${topDecade[0]}` });
-      }
-      // Top 3 diversity
-      if (rankedList.length >= 3) {
-        const top3decades = new Set(rankedList.slice(0, 3).map(m => {
-          const yr = parseInt(m.year);
-          return isNaN(yr) ? null : Math.floor(yr / 10) * 10 + "s";
-        }).filter(Boolean));
-        if (top3decades.size === 3) {
-          insights.push({ icon: "🌟", text: "Your top 3 are all from different decades!" });
-        }
-      }
-      // 21st century percentage
-      const c21 = rankedList.filter(m => parseInt(m.year) >= 2000).length;
-      const pct = Math.round((c21 / total) * 100);
-      insights.push({ icon: "🔮", text: `${pct}% of your list is from the 21st century` });
-      // NYT 100 Best
       const nytSeen = rankedList.filter(m => nytRankFor(m.id, isTV)).length;
-      if (nytSeen > 0) {
-        insights.push({ icon: "📰", text: `You've ranked ${nytSeen} of NYT's 100 best ${isTV ? "TV shows" : "movies"} of the century` });
-      }
-      // Unique genres
-      if (genreSorted.length >= 5) {
-        insights.push({ icon: "🎭", text: `You've explored ${genreSorted.length} different genres` });
-      }
+      const { watchlist: wlCount, topGenre, genres: genreSorted, decades: decadeSorted, insights } =
+        computeStats(rankedList, { isTV, watchlist: (watchlist || []).length, nytSeen });
+      const maxGenre = genreSorted[0] ? genreSorted[0][1] : 1;
+      const maxDecade = decadeSorted.length ? Math.max(...decadeSorted.map(d => d[1])) : 1;
 
       // Bar colors for genres
       const barColors = [
@@ -3477,30 +3383,17 @@
           showToast(`Imported ${movies.length} movies from Letterboxd!`);
         } else {
           // Merge: keep existing, interleave new movies by Letterboxd rating
-          const existingIds = new Set(rankedList.map(m => m.id));
-          const newMovies = moviesWithRatings.filter(m => !existingIds.has(m.id));
-          if (newMovies.length === 0) {
+          const { list: merged, added } = mergeImported(rankedList, moviesWithRatings.map(m => ({
+            movie: { id: m.id, title: m.title, year: m.year, genre: m.genre, poster: m.poster, rating: m.rating },
+            lbRating: m._lbRating,
+          })));
+          if (added.length === 0) {
             showToast("All movies already in your rankings!");
             setShowImport(false);
             return;
           }
-          // Snapshot original scores so insertions don't shift them
-          const originalLen = rankedList.length;
-          const originalScores = rankedList.map((m, i) => ({
-            movie: m,
-            score: getScore(i, originalLen)
-          }));
-          // Map new movies to score entries too
-          const newEntries = newMovies.map(m => ({
-            movie: { id: m.id, title: m.title, year: m.year, genre: m.genre, poster: m.poster, rating: m.rating },
-            score: m._lbRating * 2 // Map 0.5-5.0 to 1.0-10.0
-          }));
-          // Combine and sort by score descending (higher score = higher rank)
-          const all = originalScores.concat(newEntries);
-          all.sort((a, b) => b.score - a.score);
-          let merged = all.map(e => e.movie);
           setRankedList(merged);
-          showToast(`Merged ${newMovies.length} new movies from Letterboxd!`);
+          showToast(`Merged ${added.length} new movies from Letterboxd!`);
         }
         setShowImport(false);
       }

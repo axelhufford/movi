@@ -7,5 +7,9 @@
 	<array><string>group.com.movirank.movi</string></array>
 	<key>com.apple.developer.applesignin</key>
 	<array><string>Default</string></array>
+	<!-- movirank.com profile, title and invite links open the app (see
+	     functions/.well-known/apple-app-site-association.js). -->
+	<key>com.apple.developer.associated-domains</key>
+	<array><string>applinks:movirank.com</string></array>
 </dict>
 </plist>

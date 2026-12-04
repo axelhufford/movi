@@ -474,6 +474,12 @@ final class Social {
 
     // MARK: Username and privacy
 
+    /// Whose a username is, for a link to a profile. Works signed out too.
+    func uid(of username: String) async throws -> String? {
+        guard let backend else { throw URLError(.notConnectedToInternet) }
+        return try await backend.owner(of: username)
+    }
+
     func isFree(_ username: String) async throws -> Bool {
         guard let uid, let backend else { throw URLError(.notConnectedToInternet) }
         return try await backend.isFree(username, for: uid)

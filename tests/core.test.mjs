@@ -5,6 +5,8 @@ import { getScore } from "../src/core/score.mjs";
 import { createSession, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
+import { computeStats } from "../src/core/stats.mjs";
+import { mergeImported, parseLetterboxdRatings, ratingsFileName } from "../src/core/letterboxd.mjs";
 
 const fixture = name => JSON.parse(readFileSync(new URL(`../shared/fixtures/${name}.json`, import.meta.url)));
 const ids = list => list.map(m => m.id);
@@ -109,4 +111,55 @@ test("merging again changes nothing", () => {
     const once = mergeLists(base, l.out, r.out, [...l.removed]);
     assert.deepEqual(ids(mergeLists(once, once, once, [])), ids(once));
   }
+});
+
+test("stats match the fixtures", () => {
+  const stats = fixture("stats");
+  assert.ok(stats.length >= 100);
+  for (const c of stats) assert.deepEqual(computeStats(c.list, c.options), c.stats);
+});
+
+test("stats read years and genres as the website always has", () => {
+  const s = computeStats([
+    { year: "2019–2021", genre: "Drama, Comedy" },
+    { year: "1999", genre: "" },
+    { year: "", genre: "Drama" },
+  ], { watchlist: 4 });
+  assert.deepEqual(s.genres, [["Drama", 2], ["Comedy", 1], ["Unknown", 1]]);
+  assert.deepEqual(s.decades, [["2010s", 1], ["1990s", 1]]);
+  assert.equal(s.topGenre, "Drama");
+  assert.equal(s.watchlist, 4);
+  assert.deepEqual(s.insights.map(i => i.icon), ["🎬", "📅", "🔮"]);
+  assert.equal(s.insights[1].text, "Most of your movies are from the 2010s");
+  assert.equal(s.insights[2].text, "33% of your list is from the 21st century");
+  assert.deepEqual(computeStats([]).insights, []);
+});
+
+test("Letterboxd imports match the fixtures", () => {
+  const cases = fixture("letterboxd");
+  for (const { file, names, found, merge } of cases) {
+    if (file) {
+      if (file.error) assert.throws(() => parseLetterboxdRatings(file.text), { message: file.error });
+      else assert.deepEqual(parseLetterboxdRatings(file.text), file.entries);
+    } else if (names) {
+      assert.equal(ratingsFileName(names), found);
+    } else {
+      const out = mergeImported(asList(merge.ranked), merge.matches);
+      assert.deepEqual(ids(out.list), merge.list);
+      assert.deepEqual(ids(out.added), merge.added);
+    }
+  }
+});
+
+test("a Letterboxd import never takes anything away", () => {
+  const ranked = asList([1, 2, 3, 4, 5]);
+  const { list, added } = mergeImported(ranked, [
+    { movie: { id: 9 }, lbRating: 5 }, { movie: { id: 3 }, lbRating: 0.5 }, { movie: { id: 9 }, lbRating: 1 }, { movie: { id: 8 }, lbRating: 0.5 },
+  ]);
+  assert.deepEqual(ids(added), [9, 8]);
+  assert.deepEqual(ids(list).filter(id => id < 6), [1, 2, 3, 4, 5]);
+  // A tie goes to what was ranked already: five stars lands just under your #1.
+  assert.deepEqual(ids(list), [1, 9, 2, 3, 4, 8, 5]);
+  assert.deepEqual(parseLetterboxdRatings('Name,Year,Rating\r\n"Paris, Texas",1984,4.5\r\nHeat,,5\r\nUnrated,1999,\r\n'),
+    [{ title: "Heat", year: "", lbRating: 5 }, { title: "Paris, Texas", year: "1984", lbRating: 4.5 }]);
 });

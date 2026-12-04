@@ -34,6 +34,37 @@ struct LibraryStoreTests {
         #expect(try savedRemovals() == ["7"])
     }
 
+    @Test func restoringABackupBringsTitlesBackAndKeepsNewOnes() throws {
+        let store = LibraryStore(file: file)
+        for id in [1, 2, 3] { store.place(title(id), at: 0, in: .movies) }
+        var backup = Library()
+        backup.movies = [title(1), title(9), title(2)]
+        backup.tvShows = [title(4)]
+        store.remove(1, from: .movies)
+        #expect(store.restore(backup) == 3)
+        let movies = store.ranked(.movies).map(\.id)
+        #expect(Set(movies) == [1, 2, 3, 9])
+        // The copy's order, with what was ranked since kept.
+        #expect(movies.firstIndex(of: 1)! < movies.firstIndex(of: 9)! && movies.firstIndex(of: 9)! < movies.firstIndex(of: 2)!)
+        #expect(store.ranked(.tv).map(\.id) == [4])
+        #expect(store.restore(backup) == 0)
+        #expect(LibraryStore(file: file).ranked(.movies).count == 4)
+    }
+
+    @Test func importingFromLetterboxdOnlyAdds() throws {
+        let store = LibraryStore(file: file)
+        for id in [3, 2, 1] { store.place(title(id), at: 0, in: .movies) }
+        let added = store.importMovies([
+            ImportMatch(title: title(9), lbRating: 5), ImportMatch(title: title(2), lbRating: 0.5), ImportMatch(title: title(8), lbRating: 0.5),
+        ])
+        #expect(added.map(\.id) == [9, 8])
+        let movies = store.ranked(.movies).map(\.id)
+        #expect(movies.filter { $0 != 9 && $0 != 8 } == [1, 2, 3])
+        #expect(movies.first == 1 && movies.count == 5)
+        for title in added { store.remove(title.id, from: .movies) }
+        #expect(store.ranked(.movies).map(\.id) == [1, 2, 3])
+    }
+
     @Test func rankingTakesATitleOffTheWatchlist() throws {
         try Data(#"{"library":{"movies":[],"watchlist":[{"id":5,"title":"A"},{"id":6,"title":"B"}]},"sync":{}}"#.utf8).write(to: file)
         let store = LibraryStore(file: file)
