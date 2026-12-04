@@ -7,6 +7,7 @@ struct MoviApp: App {
     @State private var account = Account()
     @State private var link: WidgetLink?
     @State private var webLink: WebLink?
+    @State private var updates = UpdateCheck()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -15,6 +16,8 @@ struct MoviApp: App {
                 .environment(account)
                 .environment(account.store)
                 .environment(account.social)
+                .environment(updates)
+                .task { await updates.check() }
                 .onOpenURL { url in
                     // Universal links to movirank.com arrive here too.
                     if let opened = WidgetLink(url) { link = opened }
@@ -25,6 +28,7 @@ struct MoviApp: App {
         .onChange(of: scenePhase) { _, phase in
             guard phase != .inactive else { return }
             save()
+            if phase == .active { Task { await updates.check() } }
         }
     }
 
