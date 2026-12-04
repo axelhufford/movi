@@ -196,7 +196,11 @@ private struct MainToolbar<Switcher: View>: ViewModifier {
         let theme = Theme.of(ranker.kind)
         content
             .safeAreaInset(edge: .top, spacing: 0) {
-                switcher().padding(.horizontal).padding(.bottom, 8).background(theme.background)
+                VStack(spacing: 8) {
+                    switcher()
+                    UpdateBanner(theme: theme)
+                }
+                .padding(.horizontal).padding(.bottom, 8).background(theme.background)
             }
             .background { theme.background.ignoresSafeArea(.all) }
             .foregroundStyle(theme.text)
