@@ -1,4 +1,4 @@
-// Step 7: likes on posts. (Before: rollout/6-delete-account.rules.)
+// Step 8: short reviews. (Before: rollout/7-likes.rules.)
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -78,15 +78,51 @@ service cloud.firestore {
         && !existsAfter(doc('users', uid));
     }
 
+    function POST_FIELDS() {
+      return ['uid', 'displayName', 'photoURL', 'timestamp', 'type', 'movie', 'rank', 'count', 'isTV', 'visibility'];
+    }
+    // A short review is a post too, so likes, privacy and deleting an account treat it
+    // like the rest. One per person per title, kept at {uid}_review_{m or t}{title id}
+    // so it can be found and reworded. Only someone with a card writes one.
+    function reviewId(d) {
+      return me() + '_review_' + (d.get('isTV', false) == true ? 't' : 'm') + string(d.movie.id);
+    }
+    // The apps hold reviews to 500 characters; this leaves room for however the
+    // rules count them.
+    function validReview(d) {
+      return d.text is string && d.text.size() > 0 && d.text.size() <= 2000
+        && d.spoilers is bool
+        && (d.rank == null || d.rank is int)
+        && exists(doc('users', me()));
+    }
+    function newReview(post) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(POST_FIELDS().concat(['text', 'spoilers']))
+        && d.movie is map && d.movie.keys().hasOnly(['id', 'title', 'poster']) && d.movie.title is string
+        && post == reviewId(d)
+        && d.timestamp == request.time
+        && validReview(d);
+    }
+    function reviewEdit() {
+      let d = request.resource.data;
+      return resource.data.get('type', null) == 'review'
+        && d.diff(resource.data).affectedKeys().hasOnly(['text', 'spoilers', 'rank', 'editedAt', 'displayName', 'photoURL'])
+        && d.editedAt == request.time
+        && validReview(d);
+    }
+
     match /activity/{post} {
       // A public post needs no lookup, so a feed can ask for many people at once.
       allow read: if resource.data.visibility == 'public' || canSee(resource.data.uid);
       allow create: if signedIn() && request.resource.data.uid == me()
-        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'timestamp', 'type', 'movie', 'rank', 'count', 'isTV', 'visibility'])
         && validVisibility(request.resource.data.visibility)
-        && !isDeleted(me());
-      // Going private, or public again, changes who can see older posts.
-      allow update: if signedIn() && resource.data.uid == me() && visibilityOnly();
+        && !isDeleted(me())
+        && (request.resource.data.get('type', null) == 'review'
+          ? newReview(post)
+          : request.resource.data.keys().hasOnly(POST_FIELDS()));
+      // Going private, or public again, changes who can see older posts. A review's
+      // author can also reword it.
+      allow update: if signedIn() && resource.data.uid == me() && (visibilityOnly() || reviewEdit());
       allow delete: if signedIn() && (isAdmin() || resource.data.uid == me());
 
       // One like per person, kept under their uid. Seen by whoever can see the post.
@@ -188,9 +224,11 @@ service cloud.firestore {
 
     match /reports/{id} {
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['reporter', 'reported', 'reason', 'details', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['reporter', 'reported', 'reason', 'details', 'createdAt', 'post'])
         && request.resource.data.reporter == me()
-        && request.resource.data.reason in ['name', 'photo', 'titles', 'harassment', 'other']
+        && request.resource.data.reason in ['name', 'photo', 'titles', 'harassment', 'review', 'other']
+        // The review reported, when it's one.
+        && (!('post' in request.resource.data) || (request.resource.data.post is string && request.resource.data.post.size() <= 200))
         && request.resource.data.details is string && request.resource.data.details.size() <= 500
         && request.resource.data.createdAt == request.time;
       allow read, delete: if isAdmin();

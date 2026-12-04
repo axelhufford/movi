@@ -33,7 +33,8 @@ import MoviCore
     /// Blocks someone, and ends any follow or request between the two.
     func block(_ me: String, _ uid: String, ending: [Follow]) async throws
     func unblock(_ me: String, _ uid: String) async throws
-    func report(_ me: String, _ uid: String, _ reason: ReportReason, details: String) async throws
+    /// `post` is the review reported, when it's one.
+    func report(_ me: String, _ uid: String, _ reason: ReportReason, details: String, post: String?) async throws
     /// Public people with any of these favorites.
     func sharing(_ top: [String], limit: Int) async throws -> [Person]
     /// The cards made most recently, newest first.
@@ -50,6 +51,14 @@ import MoviCore
     func likesOnMine(_ me: String, limit: Int) async throws -> [ReceivedLike]
     /// Takes away any likes either of the two gave the other.
     func clearLikes(between me: String, and uid: String) async throws
+
+    /// Reviews of a title: everyone's public ones, and those of these people (this
+    /// account, and private people it follows), one query each as the rules ask.
+    func reviews(of title: TitleID, isTV: Bool, by uids: [String]) async throws -> [Post]
+    /// Writes a new review, or rewords this account's.
+    func saveReview(_ me: String, _ title: Title, isTV: Bool, _ review: Review, isNew: Bool, isPrivate: Bool, name: String, photo: String?) async throws
+    /// Deletes a review with its likes, which would otherwise come back on a new one.
+    func deleteReview(_ post: String) async throws
 }
 
 /// Someone's like on one of this account's posts.
@@ -64,10 +73,13 @@ nonisolated struct Follow: Equatable, Sendable { let follower, followee: String 
 
 /// What the rules accept.
 nonisolated enum ReportReason: String, CaseIterable, Identifiable, Sendable {
-    case name, photo, titles, harassment, other
+    case review, name, photo, titles, harassment, other
     var id: Self { self }
+    /// What to choose from: a review only when one is being reported.
+    static func offered(forReview: Bool) -> [Self] { forReview ? allCases : allCases.filter { $0 != .review } }
     var text: String {
         switch self {
+        case .review: "What this review says"
         case .name: "Their name or username"
         case .photo: "Their photo"
         case .titles: "Titles they added"
@@ -248,7 +260,7 @@ final class FirestoreSocial: SocialBackend {
         case rename(String, String, username: String)
         case block(String, String)
         case unblock(String, String)
-        case report(String, String, String, String)
+        case report(String, String, String, String, post: String?)
         case like(String, post: String, owner: String)
         case delete(path: String)
     }
@@ -273,9 +285,10 @@ final class FirestoreSocial: SocialBackend {
                     transaction.setData(["blocker": me, "blocked": uid, "createdAt": FieldValue.serverTimestamp()], forDocument: db.collection("blocks").document("\(me)_\(uid)"))
                 case .unblock(let me, let uid):
                     transaction.deleteDocument(db.collection("blocks").document("\(me)_\(uid)"))
-                case .report(let me, let uid, let reason, let details):
-                    transaction.setData(["reporter": me, "reported": uid, "reason": reason, "details": details, "createdAt": FieldValue.serverTimestamp()],
-                                        forDocument: db.collection("reports").document())
+                case .report(let me, let uid, let reason, let details, let post):
+                    var fields: [String: Any] = ["reporter": me, "reported": uid, "reason": reason, "details": details, "createdAt": FieldValue.serverTimestamp()]
+                    if let post { fields["post"] = post }
+                    transaction.setData(fields, forDocument: db.collection("reports").document())
                 case .like(let me, let post, let owner):
                     transaction.setData(["liker": me, "owner": owner, "createdAt": FieldValue.serverTimestamp()],
                                         forDocument: db.collection("activity").document(post).collection("likes").document(me))
@@ -348,8 +361,8 @@ final class FirestoreSocial: SocialBackend {
 
     nonisolated func unblock(_ me: String, _ uid: String) async throws { try await Self.send([.unblock(me, uid)]) }
 
-    nonisolated func report(_ me: String, _ uid: String, _ reason: ReportReason, details: String) async throws {
-        try await Self.send([.report(me, uid, reason.rawValue, details)])
+    nonisolated func report(_ me: String, _ uid: String, _ reason: ReportReason, details: String, post: String?) async throws {
+        try await Self.send([.report(me, uid, reason.rawValue, details, post: post)])
     }
 
     nonisolated func matchPosts(of uid: String, isPrivate: Bool) async throws {
@@ -404,6 +417,57 @@ final class FirestoreSocial: SocialBackend {
         for start in stride(from: 0, to: paths.count, by: 400) {
             try await Self.send(paths[start..<min(start + 400, paths.count)].map { .delete(path: $0) })
         }
+    }
+
+    // MARK: Reviews
+
+    /// A review is a post of type "review" at reviewID(...), so likes, privacy and
+    /// deleting an account already cover it.
+    private nonisolated static func stored(_ id: TitleID) -> Any {
+        switch id {
+        case .tmdb(let number): number
+        case .custom(let string): string
+        }
+    }
+
+    nonisolated func reviews(of title: TitleID, isTV: Bool, by uids: [String]) async throws -> [Post] {
+        let of = Self.db.collection("activity").whereField("type", isEqualTo: "review").whereField("movie.id", isEqualTo: Self.stored(title))
+            .whereField("isTV", isEqualTo: isTV)
+        let read = { @Sendable (query: Query) async -> [Post] in
+            // One person may have just gone private or blocked this account; keep the rest.
+            guard let found = try? await query.getDocuments(source: .server) else { return [] }
+            return found.documents.compactMap { document in (try? document.data(as: StoredPost.self))?.post(id: document.documentID) }
+        }
+        let open = try await of.whereField("visibility", isEqualTo: "public").limit(to: 100).getDocuments(source: .server).documents
+            .compactMap { document in (try? document.data(as: StoredPost.self))?.post(id: document.documentID) }
+        let closed = await withTaskGroup(of: [Post].self) { group in
+            for uid in uids { group.addTask { await read(of.whereField("uid", isEqualTo: uid)) } }
+            return await group.reduce(into: []) { $0 += $1 }
+        }
+        return open + closed
+    }
+
+    nonisolated func saveReview(_ me: String, _ title: Title, isTV: Bool, _ review: Review, isNew: Bool, isPrivate: Bool, name: String, photo: String?) async throws {
+        try await Self.transact { transaction in
+            let ref = Self.db.collection("activity").document(reviewID(uid: me, title: title.id, isTV: isTV))
+            var fields: [String: Any] = ["displayName": name, "photoURL": photo.map { $0 as Any } ?? NSNull(), "text": review.text, "spoilers": review.spoilers,
+                                         "rank": review.rank.map { $0 as Any } ?? NSNull()]
+            if isNew {
+                fields.merge(["uid": me, "timestamp": FieldValue.serverTimestamp(), "type": "review",
+                              "movie": ["id": Self.stored(title.id), "title": title.title, "poster": title.poster.map { $0 as Any } ?? NSNull()] as [String: Any],
+                              "count": NSNull(), "isTV": isTV, "visibility": isPrivate ? "followers" : "public"]) { a, _ in a }
+                transaction.setData(fields, forDocument: ref)
+            } else {
+                fields["editedAt"] = FieldValue.serverTimestamp()
+                transaction.updateData(fields, forDocument: ref)
+            }
+            return true
+        }
+    }
+
+    nonisolated func deleteReview(_ post: String) async throws {
+        let likes = try await Self.db.collection("activity").document(post).collection("likes").getDocuments(source: .server).documents
+        try await Self.send(likes.map { .delete(path: $0.reference.path) } + [.delete(path: "activity/\(post)")])
     }
 
     nonisolated func owner(of username: String) async throws -> String? {

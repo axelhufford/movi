@@ -874,6 +874,25 @@
     };
   }
 
+  // src/core/reviews.mjs
+  var REVIEW_LIMIT = 500;
+  var reviewId = (uid, titleId, isTV) => `${uid}_review_${isTV ? "t" : "m"}${titleId}`;
+  function cleanReview(text) {
+    return String(text || "").replace(/\r\n?/g, "\n").split("\n").map((line) => line.replace(/[ \t]+$/, "")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+  var reviewLength = (text) => [...cleanReview(text)].length;
+  function reviewProblem(text) {
+    const n = reviewLength(text);
+    if (n === 0) return "Write something first.";
+    if (n > REVIEW_LIMIT) return `Keep it to ${REVIEW_LIMIT} characters. This is ${n}.`;
+    return null;
+  }
+  function titleReviews(reviews, me, following = /* @__PURE__ */ new Set(), blocked = /* @__PURE__ */ new Set()) {
+    const seen2 = /* @__PURE__ */ new Set();
+    const group = (r) => r.uid === me ? 0 : following.has(r.uid) ? 1 : 2;
+    return reviews.filter((r) => !blocked.has(r.uid) && !seen2.has(r._id) && seen2.add(r._id)).sort((a, b) => group(a) - group(b) || b.at - a.at || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
+  }
+
   // src/social.mjs
   var IN = 30;
   var PAGE = 200;
@@ -1036,7 +1055,14 @@
       }
     }
     const unblock = (me, uid) => blocks.doc(me + "_" + uid).delete();
-    const report = (me, uid, reason, details) => db2.collection("reports").add({ reporter: me, reported: uid, reason, details: (details || "").slice(0, 500), createdAt: now() });
+    const report = (me, uid, reason, details, post) => db2.collection("reports").add({
+      reporter: me,
+      reported: uid,
+      reason,
+      details: (details || "").slice(0, 500),
+      createdAt: now(),
+      ...post ? { post } : {}
+    });
     async function people(uid, side) {
       try {
         const snap = await follows.where(side, "==", uid).where("status", "==", "active").limit(PAGE).get();
@@ -1088,6 +1114,48 @@
       const ids = [...new Set(snap.docs.map(postOf))];
       const posts = new Map(await Promise.all(ids.map((id) => activity.doc(id).get().then((s) => [id, s.exists ? { ...s.data(), _id: id } : null], () => [id, null]))));
       return snap.docs.map((d) => ({ liker: d.data().liker, post: posts.get(postOf(d)), at: likedAt(d) })).filter((l) => l.post);
+    }
+    const withTime = (d) => {
+      const data = d.data({ serverTimestamps: "estimate" });
+      return { ...data, _id: d.id, at: data.timestamp && data.timestamp.toMillis ? data.timestamp.toMillis() : 0 };
+    };
+    async function reviewsOf(titleId, isTV, me, following = []) {
+      const of = activity.where("type", "==", "review").where("movie.id", "==", titleId).where("isTV", "==", !!isTV);
+      const ask = (q) => q.get().then((s) => s.docs.map(withTime), (e) => {
+        console.error("Reviews couldn't load:", e);
+        return [];
+      });
+      const known = following.length ? await getCards(following) : /* @__PURE__ */ new Map();
+      const closed = following.filter((uid) => known.get(uid) && known.get(uid).isPrivate);
+      const parts = await Promise.all([ask(of.where("visibility", "==", "public").limit(100)), ...[me, ...closed].filter(Boolean).map((uid) => ask(of.where("uid", "==", uid)))]);
+      return parts.flat();
+    }
+    async function saveReview(me, { movie, isTV, rank, text, spoilers, isPrivate, identity }, had) {
+      const ref = activity.doc(reviewId(me, movie.id, isTV));
+      const who = { displayName: identity.displayName, photoURL: identity.photoURL || null };
+      const at = Number.isInteger(rank) ? rank : null;
+      if (had) return ref.update({ text, spoilers: !!spoilers, rank: at, editedAt: now(), ...who });
+      return ref.set({
+        uid: me,
+        ...who,
+        timestamp: now(),
+        type: "review",
+        movie: { id: movie.id, title: movie.title, poster: movie.poster || null },
+        rank: at,
+        count: null,
+        isTV: !!isTV,
+        visibility: isPrivate ? "followers" : "public",
+        text,
+        spoilers: !!spoilers
+      });
+    }
+    async function deleteReview(review) {
+      const ref = activity.doc(review._id);
+      const liked = await ref.collection("likes").get();
+      const batch = db2.batch();
+      liked.docs.forEach((d) => batch.delete(d.ref));
+      batch.delete(ref);
+      await batch.commit();
     }
     async function matchPostsToPrivacy(uid, isPrivate) {
       const wrong = isPrivate ? "public" : "followers";
@@ -1174,6 +1242,9 @@
       like,
       unlike,
       likesOnMine,
+      reviewsOf,
+      saveReview,
+      deleteReview,
       matchPostsToPrivacy,
       search,
       suggestFriends,
@@ -2171,6 +2242,7 @@
     if (!post) return "your post";
     const tv = !!post.isTV;
     if (post.type === "ranked" && post.movie && post.movie.title && Number.isInteger(post.rank)) return `your #${post.rank} ranking of ${post.movie.title}`;
+    if (post.type === "review" && post.movie && post.movie.title) return `your review of ${post.movie.title}`;
     if (post.type === "top10") return `your top 10 ${tv ? "TV shows" : "movies"}`;
     if (post.type === "milestone" && Number.isInteger(post.count)) return `your ${post.count}${ending(post.count)} ${tv ? "TV show" : "movie"}`;
     if (post.type === "joined") return "your post about joining Movirank";
@@ -2560,17 +2632,18 @@
         setBusy(false);
       }
     }
-    return /* @__PURE__ */ React.createElement(Modal, { title: "Delete your account?", onClose: busy ? null : onClose, closeLabel: "Cancel" }, /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("b", null, "This can't be undone."), " It removes your ", counts.ranked, " ranked ", counts.ranked === 1 ? "title" : "titles", ", your watchlists, backups, posts, likes, followers and who you follow", username ? /* @__PURE__ */ React.createElement(React.Fragment, null, ", and frees ", /* @__PURE__ */ React.createElement("b", null, "@", username)) : null, ". They go from this device too."), /* @__PURE__ */ React.createElement("p", null, "Copies on your other devices stay there until you clear them, but can't be uploaded again."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary social-wide", onClick: onSaveCopy, disabled: busy }, "Save a copy of my rankings first"), /* @__PURE__ */ React.createElement("form", { onSubmit: go }, /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Type ", /* @__PURE__ */ React.createElement("b", null, deletionPhrase(username)), " to confirm"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", value: typed, onChange: (e) => setTyped(e.target.value), autoCapitalize: "none", autoCorrect: "off", autoComplete: "off", spellCheck: false, disabled: busy })), hasPassword ? /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Your password"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "password", autoComplete: "current-password", value: password, onChange: (e) => setPassword(e.target.value), disabled: busy })) : /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("small", null, "You'll be asked to sign in with ", proof === "apple" ? "Apple" : "Google", " once more.")), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "import-btn social-wide social-delete", disabled: !ready || busy }, busy ? "Deleting\u2026" : "Delete my account")));
+    return /* @__PURE__ */ React.createElement(Modal, { title: "Delete your account?", onClose: busy ? null : onClose, closeLabel: "Cancel" }, /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("b", null, "This can't be undone."), " It removes your ", counts.ranked, " ranked ", counts.ranked === 1 ? "title" : "titles", ", your watchlists, backups, posts, reviews, likes, followers and who you follow", username ? /* @__PURE__ */ React.createElement(React.Fragment, null, ", and frees ", /* @__PURE__ */ React.createElement("b", null, "@", username)) : null, ". They go from this device too."), /* @__PURE__ */ React.createElement("p", null, "Copies on your other devices stay there until you clear them, but can't be uploaded again."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary social-wide", onClick: onSaveCopy, disabled: busy }, "Save a copy of my rankings first"), /* @__PURE__ */ React.createElement("form", { onSubmit: go }, /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Type ", /* @__PURE__ */ React.createElement("b", null, deletionPhrase(username)), " to confirm"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", value: typed, onChange: (e) => setTyped(e.target.value), autoCapitalize: "none", autoCorrect: "off", autoComplete: "off", spellCheck: false, disabled: busy })), hasPassword ? /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Your password"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "password", autoComplete: "current-password", value: password, onChange: (e) => setPassword(e.target.value), disabled: busy })) : /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("small", null, "You'll be asked to sign in with ", proof === "apple" ? "Apple" : "Google", " once more.")), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "import-btn social-wide social-delete", disabled: !ready || busy }, busy ? "Deleting\u2026" : "Delete my account")));
   }
   var REASONS = [["name", "Their name or username"], ["photo", "Their photo"], ["titles", "Titles they added"], ["harassment", "Harassment"], ["other", "Something else"]];
-  function ReportModal({ person, ctx, onClose, onToast }) {
-    const [reason, setReason] = useState("name");
+  function ReportModal({ person, ctx, onClose, onToast, post }) {
+    const reasons = post ? [["review", "What this review says"], ...REASONS] : REASONS;
+    const [reason, setReason] = useState(post ? "review" : "name");
     const [details, setDetails] = useState("");
     const [busy, setBusy] = useState(false);
     async function send() {
       setBusy(true);
       try {
-        await ctx.social.report(ctx.uid, person.uid, reason, details);
+        await ctx.social.report(ctx.uid, person.uid, reason, details, post && post._id);
         onToast("Thanks. We'll take a look.");
         onClose();
       } catch (e) {
@@ -2579,7 +2652,7 @@
         setBusy(false);
       }
     }
-    return /* @__PURE__ */ React.createElement(Modal, { title: `Report ${person.displayName}`, onClose, closeLabel: "Cancel" }, /* @__PURE__ */ React.createElement("fieldset", { className: "social-choice" }, /* @__PURE__ */ React.createElement("legend", null, "What's wrong?"), REASONS.map(([id, text]) => /* @__PURE__ */ React.createElement("label", { key: id }, /* @__PURE__ */ React.createElement("input", { type: "radio", name: "reason", checked: reason === id, onChange: () => setReason(id) }), /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, text))))), /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Anything else? (optional)"), /* @__PURE__ */ React.createElement("textarea", { className: "auth-input", rows: 3, maxLength: 500, value: details, onChange: (e) => setDetails(e.target.value) })), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", disabled: busy, onClick: send }, "Send report"));
+    return /* @__PURE__ */ React.createElement(Modal, { title: `Report ${person.displayName}`, onClose, closeLabel: "Cancel" }, /* @__PURE__ */ React.createElement("fieldset", { className: "social-choice" }, /* @__PURE__ */ React.createElement("legend", null, "What's wrong?"), reasons.map(([id, text]) => /* @__PURE__ */ React.createElement("label", { key: id }, /* @__PURE__ */ React.createElement("input", { type: "radio", name: "reason", checked: reason === id, onChange: () => setReason(id) }), /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("b", null, text))))), /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Anything else? (optional)"), /* @__PURE__ */ React.createElement("textarea", { className: "auth-input", rows: 3, maxLength: 500, value: details, onChange: (e) => setDetails(e.target.value) })), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary social-wide", disabled: busy, onClick: send }, "Send report"));
   }
   function ProfileHeader({ person, ctx, score, onToast }) {
     const [lists, setLists] = useState({ followers: void 0, following: void 0 });
@@ -2617,6 +2690,97 @@
       setReporting(true);
     } }, "Report")), open && /* @__PURE__ */ React.createElement(PeopleModal, { title: open === "followers" ? "Followers" : "Following", uids: lists[open], ctx, onClose: () => setOpen(null) }), reporting && /* @__PURE__ */ React.createElement(ReportModal, { person, ctx, onClose: () => setReporting(false), onToast }));
   }
+  function ReviewText({ review, mine }) {
+    const [shown, setShown] = useState(false);
+    if (review.spoilers && !shown && !mine) {
+      return /* @__PURE__ */ React.createElement("button", { className: "review-spoiler", onClick: (e) => {
+        e.stopPropagation();
+        setShown(true);
+      } }, "Has spoilers. Show the review");
+    }
+    return /* @__PURE__ */ React.createElement("p", { className: "review-text" }, review.text);
+  }
+  function ReviewEditor({ review, onSave, onCancel }) {
+    const [text, setText] = useState(review ? review.text : "");
+    const [spoilers, setSpoilers] = useState(review ? !!review.spoilers : false);
+    const [busy, setBusy] = useState(false);
+    const n = reviewLength(text);
+    const problem = reviewProblem(text);
+    async function save() {
+      if (problem) return;
+      setBusy(true);
+      if (!await onSave(cleanReview(text), spoilers)) setBusy(false);
+    }
+    return /* @__PURE__ */ React.createElement("div", { className: "review-editor" }, /* @__PURE__ */ React.createElement(
+      "textarea",
+      {
+        className: "auth-input",
+        rows: 4,
+        autoFocus: true,
+        value: text,
+        onChange: (e) => setText(e.target.value),
+        placeholder: "What did you think?",
+        "aria-label": "Your review"
+      }
+    ), /* @__PURE__ */ React.createElement("div", { className: "review-editor-row" }, /* @__PURE__ */ React.createElement("label", { className: "review-spoiler-check" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: spoilers, onChange: (e) => setSpoilers(e.target.checked) }), " Has spoilers"), /* @__PURE__ */ React.createElement("span", { className: "review-count" + (n > REVIEW_LIMIT ? " over" : "") }, n, "/", REVIEW_LIMIT)), /* @__PURE__ */ React.createElement("div", { className: "review-editor-row" }, /* @__PURE__ */ React.createElement("button", { className: "title-page-btn", onClick: onCancel, disabled: busy }, "Cancel"), /* @__PURE__ */ React.createElement("button", { className: "title-page-btn primary", onClick: save, disabled: busy || !!problem }, busy ? "Saving\u2026" : review ? "Save" : "Post review")));
+  }
+  function TitleReviews({ ctx, movie, isTV, myRank, startWriting, timeAgo: timeAgo2 }) {
+    const following = useMemo(() => [...ctx.connections.following.keys()].sort(), [ctx.connections.following]);
+    const [reviews, setReviews] = useState(null);
+    const [writing, setWriting] = useState(!!startWriting);
+    const [reporting, setReporting] = useState(null);
+    const [again, setAgain] = useState(0);
+    useEffect(() => {
+      if (!ctx.social || !movie) return;
+      let on = true;
+      ctx.social.reviewsOf(movie.id, isTV, ctx.uid, following).then((r) => {
+        if (on) setReviews(r);
+      });
+      return () => {
+        on = false;
+      };
+    }, [movie && movie.id, isTV, ctx.uid, following.join(), again]);
+    useEffect(() => {
+      if (startWriting) setWriting(true);
+    }, [startWriting]);
+    const shown = useMemo(() => titleReviews(reviews || [], ctx.uid, new Set(following), ctx.connections.blocked), [reviews, following, ctx.connections.blocked, ctx.uid]);
+    const people = usePeople(ctx, reviews ? [...new Set(shown.map((r) => r.uid))] : null);
+    if (!ctx.social || !movie) return null;
+    const mine = shown.find((r) => r.uid === ctx.uid) || null;
+    const canWrite = !!ctx.uid && myRank != null;
+    const named = new Map((people || []).map((p) => [p.uid, p]));
+    const others = shown.filter((r) => r.uid !== ctx.uid);
+    if (reviews && !others.length && !mine && !canWrite) return null;
+    async function save(text, spoilers) {
+      if (ctx.needUsername()) return false;
+      try {
+        await ctx.social.saveReview(ctx.uid, { movie, isTV, rank: myRank, text, spoilers, isPrivate: ctx.isPrivate, identity: ctx.identity() }, mine);
+        setWriting(false);
+        setAgain((a) => a + 1);
+        ctx.toast(mine ? "Review saved" : "Review posted");
+        return true;
+      } catch (e) {
+        console.error(e);
+        ctx.toast("Couldn't save the review. Check your connection and try again.");
+        return false;
+      }
+    }
+    async function remove() {
+      if (!window.confirm("Delete your review? Its likes go with it.")) return;
+      try {
+        await ctx.social.deleteReview(mine);
+        setAgain((a) => a + 1);
+        ctx.toast("Review deleted");
+      } catch (e) {
+        console.error(e);
+        ctx.toast("Couldn't delete the review. Try again.");
+      }
+    }
+    const head = (r, person) => /* @__PURE__ */ React.createElement("div", { className: "review-head" }, /* @__PURE__ */ React.createElement("button", { className: "feed-avatar", "aria-label": `See ${person.displayName}'s profile`, onClick: () => ctx.onViewProfile(r.uid) }, /* @__PURE__ */ React.createElement(Avatar, { person, size: 28 })), /* @__PURE__ */ React.createElement("button", { className: "review-name", onClick: () => ctx.onViewProfile(r.uid) }, r.uid === ctx.uid ? "You" : person.displayName), Number.isInteger(r.rank) && /* @__PURE__ */ React.createElement("span", { className: "review-rank" }, "ranked it #", r.rank), /* @__PURE__ */ React.createElement("span", { className: "activity-time" }, timeAgo2(r.at), r.editedAt ? " \xB7 edited" : ""));
+    return /* @__PURE__ */ React.createElement("section", { className: "reviews", "aria-label": "Reviews" }, /* @__PURE__ */ React.createElement("h3", { className: "reviews-title" }, "Reviews", others.length + (mine ? 1 : 0) > 0 ? ` (${others.length + (mine ? 1 : 0)})` : ""), writing && canWrite ? /* @__PURE__ */ React.createElement(ReviewEditor, { review: mine, onSave: save, onCancel: () => setWriting(false) }) : mine ? /* @__PURE__ */ React.createElement("div", { className: "review mine" }, head(mine, { ...ctx.identity(), uid: ctx.uid }), /* @__PURE__ */ React.createElement(ReviewText, { review: mine, mine: true }), mine.spoilers && /* @__PURE__ */ React.createElement("div", { className: "review-rank" }, "Marked as having spoilers"), /* @__PURE__ */ React.createElement("div", { className: "review-actions" }, /* @__PURE__ */ React.createElement("button", { onClick: () => setWriting(true) }, "Edit"), /* @__PURE__ */ React.createElement("button", { onClick: remove }, "Delete"))) : canWrite ? /* @__PURE__ */ React.createElement("button", { className: "title-page-btn review-write", onClick: () => {
+      if (!ctx.needUsername()) setWriting(true);
+    } }, "Write a review") : null, !reviews ? /* @__PURE__ */ React.createElement(Loading, null) : others.filter((r) => named.has(r.uid)).map((r) => /* @__PURE__ */ React.createElement("div", { key: r._id, className: "review" }, head(r, named.get(r.uid)), /* @__PURE__ */ React.createElement(ReviewText, { review: r }), ctx.uid && /* @__PURE__ */ React.createElement("div", { className: "review-actions" }, /* @__PURE__ */ React.createElement("button", { onClick: () => setReporting(r) }, "Report")))), reporting && named.get(reporting.uid) && /* @__PURE__ */ React.createElement(ReportModal, { person: named.get(reporting.uid), post: reporting, ctx, onClose: () => setReporting(null), onToast: ctx.toast }));
+  }
   function Likes({ ev, likers, ctx, onToggle, onShow }) {
     const mine = ev.uid === ctx.uid;
     const liked = likers.includes(ctx.uid);
@@ -2638,15 +2802,16 @@
     const label = ev.isTV ? "TV show" : "movie";
     const name = /* @__PURE__ */ React.createElement("strong", null, person ? person.displayName : ev.displayName);
     const ending2 = (n) => n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th";
-    const text = ev.type === "ranked" && ev.movie ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " ranked ", /* @__PURE__ */ React.createElement("strong", null, ev.movie.title), " at #", ev.rank, ev.isTV ? " (TV)" : "") : ev.type === "top10" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, "\u2019s top 10 ", ev.isTV ? "TV shows" : "movies", " changed") : ev.type === "milestone" ? /* @__PURE__ */ React.createElement(React.Fragment, null, "\u{1F389} ", name, " ranked their ", ev.count, ending2(ev.count), " ", label, "!") : ev.type === "joined" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " joined Movirank!") : null;
+    const text = ev.type === "ranked" && ev.movie ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " ranked ", /* @__PURE__ */ React.createElement("strong", null, ev.movie.title), " at #", ev.rank, ev.isTV ? " (TV)" : "") : ev.type === "top10" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, "\u2019s top 10 ", ev.isTV ? "TV shows" : "movies", " changed") : ev.type === "milestone" ? /* @__PURE__ */ React.createElement(React.Fragment, null, "\u{1F389} ", name, " ranked their ", ev.count, ending2(ev.count), " ", label, "!") : ev.type === "joined" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " joined Movirank!") : ev.type === "review" && ev.movie ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " reviewed ", /* @__PURE__ */ React.createElement("strong", null, ev.movie.title), ev.isTV ? " (TV)" : "", Number.isInteger(ev.rank) ? /* @__PURE__ */ React.createElement("span", { className: "review-rank" }, " \xB7 ranked #", ev.rank) : null) : null;
     if (!text) return null;
-    const open = ev.type === "ranked" && ev.movie ? () => onMovieClick(ev.movie, !!ev.isTV) : () => ctx.onViewProfile(ev.uid);
+    const aboutTitle = (ev.type === "ranked" || ev.type === "review") && ev.movie;
+    const open = aboutTitle ? () => onMovieClick(ev.movie, !!ev.isTV) : () => ctx.onViewProfile(ev.uid);
     return /* @__PURE__ */ React.createElement("div", { className: "activity-item clickable", role: "button", tabIndex: 0, onClick: open, onKeyDown: (e) => {
       if (e.key === "Enter" && e.target === e.currentTarget) open();
     } }, /* @__PURE__ */ React.createElement("button", { className: "feed-avatar", "aria-label": `See ${person ? person.displayName : ev.displayName}'s profile`, onClick: (e) => {
       e.stopPropagation();
       ctx.onViewProfile(ev.uid);
-    } }, /* @__PURE__ */ React.createElement(Avatar, { person: person || ev, size: 34 })), /* @__PURE__ */ React.createElement("div", { className: "activity-text" }, text), ev.type === "ranked" && ev.movie && ev.movie.poster && /* @__PURE__ */ React.createElement("img", { src: "https://image.tmdb.org/t/p/w92" + ev.movie.poster, alt: "", className: "activity-poster" }), /* @__PURE__ */ React.createElement("div", { className: "activity-time" }, timeAgo2(ev.timestamp)), likes && /* @__PURE__ */ React.createElement(Likes, { ev: { ...ev, displayName: person ? person.displayName : ev.displayName }, ctx, ...likes }));
+    } }, /* @__PURE__ */ React.createElement(Avatar, { person: person || ev, size: 34 })), /* @__PURE__ */ React.createElement("div", { className: "activity-text" }, text, ev.type === "review" && /* @__PURE__ */ React.createElement(ReviewText, { review: ev, mine: ev.uid === ctx.uid })), aboutTitle && ev.movie.poster && /* @__PURE__ */ React.createElement("img", { src: "https://image.tmdb.org/t/p/w92" + ev.movie.poster, alt: "", className: "activity-poster" }), /* @__PURE__ */ React.createElement("div", { className: "activity-time" }, timeAgo2(ev.timestamp)), likes && /* @__PURE__ */ React.createElement(Likes, { ev: { ...ev, displayName: person ? person.displayName : ev.displayName }, ctx, ...likes }));
   }
   function Feed({ ctx, onMovieClick, timeAgo: timeAgo2, onFind, onLoaded }) {
     const { social: social2, uid, connections } = ctx;
@@ -2752,7 +2917,8 @@
     return /* @__PURE__ */ React.createElement("div", { className: "activity-feed" }, items.map((i) => {
       const person = named.get(i.uid);
       const post = i.post;
-      const open = i.kind === "like" && post.type === "ranked" && post.movie ? () => onMovieClick(post.movie, !!post.isTV) : () => ctx.onViewProfile(i.uid);
+      const aboutTitle = i.kind === "like" && (post.type === "ranked" || post.type === "review") && post.movie;
+      const open = aboutTitle ? () => onMovieClick(post.movie, !!post.isTV) : () => ctx.onViewProfile(i.uid);
       return /* @__PURE__ */ React.createElement(
         "div",
         {
@@ -2770,7 +2936,7 @@
           ctx.onViewProfile(i.uid);
         } }, /* @__PURE__ */ React.createElement(Avatar, { person, size: 34 })),
         /* @__PURE__ */ React.createElement("div", { className: "activity-text" }, i.kind === "like" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, person.displayName), " liked ", likedWhat(post)) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, person.displayName), " started following you")),
-        i.kind === "like" && post.type === "ranked" && post.movie && post.movie.poster && /* @__PURE__ */ React.createElement("img", { src: "https://image.tmdb.org/t/p/w92" + post.movie.poster, alt: "", className: "activity-poster" }),
+        aboutTitle && post.movie.poster && /* @__PURE__ */ React.createElement("img", { src: "https://image.tmdb.org/t/p/w92" + post.movie.poster, alt: "", className: "activity-poster" }),
         i.kind === "follow" && /* @__PURE__ */ React.createElement(FollowButton, { person, ctx, small: true }),
         /* @__PURE__ */ React.createElement("div", { className: "activity-time" }, timeAgo2(i.at))
       );
@@ -5144,9 +5310,9 @@
       width: Math.round(count / maxDecade * 100) + "%"
     } })), /* @__PURE__ */ React.createElement("div", { className: "stats-bar-count" }, count)))), insights.length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("h4", { className: "stats-section-title" }, "Insights"), /* @__PURE__ */ React.createElement("div", { className: "stats-insights" }, insights.map((ins, i) => /* @__PURE__ */ React.createElement("div", { className: "stats-insight", key: i }, /* @__PURE__ */ React.createElement("span", { className: "stats-insight-icon" }, ins.icon), /* @__PURE__ */ React.createElement("span", null, ins.text))))));
   }
-  function Toast({ message, actionLabel, onAction }) {
+  function Toast({ message, actionLabel, onAction, secondLabel, onSecond }) {
     if (!message) return null;
-    return /* @__PURE__ */ React.createElement("div", { className: "toast" }, /* @__PURE__ */ React.createElement("span", null, message), actionLabel && onAction && /* @__PURE__ */ React.createElement("button", { className: "toast-action", onClick: onAction }, actionLabel));
+    return /* @__PURE__ */ React.createElement("div", { className: "toast" }, /* @__PURE__ */ React.createElement("span", null, message), actionLabel && onAction && /* @__PURE__ */ React.createElement("button", { className: "toast-action", onClick: onAction }, actionLabel), secondLabel && onSecond && /* @__PURE__ */ React.createElement("button", { className: "toast-action", onClick: onSecond }, secondLabel));
   }
   function ShareCard({ item, user, isPrivate, onClose, onToast, onMakePublic }) {
     var [format, setFormat] = useState2(function() {
@@ -5388,7 +5554,7 @@
     }, [id, isTV]);
     return { detail, loading, failed };
   }
-  function TitlePage({ id, isTV, rankedList, watchlistIds, onRank, onWatchlist, onRerank, onShareCard, onToast, onHome }) {
+  function TitlePage({ id, isTV, rankedList, watchlistIds, onRank, onWatchlist, onRerank, onShareCard, onToast, onHome, ctx }) {
     var catalogEntry = useMemo2(function() {
       return (isTV ? TV_DB : MOVIE_DB).find(function(m) {
         return m.id === id;
@@ -5434,9 +5600,9 @@
       onWatchlist(movie);
     } }, onWatchlistAlready ? "On your watchlist" : "Add to watchlist")), /* @__PURE__ */ React.createElement("button", { className: "title-page-btn", onClick: function() {
       copyTitleLink(id, isTV, onToast);
-    } }, "Copy link")))));
+    } }, "Copy link")))), ctx && /* @__PURE__ */ React.createElement(TitleReviews, { ctx, movie, isTV, myRank: isRanked ? rankIndex + 1 : null, timeAgo }));
   }
-  function MovieDetail({ movie, onClose, onRerank, onRemove, rankedList, isTV, onShareCard, onToast }) {
+  function MovieDetail({ movie, onClose, onRerank, onRemove, rankedList, isTV, onShareCard, onToast, ctx, writeReview }) {
     var tmdb = useTmdbDetail(movie ? movie.id : null, isTV);
     var tmdbDetail = tmdb.detail;
     var detailLoading = tmdb.loading;
@@ -5480,7 +5646,18 @@
     } }, "Re-rank"), /* @__PURE__ */ React.createElement("button", { className: "movie-detail-remove", onClick: function() {
       onRemove(movie.id);
       onClose();
-    } }, "Remove"))));
+    } }, "Remove")), ctx && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-reviews" }, /* @__PURE__ */ React.createElement(
+      TitleReviews,
+      {
+        key: (isTV ? "t" : "m") + movie.id,
+        ctx,
+        movie,
+        isTV,
+        myRank: isRanked ? rankIndex + 1 : null,
+        startWriting: writeReview,
+        timeAgo
+      }
+    ))));
   }
   function ThemeToggle({ nightMode, onToggle }) {
     var label = nightMode ? "Switch to light mode" : "Switch to dark mode";
@@ -5529,6 +5706,7 @@
     const [justRanked, setJustRanked] = useState2(null);
     const [shareCard, setShareCard] = useState2(null);
     const [detailMovie, setDetailMovie] = useState2(null);
+    const [reviewFor, setReviewFor] = useState2(null);
     const [showImport, setShowImport] = useState2(false);
     const [showBackups, setShowBackups] = useState2(false);
     const [showDelete, setShowDelete] = useState2(false);
@@ -5597,10 +5775,22 @@
       if (account.card === null) setPickUsername("Pick a username so people know who's following them.");
       return true;
     };
-    const ctx = { social, uid: account.uid, connections, act, needUsername, toast: showToast, onSignIn: () => {
-      handleGoHome();
-      setAuthMode("signin");
-    }, onViewProfile: handleViewProfile };
+    const identity = () => ({ displayName: account.card && account.card.displayName || user && user.displayName || "Anonymous", photoURL: user && user.photoURL || null });
+    const ctx = {
+      social,
+      uid: account.uid,
+      connections,
+      act,
+      needUsername,
+      toast: showToast,
+      onSignIn: () => {
+        handleGoHome();
+        setAuthMode("signin");
+      },
+      onViewProfile: handleViewProfile,
+      identity,
+      isPrivate
+    };
     useEffect2(() => {
       if (!seenKey) return;
       let at = 0;
@@ -5932,6 +6122,13 @@
         above: index > 0 ? list[index - 1] : null,
         below: index < total - 1 ? list[index + 1] : null
       };
+    }
+    function reviewJustRanked(ranked) {
+      if (!ranked || needUsername()) return;
+      setToast("");
+      setJustRanked(null);
+      handleActivityMovieClick(ranked.movie, !!ranked.isTV);
+      setReviewFor(ranked.movie.id);
     }
     function handleActivityMovieClick(evMovie, evIsTV) {
       var list = evIsTV ? tvRankedList : rankedList;
@@ -6591,13 +6788,18 @@
           MovieDetail,
           {
             movie: detailMovie,
-            onClose: () => setDetailMovie(null),
+            onClose: () => {
+              setDetailMovie(null);
+              setReviewFor(null);
+            },
             onRerank: handleRerank,
             onRemove: handleRemove,
             rankedList: activeList,
             isTV,
             onShareCard: openShareCardFor,
-            onToast: showToast
+            onToast: showToast,
+            ctx,
+            writeReview: !!detailMovie && reviewFor === detailMovie.id
           }
         ), /* @__PURE__ */ React.createElement(
           ShareCard,
@@ -6614,7 +6816,9 @@
           {
             message: toast,
             actionLabel: justRanked ? "Share \u2197" : null,
-            onAction: () => setShareCard(justRanked)
+            onAction: () => setShareCard(justRanked),
+            secondLabel: justRanked && account.uid ? "Review" : null,
+            onSecond: () => reviewJustRanked(justRanked)
           }
         ), /* @__PURE__ */ React.createElement(AppStoreLink, null), /* @__PURE__ */ React.createElement("footer", { style: { textAlign: "center", padding: "16px 0 20px", opacity: 0.5 } }, /* @__PURE__ */ React.createElement("div", { style: { color: "var(--text-muted)", fontSize: "12px", marginBottom: "8px" } }, "a website by Axel Hufford \xB7 ", /* @__PURE__ */ React.createElement("a", { href: "https://axelhufford.com", target: "_blank", rel: "noopener noreferrer", style: { color: "var(--text-muted)" } }, "axelhufford.com")), /* @__PURE__ */ React.createElement("a", { href: "https://www.themoviedb.org", target: "_blank", rel: "noopener noreferrer", style: { display: "inline-flex", alignItems: "center", gap: "8px", color: "var(--text-muted)", textDecoration: "none", fontSize: "12px" } }, /* @__PURE__ */ React.createElement("img", { src: "https://www.themoviedb.org/assets/v4/logos/v2/blue_square_1-5bdc75aaebeb75dc7ae79426ddd9be3b2be1e342510f8202baf6bffa71d7f5c4.svg", alt: "TMDB", style: { height: "16px" } }), "Data provided by TMDB")));
       }
@@ -6657,7 +6861,8 @@
         onRerank: handleRerank,
         onShareCard: openShareCardFor,
         onToast: showToast,
-        onHome: handleGoHome
+        onHome: handleGoHome,
+        ctx
       }
     ), !titleRoute && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "nav-tabs" }, /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "rank" ? "active" : ""}`, onClick: () => setTab("rank") }, "My Rankings"), /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "watchlist" ? "active" : ""}`, onClick: () => setTab("watchlist") }, "Watchlist ", activeWatchlist.length > 0 ? `(${activeWatchlist.length})` : ""), FIREBASE_READY && /* @__PURE__ */ React.createElement("button", { className: `nav-tab ${tab === "community" ? "active" : ""}`, onClick: openFeed }, "Feed", feedCount > 0 && /* @__PURE__ */ React.createElement("span", { className: "nav-count", "aria-label": `${feedCount} new` }, feedCount))), tab === "rank" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
       SearchBar,
@@ -6766,13 +6971,18 @@
       MovieDetail,
       {
         movie: detailMovie,
-        onClose: () => setDetailMovie(null),
+        onClose: () => {
+          setDetailMovie(null);
+          setReviewFor(null);
+        },
         onRerank: handleRerank,
         onRemove: handleRemove,
         rankedList: activeList,
         isTV,
         onShareCard: openShareCardFor,
-        onToast: showToast
+        onToast: showToast,
+        ctx,
+        writeReview: !!detailMovie && reviewFor === detailMovie.id
       }
     ), /* @__PURE__ */ React.createElement(
       ShareCard,
@@ -6807,7 +7017,9 @@
       {
         message: toast,
         actionLabel: justRanked ? "Share \u2197" : null,
-        onAction: () => setShareCard(justRanked)
+        onAction: () => setShareCard(justRanked),
+        secondLabel: justRanked && account.uid ? "Review" : null,
+        onSecond: () => reviewJustRanked(justRanked)
       }
     ), /* @__PURE__ */ React.createElement(AppStoreLink, null), /* @__PURE__ */ React.createElement("footer", { style: { textAlign: "center", padding: "16px 0 20px", opacity: 0.5 } }, /* @__PURE__ */ React.createElement("div", { style: { color: "var(--text-muted)", fontSize: "12px", marginBottom: "8px" } }, "a website by Axel Hufford \xB7 ", /* @__PURE__ */ React.createElement("a", { href: "https://axelhufford.com", target: "_blank", rel: "noopener noreferrer", style: { color: "var(--text-muted)" } }, "axelhufford.com")), /* @__PURE__ */ React.createElement("a", { href: "https://www.themoviedb.org", target: "_blank", rel: "noopener noreferrer", style: { display: "inline-flex", alignItems: "center", gap: "8px", color: "var(--text-muted)", textDecoration: "none", fontSize: "12px" } }, /* @__PURE__ */ React.createElement("img", { src: "https://www.themoviedb.org/assets/v4/logos/v2/blue_square_1-5bdc75aaebeb75dc7ae79426ddd9be3b2be1e342510f8202baf6bffa71d7f5c4.svg", alt: "TMDB", style: { height: "16px" } }), "Data provided by TMDB"), /* @__PURE__ */ React.createElement("div", { style: { fontSize: "12px", marginTop: "8px" } }, /* @__PURE__ */ React.createElement("a", { href: "/how-it-works", style: { color: "var(--text-muted)" } }, "How it works"), " \xB7 ", /* @__PURE__ */ React.createElement("a", { href: "/iphone", style: { color: "var(--text-muted)" } }, "iPhone app"), " \xB7 ", /* @__PURE__ */ React.createElement("a", { href: "/privacy", style: { color: "var(--text-muted)" } }, "Privacy"), " \xB7 ", /* @__PURE__ */ React.createElement("a", { href: "/support", style: { color: "var(--text-muted)" } }, "Support")), /* @__PURE__ */ React.createElement("div", { style: { color: "var(--text-muted)", fontSize: "11px", marginTop: "8px" } }, "This product uses the TMDB API but is not endorsed or certified by TMDB.")));
   }

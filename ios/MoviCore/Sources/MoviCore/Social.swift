@@ -45,6 +45,8 @@ public struct Post: Hashable, Sendable, Identifiable {
         case topTen
         /// Posts keep a title's name and poster but not its year or genre.
         case ranked(Title, rank: Int)
+        /// A short review: one per person per title (see Reviews.swift).
+        case review(Title, Review)
     }
 
     public let id: String
@@ -66,6 +68,16 @@ public struct Post: Hashable, Sendable, Identifiable {
     }
 }
 
+extension Post {
+    /// The title a ranking or a review is about.
+    public var aboutTitle: Title? {
+        switch event {
+        case .ranked(let title, _), .review(let title, _): title
+        case .joined, .milestone, .topTen: nil
+        }
+    }
+}
+
 /// The stored fields. Anything that isn't a post this version knows is left out.
 public struct StoredPost: Decodable, Sendable {
     let uid: String
@@ -75,6 +87,9 @@ public struct StoredPost: Decodable, Sendable {
     let movie: Title?
     let rank, count: Int?
     let isTV: Bool?
+    let text: String?
+    let spoilers: Bool?
+    let editedAt: Date?
 
     public func post(id: String) -> Post? {
         let event: Post.Event
@@ -87,6 +102,9 @@ public struct StoredPost: Decodable, Sendable {
         case "ranked":
             guard let movie, let rank else { return nil }
             event = .ranked(shownToOthers(movie), rank: rank)
+        case "review":
+            guard let movie, let text, !text.isEmpty else { return nil }
+            event = .review(shownToOthers(movie), Review(text: text, spoilers: spoilers ?? false, rank: rank, edited: editedAt != nil))
         default: return nil
         }
         return Post(id: id, uid: uid, displayName: displayName ?? "Someone", photo: safePhoto(photoURL), event: event, isTV: isTV ?? false, date: timestamp ?? .distantPast)

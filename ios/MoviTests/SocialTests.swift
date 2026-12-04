@@ -72,7 +72,9 @@ private final class FakeCloud: SocialBackend {
     func keepSearchable(_ uid: String) async throws { try send("keys") }
     func block(_ me: String, _ uid: String, ending: [Follow]) async throws { try send("block \(uid) \(ending.map { "\($0.follower)>\($0.followee)" }.joined(separator: " "))") }
     func unblock(_ me: String, _ uid: String) async throws { try send("unblock \(uid)") }
-    func report(_ me: String, _ uid: String, _ reason: ReportReason, details: String) async throws { try send("report \(uid) \(reason.rawValue) \(details)") }
+    func report(_ me: String, _ uid: String, _ reason: ReportReason, details: String, post: String?) async throws {
+        try send("report \(uid) \(reason.rawValue) \(details)\(post.map { " on \($0)" } ?? "")")
+    }
     func newest(limit: Int) async throws -> [Person] {
         try send("newest")
         return cards.values.sorted { ($0.joined ?? .distantPast, $0.uid) > ($1.joined ?? .distantPast, $1.uid) }
@@ -108,6 +110,25 @@ private final class FakeCloud: SocialBackend {
     func clearLikes(between me: String, and uid: String) async throws {
         if isDown { throw URLError(.notConnectedToInternet) }
         cleared.append(uid)
+    }
+
+    /// Reviews, by id; and whose were asked for one at a time.
+    var reviews: [String: Post] = [:]
+    var reviewAsks: [[String]] = []
+    func reviews(of title: TitleID, isTV: Bool, by uids: [String]) async throws -> [Post] {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        reviewAsks.append(uids)
+        let about = reviews.values.filter { $0.aboutTitle?.id == title && $0.isTV == isTV }
+        return about.filter { !(cards[$0.uid]?.isPrivate ?? false) } + about.filter { uids.contains($0.uid) }
+    }
+    func saveReview(_ me: String, _ title: Title, isTV: Bool, _ review: Review, isNew: Bool, isPrivate: Bool, name: String, photo: String?) async throws {
+        try send("\(isNew ? "review" : "reword") \(title.title) \(isPrivate ? "followers" : "public")")
+        let id = reviewID(uid: me, title: title.id, isTV: isTV)
+        reviews[id] = Post(id: id, uid: me, displayName: name, event: .review(title, review), isTV: isTV, date: reviews[id]?.date ?? .now)
+    }
+    func deleteReview(_ post: String) async throws {
+        try send("unreview \(post)")
+        reviews[post] = nil
     }
 }
 
@@ -618,6 +639,33 @@ struct SocialTests {
         // Not old accounts, private ones, or people already followed.
         #expect(social.suggestions?.fresh == ["newer", "new"])
         #expect(social.shownSuggestions.map { social.note(for: $0) } == ["Joined today", "Joined yesterday"])
+    }
+
+    @Test func reviewsOfATitle() async throws {
+        let social = await signedIn(following: ["ann": true, "pat": true])
+        cloud.cards["zed"] = person("zed")
+        let heat = Title(id: 949, title: "Heat")
+        let review = { (uid: String, time: Double) in
+            Post(id: reviewID(uid: uid, title: 949, isTV: false), uid: uid, displayName: uid, event: .review(heat, Review(text: "Yes.")), date: Date(timeIntervalSince1970: time))
+        }
+        for (uid, time) in [("ann", 1.0), ("pat", 5), ("zed", 9), ("cat", 3)] { cloud.reviews[reviewID(uid: uid, title: 949, isTV: false)] = review(uid, time) }
+        cloud.watching["me"]?(connected(["ann": true, "pat": true], blocked: ["cat"]))
+        await settle()
+        // Private people followed are asked for one at a time, along with me.
+        #expect(try await social.reviews(of: 949, isTV: false).map(\.uid) == ["pat", "ann", "zed"])
+        #expect(cloud.reviewAsks.last == ["me", "pat"])
+
+        #expect(await social.saveReview(heat, isTV: false, text: "  Still great.\n\n\n\nYes.  ", spoilers: true, rank: 2, isNew: true, isPrivate: false) == nil)
+        let mine = try #require(try await social.reviews(of: 949, isTV: false).first)
+        #expect(mine.uid == "me")
+        #expect(mine.event == .review(heat, Review(text: "Still great.\n\nYes.", spoilers: true, rank: 2)))
+        #expect(await social.saveReview(heat, isTV: false, text: "Better.", spoilers: false, rank: 1, isNew: false, isPrivate: true) == nil)
+        #expect(await social.saveReview(heat, isTV: false, text: "   ", spoilers: false, rank: 1, isNew: false, isPrivate: false) == "Write something first.")
+        #expect(await social.report(person("zed"), .review, details: "", post: reviewID(uid: "zed", title: 949, isTV: false)) == nil)
+        #expect(await social.deleteReview(mine) == nil)
+        #expect(cloud.sent.suffix(4) == ["review Heat public", "reword Heat followers", "report zed review  on zed_review_m949", "unreview me_review_m949"])
+        cloud.isDown = true
+        #expect(await social.saveReview(heat, isTV: false, text: "Hi", spoilers: false, rank: 1, isNew: true, isPrivate: false) != nil)
     }
 
     @Test func awardsComeFromTheWebsitesCode() async {

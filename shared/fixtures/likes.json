@@ -23,6 +23,8 @@
 {"post":{"uid":"pat","type":"milestone"},"what":"your post"},
 {"post":{"uid":"pat","type":"joined"},"what":"your post about joining Movirank"},
 {"post":{"uid":"pat","type":"something new"},"what":"your post"},
+{"post":{"uid":"pat","type":"review","movie":{"id":949,"title":"Heat"},"rank":3,"text":"Still great.","spoilers":false},"what":"your review of Heat"},
+{"post":{"uid":"pat","type":"review","movie":{"id":136315,"title":"The Bear"},"rank":null,"text":"Yes, chef.","spoilers":true,"isTV":true},"what":"your review of The Bear"},
 {"blocked":["dan","me"],"on":[],"likers":[],"likes":[],"followers":[],"limit":3,"items":[],"since":1020,"unseen":0},
 {"blocked":[],"on":[{"liker":"cat","at":1020}],"likers":["cat"],"likes":[{"liker":"eve","post":"p1","at":1050}],"followers":[["eve",1040]],"limit":50,"items":[{"kind":"like","uid":"eve","post":"p1","at":1050},{"kind":"follow","uid":"eve","at":1040}],"since":1020,"unseen":2},
 {"blocked":[],"on":[{"liker":"dan","at":1030},{"liker":"me","at":1020}],"likers":["dan","me"],"likes":[{"liker":"me","post":"p3","at":1030},{"liker":"dan","post":"p2","at":1030}],"followers":[["dan",0]],"limit":50,"items":[{"kind":"like","uid":"dan","post":"p2","at":1030}],"since":1020,"unseen":1},

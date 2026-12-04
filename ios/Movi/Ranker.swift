@@ -16,6 +16,7 @@ final class Ranker {
     var notice: String? {
         didSet {
             shareable = nil
+            reviewable = nil
             if notice != nil { said += 1 }
         }
     }
@@ -24,6 +25,9 @@ final class Ranker {
     /// What the notice offers to share. Gone as soon as anything else is said.
     private(set) var shareable: ShareItem?
     var sharing: ShareItem?
+    /// What the notice offers to review, alongside sharing.
+    private(set) var reviewable: ReviewTarget?
+    var reviewing: ReviewTarget?
     /// Counts finished rankings, so a search can close after one.
     private(set) var finished = 0
     /// Goes up at a good moment to ask for an App Store rating: after the 10th, 50th and 200th
@@ -77,6 +81,7 @@ final class Ranker {
         let value = score(index: index, total: store.ranked(kind).count)
         withAnimation { notice = "\(title.title) ranked #\(index + 1) (\(value.formatted(.number.precision(.fractionLength(1)))))" }
         shareable = ShareItem(title.id, in: store.ranked(kind), isTV: kind == .tv)
+        reviewable = ReviewTarget(title: title, kind: kind)
     }
 
     /// Opens the share card of a ranked title.

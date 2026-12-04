@@ -814,6 +814,8 @@
     .movie-detail-box {
       background: var(--surface); border: 1px solid var(--border); border-radius: 20px;
       max-width: 300px; width: 100%; overflow: hidden; cursor: default; position: relative;
+      /* Taller than the screen once reviews are in it, so it scrolls within. */
+      max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); overflow-y: auto; overscroll-behavior: contain;
     }
     .movie-detail-box img, .movie-detail-box .poster-placeholder {
       width: 100%; aspect-ratio: 2/3; object-fit: cover; display: block;
@@ -919,6 +921,29 @@
     .like-btn:focus-visible, .like-count:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .activity-item.unseen { background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 10px; padding-left: 8px; padding-right: 8px; }
     .tab-count { display: inline-block; margin-left: 6px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 0.7rem; line-height: 18px; text-align: center; }
+    .review-text { margin: 6px 0 0; color: var(--text); font-size: 0.85rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .review-spoiler { display: block; margin: 6px 0 0; padding: 6px 10px; border: 1px dashed var(--border-strong); border-radius: 8px; background: none; color: var(--text-muted); font: inherit; font-size: 0.78rem; cursor: pointer; text-align: left; }
+    .review-spoiler:hover { color: var(--accent); border-color: var(--accent); }
+    .review-rank { color: var(--text-muted); font-size: 0.75rem; }
+    .reviews { margin-top: 20px; text-align: left; }
+    .reviews-title { font-size: 0.95rem; margin: 0 0 10px; color: var(--text); }
+    .review { padding: 12px 0; border-top: 1px solid var(--border); }
+    .review-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .review-head .feed-avatar { flex-shrink: 0; }
+    .review-name { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; font-size: 0.85rem; color: var(--text); cursor: pointer; }
+    .review-name:hover { color: var(--accent); }
+    .review-head .activity-time { margin-left: auto; }
+    .review-actions { display: flex; gap: 14px; margin-top: 6px; }
+    .review-actions button { background: none; border: 0; padding: 4px 0; font: inherit; font-size: 0.75rem; color: var(--text-muted); cursor: pointer; }
+    .review-actions button:hover { color: var(--accent); }
+    .review-write { margin-bottom: 8px; }
+    .review-editor { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+    .review-editor textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; font-size: 0.9rem; line-height: 1.45; }
+    .review-editor-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .review-spoiler-check { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--text-muted); }
+    .review-count { font-size: 0.75rem; color: var(--text-muted); }
+    .review-count.over { color: #c0392b; font-weight: 600; }
+    .movie-detail-reviews { padding: 0 20px 20px; }
     .activity-more { background: none; border: none; color: var(--accent); font-size: 0.78rem; cursor: pointer; padding: 8px 0 0; font-weight: 500; }
     .activity-more:hover { text-decoration: underline; }
     .genre-pills { display: flex; gap: 6px; overflow-x: auto; padding: 0 0 12px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
@@ -1709,6 +1734,6 @@
   <script src="/nyt-lists.js?v=f06f95b2d8"></script>
   <script src="/firebase-config.js?v=265ac4fcf9"></script>
 
-  <script src="/app.js?v=19467961d8"></script>
+  <script src="/app.js?v=12caa357b2"></script>
 </body>
 </html>

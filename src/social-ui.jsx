@@ -4,6 +4,7 @@ import { confirmsDeletion, deletionPhrase } from "./core/deletion.mjs";
 import { accountProof } from "./core/joining.mjs";
 import { qr } from "./core/qr.mjs";
 import { activityItems, likedWhat, unseen, visibleLikers } from "./core/likes.mjs";
+import { REVIEW_LIMIT, cleanReview, reviewLength, reviewProblem, titleReviews } from "./core/reviews.mjs";
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -436,7 +437,7 @@ export function DeleteAccountModal({ username, providers, counts, onSaveCopy, on
   }
   return (
     <Modal title="Delete your account?" onClose={busy ? null : onClose} closeLabel="Cancel">
-      <p><b>This can't be undone.</b> It removes your {counts.ranked} ranked {counts.ranked === 1 ? "title" : "titles"}, your watchlists, backups, posts, likes, followers and who you follow{username ? <>, and frees <b>@{username}</b></> : null}. They go from this device too.</p>
+      <p><b>This can't be undone.</b> It removes your {counts.ranked} ranked {counts.ranked === 1 ? "title" : "titles"}, your watchlists, backups, posts, reviews, likes, followers and who you follow{username ? <>, and frees <b>@{username}</b></> : null}. They go from this device too.</p>
       <p>Copies on your other devices stay there until you clear them, but can't be uploaded again.</p>
       <button className="import-btn import-btn-secondary social-wide" onClick={onSaveCopy} disabled={busy}>Save a copy of my rankings first</button>
       <form onSubmit={go}>
@@ -453,14 +454,16 @@ export function DeleteAccountModal({ username, providers, counts, onSaveCopy, on
 }
 
 const REASONS = [["name", "Their name or username"], ["photo", "Their photo"], ["titles", "Titles they added"], ["harassment", "Harassment"], ["other", "Something else"]];
-export function ReportModal({ person, ctx, onClose, onToast }) {
-  const [reason, setReason] = useState("name");
+// `post` is the review being reported, when it's one.
+export function ReportModal({ person, ctx, onClose, onToast, post }) {
+  const reasons = post ? [["review", "What this review says"], ...REASONS] : REASONS;
+  const [reason, setReason] = useState(post ? "review" : "name");
   const [details, setDetails] = useState("");
   const [busy, setBusy] = useState(false);
   async function send() {
     setBusy(true);
     try {
-      await ctx.social.report(ctx.uid, person.uid, reason, details);
+      await ctx.social.report(ctx.uid, person.uid, reason, details, post && post._id);
       onToast("Thanks. We'll take a look.");
       onClose();
     } catch (e) { console.error(e); onToast("Couldn't send the report. Try again."); setBusy(false); }
@@ -468,7 +471,7 @@ export function ReportModal({ person, ctx, onClose, onToast }) {
   return (
     <Modal title={`Report ${person.displayName}`} onClose={onClose} closeLabel="Cancel">
       <fieldset className="social-choice"><legend>What's wrong?</legend>
-        {REASONS.map(([id, text]) => <label key={id}><input type="radio" name="reason" checked={reason === id} onChange={() => setReason(id)} /><span><b>{text}</b></span></label>)}
+        {reasons.map(([id, text]) => <label key={id}><input type="radio" name="reason" checked={reason === id} onChange={() => setReason(id)} /><span><b>{text}</b></span></label>)}
       </fieldset>
       <label className="social-field"><span>Anything else? (optional)</span><textarea className="auth-input" rows={3} maxLength={500} value={details} onChange={e => setDetails(e.target.value)} /></label>
       <button className="import-btn import-btn-primary social-wide" disabled={busy} onClick={send}>Send report</button>
@@ -518,6 +521,125 @@ export function ProfileHeader({ person, ctx, score, onToast }) {
   );
 }
 
+// ─── Reviews ────────────────────────────────────────────────
+// A review's words. Ones marked as spoilers stay hidden until asked for, except
+// from their author.
+function ReviewText({ review, mine }) {
+  const [shown, setShown] = useState(false);
+  if (review.spoilers && !shown && !mine) {
+    return <button className="review-spoiler" onClick={e => { e.stopPropagation(); setShown(true); }}>Has spoilers. Show the review</button>;
+  }
+  return <p className="review-text">{review.text}</p>;
+}
+
+function ReviewEditor({ review, onSave, onCancel }) {
+  const [text, setText] = useState(review ? review.text : "");
+  const [spoilers, setSpoilers] = useState(review ? !!review.spoilers : false);
+  const [busy, setBusy] = useState(false);
+  const n = reviewLength(text);
+  const problem = reviewProblem(text);
+  async function save() {
+    if (problem) return;
+    setBusy(true);
+    if (!(await onSave(cleanReview(text), spoilers))) setBusy(false);
+  }
+  return (
+    <div className="review-editor">
+      <textarea className="auth-input" rows={4} autoFocus value={text} onChange={e => setText(e.target.value)}
+        placeholder="What did you think?" aria-label="Your review" />
+      <div className="review-editor-row">
+        <label className="review-spoiler-check"><input type="checkbox" checked={spoilers} onChange={e => setSpoilers(e.target.checked)} /> Has spoilers</label>
+        <span className={"review-count" + (n > REVIEW_LIMIT ? " over" : "")}>{n}/{REVIEW_LIMIT}</span>
+      </div>
+      <div className="review-editor-row">
+        <button className="title-page-btn" onClick={onCancel} disabled={busy}>Cancel</button>
+        <button className="title-page-btn primary" onClick={save} disabled={busy || !!problem}>{busy ? "Saving…" : review ? "Save" : "Post review"}</button>
+      </div>
+    </div>
+  );
+}
+
+// Reviews on a title's page and in its details: mine first, then people I follow,
+// then everyone else. Only someone who ranked the title can review it.
+export function TitleReviews({ ctx, movie, isTV, myRank, startWriting, timeAgo }) {
+  const following = useMemo(() => [...ctx.connections.following.keys()].sort(), [ctx.connections.following]);
+  const [reviews, setReviews] = useState(null);
+  const [writing, setWriting] = useState(!!startWriting);
+  const [reporting, setReporting] = useState(null);
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    if (!ctx.social || !movie) return;
+    let on = true;
+    ctx.social.reviewsOf(movie.id, isTV, ctx.uid, following).then(r => { if (on) setReviews(r); });
+    return () => { on = false; };
+  }, [movie && movie.id, isTV, ctx.uid, following.join(), again]);
+  useEffect(() => { if (startWriting) setWriting(true); }, [startWriting]);
+  const shown = useMemo(() => titleReviews(reviews || [], ctx.uid, new Set(following), ctx.connections.blocked), [reviews, following, ctx.connections.blocked, ctx.uid]);
+  const people = usePeople(ctx, reviews ? [...new Set(shown.map(r => r.uid))] : null);
+  if (!ctx.social || !movie) return null;
+  const mine = shown.find(r => r.uid === ctx.uid) || null;
+  const canWrite = !!ctx.uid && myRank != null;
+  const named = new Map((people || []).map(p => [p.uid, p]));
+  const others = shown.filter(r => r.uid !== ctx.uid);
+  if (reviews && !others.length && !mine && !canWrite) return null;
+
+  async function save(text, spoilers) {
+    if (ctx.needUsername()) return false;
+    try {
+      await ctx.social.saveReview(ctx.uid, { movie, isTV, rank: myRank, text, spoilers, isPrivate: ctx.isPrivate, identity: ctx.identity() }, mine);
+      setWriting(false);
+      setAgain(a => a + 1);
+      ctx.toast(mine ? "Review saved" : "Review posted");
+      return true;
+    } catch (e) {
+      console.error(e);
+      ctx.toast("Couldn't save the review. Check your connection and try again.");
+      return false;
+    }
+  }
+  async function remove() {
+    if (!window.confirm("Delete your review? Its likes go with it.")) return;
+    try {
+      await ctx.social.deleteReview(mine);
+      setAgain(a => a + 1);
+      ctx.toast("Review deleted");
+    } catch (e) { console.error(e); ctx.toast("Couldn't delete the review. Try again."); }
+  }
+  const head = (r, person) => (
+    <div className="review-head">
+      <button className="feed-avatar" aria-label={`See ${person.displayName}'s profile`} onClick={() => ctx.onViewProfile(r.uid)}><Avatar person={person} size={28} /></button>
+      <button className="review-name" onClick={() => ctx.onViewProfile(r.uid)}>{r.uid === ctx.uid ? "You" : person.displayName}</button>
+      {Number.isInteger(r.rank) && <span className="review-rank">ranked it #{r.rank}</span>}
+      <span className="activity-time">{timeAgo(r.at)}{r.editedAt ? " · edited" : ""}</span>
+    </div>
+  );
+  return (
+    <section className="reviews" aria-label="Reviews">
+      <h3 className="reviews-title">Reviews{others.length + (mine ? 1 : 0) > 0 ? ` (${others.length + (mine ? 1 : 0)})` : ""}</h3>
+      {writing && canWrite ? <ReviewEditor review={mine} onSave={save} onCancel={() => setWriting(false)} />
+        : mine ? (
+          <div className="review mine">
+            {head(mine, { ...ctx.identity(), uid: ctx.uid })}
+            <ReviewText review={mine} mine />
+            {mine.spoilers && <div className="review-rank">Marked as having spoilers</div>}
+            <div className="review-actions">
+              <button onClick={() => setWriting(true)}>Edit</button>
+              <button onClick={remove}>Delete</button>
+            </div>
+          </div>
+        ) : canWrite ? <button className="title-page-btn review-write" onClick={() => { if (!ctx.needUsername()) setWriting(true); }}>Write a review</button> : null}
+      {!reviews ? <Loading /> : others.filter(r => named.has(r.uid)).map(r => (
+        <div key={r._id} className="review">
+          {head(r, named.get(r.uid))}
+          <ReviewText review={r} />
+          {ctx.uid && <div className="review-actions"><button onClick={() => setReporting(r)}>Report</button></div>}
+        </div>
+      ))}
+      {reporting && named.get(reporting.uid) && <ReportModal person={named.get(reporting.uid)} post={reporting} ctx={ctx} onClose={() => setReporting(null)} onToast={ctx.toast} />}
+    </section>
+  );
+}
+
 // ─── Feed tab ───────────────────────────────────────────────
 // A heart to like the post, and how many have: tapping the number lists them. On
 // my own posts only the number, since nobody likes their own.
@@ -542,14 +664,16 @@ function FeedPost({ ev, person, ctx, onMovieClick, timeAgo, likes }) {
   const text = ev.type === "ranked" && ev.movie ? <>{name} ranked <strong>{ev.movie.title}</strong> at #{ev.rank}{ev.isTV ? " (TV)" : ""}</>
     : ev.type === "top10" ? <>{name}’s top 10 {ev.isTV ? "TV shows" : "movies"} changed</>
     : ev.type === "milestone" ? <>🎉 {name} ranked their {ev.count}{ending(ev.count)} {label}!</>
-    : ev.type === "joined" ? <>{name} joined Movirank!</> : null;
+    : ev.type === "joined" ? <>{name} joined Movirank!</>
+    : ev.type === "review" && ev.movie ? <>{name} reviewed <strong>{ev.movie.title}</strong>{ev.isTV ? " (TV)" : ""}{Number.isInteger(ev.rank) ? <span className="review-rank"> · ranked #{ev.rank}</span> : null}</> : null;
   if (!text) return null;
-  const open = ev.type === "ranked" && ev.movie ? () => onMovieClick(ev.movie, !!ev.isTV) : () => ctx.onViewProfile(ev.uid);
+  const aboutTitle = (ev.type === "ranked" || ev.type === "review") && ev.movie;
+  const open = aboutTitle ? () => onMovieClick(ev.movie, !!ev.isTV) : () => ctx.onViewProfile(ev.uid);
   return (
     <div className="activity-item clickable" role="button" tabIndex={0} onClick={open} onKeyDown={e => { if (e.key === "Enter" && e.target === e.currentTarget) open(); }}>
       <button className="feed-avatar" aria-label={`See ${person ? person.displayName : ev.displayName}'s profile`} onClick={e => { e.stopPropagation(); ctx.onViewProfile(ev.uid); }}><Avatar person={person || ev} size={34} /></button>
-      <div className="activity-text">{text}</div>
-      {ev.type === "ranked" && ev.movie && ev.movie.poster && <img src={"https://image.tmdb.org/t/p/w92" + ev.movie.poster} alt="" className="activity-poster" />}
+      <div className="activity-text">{text}{ev.type === "review" && <ReviewText review={ev} mine={ev.uid === ctx.uid} />}</div>
+      {aboutTitle && ev.movie.poster && <img src={"https://image.tmdb.org/t/p/w92" + ev.movie.poster} alt="" className="activity-poster" />}
       <div className="activity-time">{timeAgo(ev.timestamp)}</div>
       {likes && <Likes ev={{ ...ev, displayName: person ? person.displayName : ev.displayName }} ctx={ctx} {...likes} />}
     </div>
@@ -641,13 +765,14 @@ function Activity({ ctx, activity, since, onMovieClick, timeAgo }) {
       {items.map(i => {
         const person = named.get(i.uid);
         const post = i.post;
-        const open = i.kind === "like" && post.type === "ranked" && post.movie ? () => onMovieClick(post.movie, !!post.isTV) : () => ctx.onViewProfile(i.uid);
+        const aboutTitle = i.kind === "like" && (post.type === "ranked" || post.type === "review") && post.movie;
+        const open = aboutTitle ? () => onMovieClick(post.movie, !!post.isTV) : () => ctx.onViewProfile(i.uid);
         return (
           <div key={i.kind + i.uid + (post ? post._id : "")} className={"activity-item clickable" + (i.at > since ? " unseen" : "")} role="button" tabIndex={0} onClick={open}
             onKeyDown={e => { if (e.key === "Enter" && e.target === e.currentTarget) open(); }}>
             <button className="feed-avatar" aria-label={`See ${person.displayName}'s profile`} onClick={e => { e.stopPropagation(); ctx.onViewProfile(i.uid); }}><Avatar person={person} size={34} /></button>
             <div className="activity-text">{i.kind === "like" ? <><strong>{person.displayName}</strong> liked {likedWhat(post)}</> : <><strong>{person.displayName}</strong> started following you</>}</div>
-            {i.kind === "like" && post.type === "ranked" && post.movie && post.movie.poster && <img src={"https://image.tmdb.org/t/p/w92" + post.movie.poster} alt="" className="activity-poster" />}
+            {aboutTitle && post.movie.poster && <img src={"https://image.tmdb.org/t/p/w92" + post.movie.poster} alt="" className="activity-poster" />}
             {i.kind === "follow" && <FollowButton person={person} ctx={ctx} small />}
             <div className="activity-time">{timeAgo(i.at)}</div>
           </div>

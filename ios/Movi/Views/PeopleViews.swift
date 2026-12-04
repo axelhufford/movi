@@ -366,19 +366,28 @@ struct BlockedView: View {
 /// Tells Movi about an account.
 struct ReportView: View {
     let person: Person
+    /// The review being reported, when it's one.
+    var post: String? = nil
     let onSent: () -> Void
     @Environment(Social.self) private var social
     @Environment(\.dismiss) private var dismiss
-    @State private var reason = ReportReason.name
+    @State private var reason: ReportReason
     @State private var details = ""
     @State private var problem: String?
     @State private var isBusy = false
+
+    init(person: Person, post: String? = nil, onSent: @escaping () -> Void) {
+        self.person = person
+        self.post = post
+        self.onSent = onSent
+        _reason = State(initialValue: post == nil ? .name : .review)
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("What's wrong?") {
-                    Picker("What's wrong?", selection: $reason) { ForEach(ReportReason.allCases) { Text($0.text).tag($0) } }
+                    Picker("What's wrong?", selection: $reason) { ForEach(ReportReason.offered(forReview: post != nil)) { Text($0.text).tag($0) } }
                         .pickerStyle(.inline).labelsHidden()
                 }
                 Section("Anything else? (optional)") { TextField("Details", text: $details, axis: .vertical).lineLimit(3...8) }
@@ -394,7 +403,7 @@ struct ReportView: View {
                     Button("Send") {
                         isBusy = true
                         Task {
-                            problem = await social.report(person, reason, details: details)
+                            problem = await social.report(person, reason, details: details, post: post)
                             isBusy = false
                             if problem == nil { dismiss(); onSent() }
                         }
