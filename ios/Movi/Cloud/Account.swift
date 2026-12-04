@@ -296,6 +296,12 @@ final class Account {
     }
 
     /// Never says whether an account exists.
+    /// The copies kept of this account's lists, newest first.
+    func backups() async throws -> [Backup] {
+        guard let uid, let backend else { return [] }
+        return try await backend.backups(uid)
+    }
+
     func sendPasswordReset(to email: String) async throws {
         do {
             try await Auth.auth().sendPasswordReset(withEmail: email)

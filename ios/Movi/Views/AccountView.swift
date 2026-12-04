@@ -25,6 +25,7 @@ struct AccountView: View {
             Form {
                 if !account.isAvailable {
                     Section { Text("Sign-in isn't set up in this build. Your rankings are saved on this phone.") }
+                    rankings
                 } else if account.uid != nil {
                     signedIn
                 } else if account.isUndecided {
@@ -103,6 +104,7 @@ struct AccountView: View {
                 Button("Pick a username", systemImage: "at") { sheet = .username }
             }
         }
+        rankings
         methods
         Section {
             Button("Sign Out", role: .destructive) {
@@ -115,6 +117,17 @@ struct AccountView: View {
             Button("Delete Account", role: .destructive) { sheet = .delete }.disabled(isBusy)
         } footer: {
             Text("Removes your account and rankings for good.")
+        }
+    }
+
+    /// Bringing rankings in, and back.
+    private var rankings: some View {
+        Section("Your rankings") {
+            NavigationLink { LetterboxdImportView() } label: { Label("Import from Letterboxd", systemImage: "square.and.arrow.down") }
+            // Copies are kept with the account.
+            if account.uid != nil {
+                NavigationLink { BackupsView() } label: { Label("Restore an earlier version", systemImage: "clock.arrow.circlepath") }
+            }
         }
     }
 
@@ -151,6 +164,7 @@ struct AccountView: View {
             }
         }
         .disabled(isBusy)
+        rankings
     }
 
     /// For an Apple Account that is new to Movi.

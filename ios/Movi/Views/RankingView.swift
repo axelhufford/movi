@@ -7,6 +7,7 @@ struct RankingView: View {
     @Environment(LibraryStore.self) private var store
     @Environment(Ranker.self) private var ranker
     @State private var removing: Title?
+    @State private var query = ""
 
     private var kind: MediaKind { ranker.kind }
     private var theme: Theme { .of(kind) }
@@ -23,10 +24,15 @@ struct RankingView: View {
             .navigationTitle("My Ranking")
             .mainToolbar()
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    if !ranked.isEmpty { EditButton() }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if !ranked.isEmpty {
+                        NavigationLink { StatsView(kind: kind) } label: { Label("Stats", systemImage: "chart.bar") }
+                    }
+                    // Moving titles needs the whole list in view.
+                    if !ranked.isEmpty && query.isEmpty { EditButton() }
                 }
             }
+            .modifier(Searching(query: $query, isShown: ranked.count >= Self.enoughToSearch, kind: kind))
             .overlay { if ranked.isEmpty && store.loadError == nil { empty } }
             .titlePages()
             .noticeBar()
@@ -49,8 +55,23 @@ struct RankingView: View {
         }
     }
 
-    private var rankings: some View {
-        ForEach(Array(ranked.enumerated()), id: \.element.id) { index, title in
+    /// Fewer than this fit on a screen or two, and a search bar would only crowd them.
+    static let enoughToSearch = 12
+
+    /// Every title, or those a search finds, each with its place in the whole list.
+    private var shown: [(offset: Int, element: Title)] {
+        let all = Array(ranked.enumerated())
+        guard !query.isEmpty else { return all }
+        return all.filter { matchesSearch(query, displayName: $0.element.title, username: "") }
+    }
+
+    @ViewBuilder private var rankings: some View {
+        if !query.isEmpty && shown.isEmpty {
+            Text("No \(kind.nouns) in your ranking match “\(query)”.")
+                .foregroundStyle(theme.muted).frame(maxWidth: .infinity)
+                .listRowBackground(theme.background).listRowSeparator(.hidden)
+        }
+        ForEach(shown, id: \.element.id) { index, title in
             let value = score(index: index, total: ranked.count)
             NavigationLink(value: TitleRef(title: title, kind: kind)) {
                 HStack(spacing: 12) {
@@ -73,6 +94,24 @@ struct RankingView: View {
                 Button("Remove", systemImage: "trash") { removing = title }.tint(.red)
             }
         }
-        .onMove { store.move(from: $0, to: $1, in: kind) }
+        // Places in a search's results aren't places in the list.
+        .onMove(perform: query.isEmpty ? { store.move(from: $0, to: $1, in: kind) } : nil)
+    }
+}
+
+/// A search bar once the list is long enough to need one.
+private struct Searching: ViewModifier {
+    @Binding var query: String
+    let isShown: Bool
+    let kind: MediaKind
+
+    func body(content: Content) -> some View {
+        if isShown {
+            content
+                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search your \(kind.nouns)")
+                .autocorrectionDisabled()
+        } else {
+            content.onAppear { query = "" }
+        }
     }
 }

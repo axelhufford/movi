@@ -3,6 +3,8 @@
 // Run `npm run fixtures` after a deliberate change to src/core, and review the diff.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { getScore } from "../src/core/score.mjs";
+import { computeStats } from "../src/core/stats.mjs";
+import { mergeImported, parseLetterboxdRatings, ratingsFileName } from "../src/core/letterboxd.mjs";
 import { createSession, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
@@ -180,3 +182,57 @@ for (let n = 0; n < 60; n++) {
   Object.assign(suggestions.at(-1), { now, joined, fresh: newcomers(joined, me, new Set(following), new Set(hidden), now) });
 }
 write("suggestions", suggestions);
+
+// Stats: genres, decades and insights for lists of every shape.
+const STAT_GENRES = ["Action", "Comedy, Drama", "Drama", "", "Horror,Thriller", "Animation, Family, Comedy", "Documentary", "Sci-Fi", "Western", "Drama, "];
+const STAT_YEARS = ["1931", "1968", "1975", "1989", "1994", "1999", "2000", "2008", "2014", "2019", "2023", "2026", "", "2019–2021", " 1977", "n/a"];
+const stats = [];
+for (let n = 0; n < 120; n++) {
+  const count = n < 12 ? n : int(n % 10 === 0 ? 300 : 60);
+  const list = Array.from({ length: count }, (_, i) => ({ id: i + 1, year: STAT_YEARS[int(STAT_YEARS.length)], genre: STAT_GENRES[int(n % 7 === 0 ? 3 : STAT_GENRES.length)] }));
+  const options = { isTV: n % 2 === 1, watchlist: int(40), nytSeen: n % 5 === 0 ? int(count + 1) : 0 };
+  stats.push({ list, options, stats: computeStats(list, options) });
+}
+write("stats", stats);
+
+// Letterboxd: reading ratings.csv, finding it in the export, and merging what it found.
+const LB_HEADER = ["Date,Name,Year,Letterboxd URI,Rating", "﻿Date,Name,Year,Letterboxd URI,Rating", "Name,Rating", "date,name,year,rating", "Date,Name,Year"];
+const LB_NAMES = ["Heat", "Paris, Texas", "\"Quoted\" Title", "Amélie", "", "  Spaced  ", "8½", "Crouching Tiger, Hidden Dragon"];
+const LB_RATINGS = ["5", "4.5", "0.5", "", "0", "abc", "3.5x", " 2", "-1"];
+const csvField = text => /[",]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+const lbFiles = [];
+for (let n = 0; n < 60; n++) {
+  const header = LB_HEADER[n % 9 === 0 ? 4 : n % 7 === 0 ? 2 : n % 5 === 0 ? 3 : n % 3 === 0 ? 1 : 0];
+  const cols = header.replace("﻿", "").toLowerCase().split(",");
+  const rows = Array.from({ length: n < 3 ? n : int(25) }, (_, i) => cols.map(c => {
+    if (c === "name") return csvField(LB_NAMES[int(LB_NAMES.length)]);
+    if (c === "year") return rand() < 0.2 ? "" : String(1960 + int(66));
+    if (c === "rating") return LB_RATINGS[int(LB_RATINGS.length)];
+    if (c === "date") return "2026-0" + (1 + int(9)) + "-1" + int(9);
+    return "https://boxd.it/" + i;
+  }).join(","));
+  const end = n % 4 === 0 ? "\r\n" : "\n";
+  const text = [header, ...rows].join(end) + (n % 6 === 0 ? end + end : "");
+  let entries = null, error = null;
+  try { entries = parseLetterboxdRatings(text); } catch (e) { error = e.message; }
+  lbFiles.push({ text, entries, error });
+}
+const lbNames = [
+  ["ratings.csv", "watched.csv", "deleted/ratings.csv"],
+  ["deleted/ratings.csv", "ratings.csv"],
+  ["letterboxd-x/Ratings.CSV"],
+  ["watched.csv", "likes/films.csv"],
+  [],
+];
+const lbMerges = [];
+for (let n = 0; n < 80; n++) {
+  const ranked = Array.from({ length: n < 4 ? n : int(60) }, (_, i) => ({ id: 1 + i }));
+  const matches = Array.from({ length: n % 10 === 0 ? 0 : int(40) }, () => ({ movie: { id: 1 + int(90), rating: rand() < 0.3 ? null : int(90) / 10 }, lbRating: (1 + int(10)) / 2 }));
+  const { list, added } = mergeImported(ranked, matches);
+  lbMerges.push({ ranked: ids(ranked), matches, list: ids(list), added: ids(added) });
+}
+write("letterboxd", [
+  ...lbFiles.map(f => ({ file: f })),
+  ...lbNames.map(names => ({ names, found: ratingsFileName(names) })),
+  ...lbMerges.map(m => ({ merge: m })),
+]);

@@ -1,20 +1,25 @@
 import GoogleSignIn
+import MoviCore
 import SwiftUI
 
 @main
 struct MoviApp: App {
     @State private var account = Account()
     @State private var link: WidgetLink?
+    @State private var webLink: WebLink?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
-            RootView(store: account.store, link: $link)
+            RootView(store: account.store, link: $link, webLink: $webLink)
                 .environment(account)
                 .environment(account.store)
                 .environment(account.social)
                 .onOpenURL { url in
-                    if let opened = WidgetLink(url) { link = opened } else { GIDSignIn.sharedInstance.handle(url) }
+                    // Universal links to movirank.com arrive here too.
+                    if let opened = WidgetLink(url) { link = opened }
+                    else if let opened = WebLink(url) { webLink = opened }
+                    else { GIDSignIn.sharedInstance.handle(url) }
                 }
         }
         .onChange(of: scenePhase) { _, phase in

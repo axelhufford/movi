@@ -104,6 +104,35 @@ final class LibraryStore {
         }
     }
 
+    /// Brings back what a backup had that is missing now, in the backup's order, as the
+    /// website does. Nothing ranked since leaves, and watchlists stay as they are.
+    /// Returns how many titles came back.
+    @discardableResult
+    func restore(_ backup: Library) -> Int {
+        guard loadError == nil else { return 0 }
+        let had = Set((library.movies + library.tvShows).map(\.id))
+        let back = Set((backup.movies + backup.tvShows).map(\.id)).subtracting(had).count
+        edit { next in
+            next.movies = mergeLists(base: nil, local: next.movies, remote: backup.movies)
+            next.tvShows = mergeLists(base: nil, local: next.tvShows, remote: backup.tvShows)
+        }
+        return back
+    }
+
+    /// Adds films from Letterboxd that aren't ranked yet, placed by their star ratings.
+    /// Nothing leaves and nothing ranked moves. Returns what was added.
+    @discardableResult
+    func importMovies(_ matches: [ImportMatch]) -> [Title] {
+        guard loadError == nil else { return [] }
+        var added: [Title] = []
+        edit { next in
+            let merged = mergeImported(next.movies, matches)
+            next.movies = merged.list
+            added = merged.added
+        }
+        return added
+    }
+
     /// Who may see these lists: everyone, or followers they approve.
     func setPrivate(_ isPrivate: Bool) { edit { $0.isPrivate = isPrivate } }
 
@@ -150,6 +179,22 @@ final class LibraryStore {
             saveError = "Couldn't save your latest change. Check that this phone has free space."
         }
     }
+}
+
+/// A copy of the lists, kept each day they're used and before a big removal. Labelled
+/// by date (2026-12-04), or date and time for one before a removal.
+nonisolated struct Backup: Identifiable, Sendable {
+    let label: String
+    let library: Library
+    var id: String { label }
+
+    /// Noon of the day in the label, here, so no time zone moves it to another day.
+    var date: Date? {
+        let parts = label.prefix(10).split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+    }
+    var isBeforeRemoval: Bool { label.count > 10 }
 }
 
 /// For when Firebase isn't set up: everything stays on the phone.

@@ -22,10 +22,14 @@ struct RootView: View {
 
     /// From a widget: the list to open.
     @Binding private var link: WidgetLink?
+    /// From a movirank.com link: a profile or title to show.
+    @Binding private var webLink: WebLink?
+    @State private var opened: Opened?
 
-    init(store: LibraryStore, link: Binding<WidgetLink?>) {
+    init(store: LibraryStore, link: Binding<WidgetLink?>, webLink: Binding<WebLink?> = .constant(nil)) {
         _ranker = State(initialValue: Ranker(store: store))
         _link = link
+        _webLink = webLink
     }
 
     var body: some View {
@@ -69,6 +73,12 @@ struct RootView: View {
             }
         }
         .sheet(item: $ranker.sharing) { ShareCardView(item: $0) }
+        .onChange(of: webLink, initial: true) {
+            guard let webLink else { return }
+            self.webLink = nil
+            Task { await open(webLink) }
+        }
+        .sheet(item: $opened) { OpenedView(opened: $0) }
         // Once the matchup has closed and its new place has shown.
         .task(id: ranker.ratingMoments) {
             guard ranker.ratingMoments > 0 else { return }
@@ -92,6 +102,55 @@ struct RootView: View {
         .task(id: ranker.said) {
             guard ranker.notice != nil, (try? await Task.sleep(for: .seconds(ranker.shareable == nil ? 4 : 6))) != nil else { return }
             withAnimation { ranker.notice = nil }
+        }
+    }
+}
+
+extension RootView {
+    /// What a link opens, over whatever was showing.
+    enum Opened: Identifiable {
+        case profile(String)
+        case title(TitleRef)
+
+        var id: String {
+            switch self {
+            case .profile(let uid): "u \(uid)"
+            case .title(let ref): "t \(ref.kind) \(ref.title.id)"
+            }
+        }
+    }
+
+    private func open(_ link: WebLink) async {
+        switch link {
+        case .title(let id, let isTV):
+            opened = .title(TitleRef(title: Title(id: .tmdb(id)), kind: isTV ? .tv : .movies, isWhole: false))
+        case .profile(let username):
+            do {
+                if let uid = try await social.uid(of: username) { opened = .profile(uid) }
+                else { withAnimation { ranker.notice = "There's no @\(username) on Movirank." } }
+            } catch {
+                withAnimation { ranker.notice = "Couldn't open @\(username). Check your connection." }
+            }
+        }
+    }
+}
+
+/// A profile or title from a link, with everything it can open from there.
+private struct OpenedView: View {
+    let opened: RootView.Opened
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                switch opened {
+                case .profile(let uid): ProfileView(uid: uid)
+                case .title(let ref): TitlePage(ref: ref)
+                }
+            }
+            .titlePages()
+            .navigationDestination(for: Person.ID.self) { ProfileView(uid: $0) }
+            .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } } }
         }
     }
 }

@@ -22,6 +22,8 @@ import MoviCore
     func endFollow(by follower: String, of followee: String) async throws
     func approve(_ followers: [String], for me: String) async throws
     func isFree(_ username: String, for uid: String) async throws -> Bool
+    /// Whose a username is, if anyone's.
+    func owner(of username: String) async throws -> String?
     /// Claims a username and makes the account's card, and an empty profile for a new
     /// account. Says whether it made the profile. Throws `SocialError.taken`.
     func claim(_ username: String, for uid: String, name: String, photo: String?, isPrivate: Bool) async throws -> Bool
@@ -333,6 +335,10 @@ final class FirestoreSocial: SocialBackend {
             if wrong.isEmpty { return }
             try await Self.send(wrong.documents.map { .visibility($0.documentID, isPrivate ? "followers" : "public") })
         }
+    }
+
+    nonisolated func owner(of username: String) async throws -> String? {
+        try await Self.db.collection("usernames").document(username).getDocument().get("uid") as? String
     }
 
     nonisolated func isFree(_ username: String, for uid: String) async throws -> Bool {

@@ -133,6 +133,106 @@
     return Math.round(blended);
   }
 
+  // src/core/stats.mjs
+  function yearOf(title) {
+    return parseInt(title.year);
+  }
+  function decadeOf(title) {
+    const year = yearOf(title);
+    return isNaN(year) ? null : Math.floor(year / 10) * 10 + "s";
+  }
+  function counted(names) {
+    const counts = /* @__PURE__ */ new Map();
+    for (const name of names) counts.set(name, (counts.get(name) || 0) + 1);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  }
+  function computeStats(ranked, { isTV = false, watchlist = 0, nytSeen = 0 } = {}) {
+    const label = isTV ? "shows" : "movies";
+    const total = ranked.length;
+    const genres = counted(ranked.flatMap((m) => (m.genre || "Unknown").split(",").map((g) => g.trim())));
+    const decades = [...counted(ranked.map(decadeOf).filter(Boolean))].sort((a, b) => parseInt(b[0]) - parseInt(a[0]));
+    const topGenre = genres.length ? genres[0][0] : "N/A";
+    const insights = [];
+    if (total > 0) {
+      if (genres.length) insights.push({ icon: "\u{1F3AC}", text: `Your #1 genre is ${topGenre} with ${genres[0][1]} ${label}` });
+      if (decades.length) {
+        const top = decades.reduce((a, b) => a[1] >= b[1] ? a : b);
+        insights.push({ icon: "\u{1F4C5}", text: `Most of your ${label} are from the ${top[0]}` });
+      }
+      if (total >= 3 && new Set(ranked.slice(0, 3).map(decadeOf).filter(Boolean)).size === 3) {
+        insights.push({ icon: "\u{1F31F}", text: "Your top 3 are all from different decades!" });
+      }
+      const recent = ranked.filter((m) => yearOf(m) >= 2e3).length;
+      insights.push({ icon: "\u{1F52E}", text: `${Math.round(recent / total * 100)}% of your list is from the 21st century` });
+      if (nytSeen > 0) insights.push({ icon: "\u{1F4F0}", text: `You've ranked ${nytSeen} of NYT's 100 best ${isTV ? "TV shows" : "movies"} of the century` });
+      if (genres.length >= 5) insights.push({ icon: "\u{1F3AD}", text: `You've explored ${genres.length} different genres` });
+    }
+    return { total, watchlist, topGenre, genres, decades, insights };
+  }
+
+  // src/core/letterboxd.mjs
+  function splitCsvLine(line) {
+    const out = [];
+    let cur = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQuotes) {
+        if (ch === '"' && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          cur += ch;
+        }
+      } else {
+        if (ch === ",") {
+          out.push(cur);
+          cur = "";
+        } else if (ch === '"') {
+          inQuotes = true;
+        } else {
+          cur += ch;
+        }
+      }
+    }
+    out.push(cur);
+    return out;
+  }
+  function ratingsFileName(names) {
+    return names.find((n) => n.toLowerCase() === "ratings.csv") || names.find((n) => n.toLowerCase().endsWith("ratings.csv")) || null;
+  }
+  function parseLetterboxdRatings(csvText) {
+    const lines = csvText.split("\n").map((l) => l.trim()).filter((l) => l);
+    if (lines.length < 2) throw new Error("CSV file is empty");
+    const header = splitCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
+    const nameIdx = header.indexOf("name");
+    const yearIdx = header.indexOf("year");
+    const ratingIdx = header.indexOf("rating");
+    if (nameIdx === -1 || ratingIdx === -1) throw new Error("CSV missing Name or Rating columns");
+    const entries = [];
+    for (let i = 1; i < lines.length; i++) {
+      const cols = splitCsvLine(lines[i]);
+      const name = (cols[nameIdx] || "").trim();
+      const year = yearIdx !== -1 ? (cols[yearIdx] || "").trim() : "";
+      const rating = parseFloat(cols[ratingIdx] || "0");
+      if (name && !isNaN(rating) && rating > 0) entries.push({ title: name, year, lbRating: rating });
+    }
+    return entries.sort((a, b) => b.lbRating - a.lbRating);
+  }
+  function orderMatches(matches) {
+    const seen2 = /* @__PURE__ */ new Set();
+    return [...matches].sort((a, b) => b.lbRating !== a.lbRating ? b.lbRating - a.lbRating : (b.movie.rating || 0) - (a.movie.rating || 0)).filter((m) => !seen2.has(m.movie.id) && seen2.add(m.movie.id));
+  }
+  function mergeImported(ranked, matches) {
+    const have = new Set(ranked.map((m) => m.id));
+    const added = orderMatches(matches).filter((m) => !have.has(m.movie.id));
+    const all = ranked.map((movie, i) => ({ movie, score: getScore(i, ranked.length) })).concat(added.map((m) => ({ movie: m.movie, score: m.lbRating * 2 })));
+    all.sort((a, b) => b.score - a.score);
+    return { list: all.map((e) => e.movie), added: added.map((m) => m.movie) };
+  }
+
   // src/core/merge.mjs
   var keyOf = (item) => String(item.id);
   function dedupe(list) {
@@ -3400,65 +3500,17 @@
     var billed = body.length - link.length + 23 + tags.length + 2;
     return billed <= 280 ? body + "\n\n" + tags : body;
   }
-  function splitCsvLine(line) {
-    const out = [];
-    let cur = "";
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (inQuotes) {
-        if (ch === '"' && line[i + 1] === '"') {
-          cur += '"';
-          i++;
-        } else if (ch === '"') {
-          inQuotes = false;
-        } else {
-          cur += ch;
-        }
-      } else {
-        if (ch === ",") {
-          out.push(cur);
-          cur = "";
-        } else if (ch === '"') {
-          inQuotes = true;
-        } else {
-          cur += ch;
-        }
-      }
-    }
-    out.push(cur);
-    return out;
-  }
   async function extractLetterboxdRatings(file) {
     let csvText;
     if (file.name.endsWith(".zip")) {
       const zip = await JSZip.loadAsync(file);
-      const csvFile = Object.keys(zip.files).find((f) => f.toLowerCase().endsWith("ratings.csv"));
+      const csvFile = ratingsFileName(Object.keys(zip.files));
       if (!csvFile) throw new Error("No ratings.csv found in ZIP");
       csvText = await zip.files[csvFile].async("string");
     } else {
       csvText = await file.text();
     }
-    const lines = csvText.split("\n").map((l) => l.trim()).filter((l) => l);
-    if (lines.length < 2) throw new Error("CSV file is empty");
-    const header = splitCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
-    const nameIdx = header.indexOf("name");
-    const yearIdx = header.indexOf("year");
-    const ratingIdx = header.indexOf("rating");
-    if (nameIdx === -1 || ratingIdx === -1) throw new Error("CSV missing Name or Rating columns");
-    const entries = [];
-    for (let i = 1; i < lines.length; i++) {
-      const cols = splitCsvLine(lines[i]);
-      if (!cols.length) continue;
-      const name = (cols[nameIdx] || "").trim();
-      const year = yearIdx !== -1 ? (cols[yearIdx] || "").trim() : "";
-      const rating = parseFloat(cols[ratingIdx] || "0");
-      if (name && !isNaN(rating) && rating > 0) {
-        entries.push({ title: name, year, lbRating: rating });
-      }
-    }
-    entries.sort((a, b) => b.lbRating - a.lbRating);
-    return entries;
+    return parseLetterboxdRatings(csvText);
   }
   async function lookupTMDB(title, year) {
     try {
@@ -4844,59 +4896,13 @@
   function StatsView({ rankedList, watchlist, isTV }) {
     const itemLabel = isTV ? "shows" : "movies";
     const total = rankedList.length;
-    const wlCount = (watchlist || []).length;
     if (total === 0) {
       return /* @__PURE__ */ React.createElement("div", { className: "stats-empty" }, "Rank some ", itemLabel, " to see your stats!");
     }
-    const genreCounts = {};
-    rankedList.forEach((m) => {
-      const genres = (m.genre || "Unknown").split(",").map((g) => g.trim());
-      genres.forEach((g) => {
-        genreCounts[g] = (genreCounts[g] || 0) + 1;
-      });
-    });
-    const genreSorted = Object.entries(genreCounts).sort((a, b) => b[1] - a[1]);
-    const maxGenre = genreSorted[0] ? genreSorted[0][1] : 1;
-    const topGenre = genreSorted[0] ? genreSorted[0][0] : "N/A";
-    const decadeCounts = {};
-    rankedList.forEach((m) => {
-      const yr = parseInt(m.year);
-      if (!isNaN(yr)) {
-        const decade = Math.floor(yr / 10) * 10 + "s";
-        decadeCounts[decade] = (decadeCounts[decade] || 0) + 1;
-      }
-    });
-    const decadeSorted = Object.entries(decadeCounts).sort((a, b) => {
-      return parseInt(b[0]) - parseInt(a[0]);
-    });
-    const maxDecade = decadeSorted.length ? Math.max(...decadeSorted.map((d) => d[1])) : 1;
-    const insights = [];
-    if (genreSorted.length > 0) {
-      insights.push({ icon: "\u{1F3AC}", text: `Your #1 genre is ${topGenre} with ${genreSorted[0][1]} ${itemLabel}` });
-    }
-    if (decadeSorted.length > 0) {
-      const topDecade = decadeSorted.reduce((a, b) => a[1] >= b[1] ? a : b);
-      insights.push({ icon: "\u{1F4C5}", text: `Most of your ${itemLabel} are from the ${topDecade[0]}` });
-    }
-    if (rankedList.length >= 3) {
-      const top3decades = new Set(rankedList.slice(0, 3).map((m) => {
-        const yr = parseInt(m.year);
-        return isNaN(yr) ? null : Math.floor(yr / 10) * 10 + "s";
-      }).filter(Boolean));
-      if (top3decades.size === 3) {
-        insights.push({ icon: "\u{1F31F}", text: "Your top 3 are all from different decades!" });
-      }
-    }
-    const c21 = rankedList.filter((m) => parseInt(m.year) >= 2e3).length;
-    const pct = Math.round(c21 / total * 100);
-    insights.push({ icon: "\u{1F52E}", text: `${pct}% of your list is from the 21st century` });
     const nytSeen = rankedList.filter((m) => nytRankFor(m.id, isTV)).length;
-    if (nytSeen > 0) {
-      insights.push({ icon: "\u{1F4F0}", text: `You've ranked ${nytSeen} of NYT's 100 best ${isTV ? "TV shows" : "movies"} of the century` });
-    }
-    if (genreSorted.length >= 5) {
-      insights.push({ icon: "\u{1F3AD}", text: `You've explored ${genreSorted.length} different genres` });
-    }
+    const { watchlist: wlCount, topGenre, genres: genreSorted, decades: decadeSorted, insights } = computeStats(rankedList, { isTV, watchlist: (watchlist || []).length, nytSeen });
+    const maxGenre = genreSorted[0] ? genreSorted[0][1] : 1;
+    const maxDecade = decadeSorted.length ? Math.max(...decadeSorted.map((d) => d[1])) : 1;
     const barColors = [
       "#e94560",
       "#00b4d8",
@@ -5666,28 +5672,17 @@
         setRankedList(movies);
         showToast(`Imported ${movies.length} movies from Letterboxd!`);
       } else {
-        const existingIds = new Set(rankedList.map((m) => m.id));
-        const newMovies = moviesWithRatings.filter((m) => !existingIds.has(m.id));
-        if (newMovies.length === 0) {
+        const { list: merged, added } = mergeImported(rankedList, moviesWithRatings.map((m) => ({
+          movie: { id: m.id, title: m.title, year: m.year, genre: m.genre, poster: m.poster, rating: m.rating },
+          lbRating: m._lbRating
+        })));
+        if (added.length === 0) {
           showToast("All movies already in your rankings!");
           setShowImport(false);
           return;
         }
-        const originalLen = rankedList.length;
-        const originalScores = rankedList.map((m, i) => ({
-          movie: m,
-          score: getScore(i, originalLen)
-        }));
-        const newEntries = newMovies.map((m) => ({
-          movie: { id: m.id, title: m.title, year: m.year, genre: m.genre, poster: m.poster, rating: m.rating },
-          score: m._lbRating * 2
-          // Map 0.5-5.0 to 1.0-10.0
-        }));
-        const all = originalScores.concat(newEntries);
-        all.sort((a, b) => b.score - a.score);
-        let merged = all.map((e) => e.movie);
         setRankedList(merged);
-        showToast(`Merged ${newMovies.length} new movies from Letterboxd!`);
+        showToast(`Merged ${added.length} new movies from Letterboxd!`);
       }
       setShowImport(false);
     }

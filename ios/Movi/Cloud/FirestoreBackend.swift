@@ -107,6 +107,16 @@ final class FirestoreBackend: SyncBackend {
         for old in oldest.documents { try await old.reference.delete() }
     }
 
+    /// The copies kept of this account's lists, newest first. One that can't be read is
+    /// left out rather than failing the rest.
+    func backups(_ uid: String) async throws -> [Backup] {
+        let found = try await profile(uid).collection("backups").getDocuments(source: .server)
+        return found.documents.compactMap { document in
+            (try? document.data(as: Library.self)).map { Backup(label: document.documentID, library: $0) }
+        }
+        .sorted { $0.label > $1.label }
+    }
+
     func post(_ announcement: Announcement, by uid: String, isPrivate: Bool) async throws {
         var event: [String: Any] = [
             "uid": uid, "displayName": identity.displayName, "photoURL": identity.photoURL ?? NSNull(),

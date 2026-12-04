@@ -1,0 +1,74 @@
+import MoviCore
+import SwiftUI
+
+/// The copies kept of your lists, and bringing one back. As the website's Backups.
+struct BackupsView: View {
+    @Environment(Account.self) private var account
+    @Environment(LibraryStore.self) private var store
+    @State private var backups: [Backup]?
+    @State private var failed = false
+    @State private var restoring: Backup?
+    @State private var said: String?
+
+    var body: some View {
+        List {
+            Section {
+                Text("A copy of your rankings is kept each day you use Movirank, and before a big removal. Restoring brings back missing titles and that copy's order. Anything you've ranked since stays.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let said {
+                Section { Label(said, systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+            }
+            if let backups {
+                if backups.isEmpty {
+                    Section { Text("No backups yet.").foregroundStyle(.secondary) }
+                } else {
+                    Section { ForEach(backups) { row($0) } }
+                }
+            } else if failed {
+                Section {
+                    Label("Backups couldn't be loaded.", systemImage: "wifi.slash").foregroundStyle(.secondary)
+                    Button("Try Again") { Task { await load() } }
+                }
+            } else {
+                Section { ProgressView().frame(maxWidth: .infinity) }
+            }
+        }
+        .navigationTitle("Backups")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .refreshable { await load() }
+        .confirmationDialog(restoring.map { "Restore \(name($0))?" } ?? "", isPresented: Binding { restoring != nil } set: { if !$0 { restoring = nil } },
+                            titleVisibility: .visible, presenting: restoring) { backup in
+            Button("Restore") {
+                let back = store.restore(backup.library)
+                withAnimation { said = back == 0 ? "Order restored. No titles were missing." : "Brought back \(back) \(back == 1 ? "title" : "titles")." }
+            }
+        } message: { _ in
+            Text("Missing titles come back, and your lists take that copy's order. Nothing you've ranked since is removed.")
+        }
+    }
+
+    private func load() async {
+        failed = false
+        do { backups = try await account.backups() } catch is CancellationError {} catch { failed = backups == nil }
+    }
+
+    private func name(_ backup: Backup) -> String {
+        backup.date?.formatted(.dateTime.month(.wide).day().year()) ?? backup.label
+    }
+
+    private func row(_ backup: Backup) -> some View {
+        let movies = backup.library.movies.count, shows = backup.library.tvShows.count
+        return HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name(backup) + (backup.isBeforeRemoval ? ", before a big removal" : ""))
+                Text("\(movies) \(movies == 1 ? "movie" : "movies"), \(shows) \(shows == 1 ? "show" : "shows")")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Restore") { restoring = backup }.buttonStyle(.bordered)
+        }
+        .disabled(store.status == .loading)
+    }
+}

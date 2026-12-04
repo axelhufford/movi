@@ -61,6 +61,7 @@ private final class FakeCloud: SocialBackend {
     func endFollow(by follower: String, of followee: String) async throws { try send("end \(follower)>\(followee)") }
     func approve(_ followers: [String], for me: String) async throws { try send("approve \(followers.joined(separator: ","))") }
     func isFree(_ username: String, for uid: String) async throws -> Bool { takenNames[username] == nil || takenNames[username] == uid }
+    func owner(of username: String) async throws -> String? { takenNames[username] }
     func claim(_ username: String, for uid: String, name: String, photo: String?, isPrivate: Bool) async throws -> Bool {
         if let owner = takenNames[username], owner != uid { throw SocialError.taken }
         try send("claim \(username) \(isPrivate ? "private" : "public")")

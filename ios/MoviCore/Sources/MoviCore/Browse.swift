@@ -102,8 +102,10 @@ public struct TMDBEndpoint: Hashable, Sendable {
         TMDBEndpoint("\(isTV ? "tv" : "movie")/\(id)", ["append_to_response": "credits"])
     }
 
-    public static func search(_ text: String, isTV: Bool) -> TMDBEndpoint {
-        TMDBEndpoint("search/\(isTV ? "tv" : "movie")", ["query": text, "include_adult": "false"])
+    public static func search(_ text: String, isTV: Bool, year: String = "") -> TMDBEndpoint {
+        var query = ["query": text, "include_adult": "false"]
+        if !year.isEmpty { query["year"] = year }
+        return TMDBEndpoint("search/\(isTV ? "tv" : "movie")", query)
     }
 
     public func url(key: String, page: Int = 1) -> URL {
