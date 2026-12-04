@@ -16,6 +16,9 @@ export function createEraser({ db, firebase, uid }) {
 
     async sweep() {
       const mine = [
+        // Likes it gave, and likes on its posts (found even once the posts are gone).
+        db.collectionGroup("likes").where("liker", "==", uid),
+        db.collectionGroup("likes").where("owner", "==", uid),
         db.collection("activity").where("uid", "==", uid),
         db.collection("follows").where("follower", "==", uid),
         db.collection("follows").where("followee", "==", uid),

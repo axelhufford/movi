@@ -16,6 +16,9 @@ nonisolated struct FirestoreEraser: Sendable {
     func sweep() async throws {
         let db = Self.db
         let mine: [Query] = [
+            // Likes it gave, and likes on its posts (found even once the posts are gone).
+            db.collectionGroup("likes").whereField("liker", isEqualTo: uid),
+            db.collectionGroup("likes").whereField("owner", isEqualTo: uid),
             db.collection("activity").whereField("uid", isEqualTo: uid),
             db.collection("follows").whereField("follower", isEqualTo: uid),
             db.collection("follows").whereField("followee", isEqualTo: uid),

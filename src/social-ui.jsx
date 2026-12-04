@@ -3,6 +3,7 @@ import { cleanUsername, displayNameProblem, suggestUsernames, usernameProblem } 
 import { confirmsDeletion, deletionPhrase } from "./core/deletion.mjs";
 import { accountProof } from "./core/joining.mjs";
 import { qr } from "./core/qr.mjs";
+import { activityItems, likedWhat, unseen, visibleLikers } from "./core/likes.mjs";
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -435,7 +436,7 @@ export function DeleteAccountModal({ username, providers, counts, onSaveCopy, on
   }
   return (
     <Modal title="Delete your account?" onClose={busy ? null : onClose} closeLabel="Cancel">
-      <p><b>This can't be undone.</b> It removes your {counts.ranked} ranked {counts.ranked === 1 ? "title" : "titles"}, your watchlists, backups, posts, followers and who you follow{username ? <>, and frees <b>@{username}</b></> : null}. They go from this device too.</p>
+      <p><b>This can't be undone.</b> It removes your {counts.ranked} ranked {counts.ranked === 1 ? "title" : "titles"}, your watchlists, backups, posts, likes, followers and who you follow{username ? <>, and frees <b>@{username}</b></> : null}. They go from this device too.</p>
       <p>Copies on your other devices stay there until you clear them, but can't be uploaded again.</p>
       <button className="import-btn import-btn-secondary social-wide" onClick={onSaveCopy} disabled={busy}>Save a copy of my rankings first</button>
       <form onSubmit={go}>
@@ -518,7 +519,23 @@ export function ProfileHeader({ person, ctx, score, onToast }) {
 }
 
 // ─── Feed tab ───────────────────────────────────────────────
-function FeedPost({ ev, person, ctx, onMovieClick, timeAgo }) {
+// A heart to like the post, and how many have: tapping the number lists them. On
+// my own posts only the number, since nobody likes their own.
+function Likes({ ev, likers, ctx, onToggle, onShow }) {
+  const mine = ev.uid === ctx.uid;
+  const liked = likers.includes(ctx.uid);
+  const n = likers.length;
+  const who = ev.displayName || "this";
+  return (
+    <div className="like-group" onClick={e => e.stopPropagation()}>
+      {!mine && <button className={"like-btn" + (liked ? " liked" : "")} aria-pressed={liked} aria-label={liked ? "Unlike" : "Like"}
+        title={liked ? "Unlike" : "Like"} onClick={() => onToggle(ev, liked)}>{liked ? "♥" : "♡"}</button>}
+      {n > 0 && <button className="like-count" aria-label={`${n} ${n === 1 ? "like" : "likes"}. See who liked it.`} onClick={() => onShow(ev)}>{mine && "♥ "}{n}</button>}
+    </div>
+  );
+}
+
+function FeedPost({ ev, person, ctx, onMovieClick, timeAgo, likes }) {
   const label = ev.isTV ? "TV show" : "movie";
   const name = <strong>{person ? person.displayName : ev.displayName}</strong>;
   const ending = n => (n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th");
@@ -534,6 +551,7 @@ function FeedPost({ ev, person, ctx, onMovieClick, timeAgo }) {
       <div className="activity-text">{text}</div>
       {ev.type === "ranked" && ev.movie && ev.movie.poster && <img src={"https://image.tmdb.org/t/p/w92" + ev.movie.poster} alt="" className="activity-poster" />}
       <div className="activity-time">{timeAgo(ev.timestamp)}</div>
+      {likes && <Likes ev={{ ...ev, displayName: person ? person.displayName : ev.displayName }} ctx={ctx} {...likes} />}
     </div>
   );
 }
@@ -545,6 +563,8 @@ function Feed({ ctx, onMovieClick, timeAgo, onFind, onLoaded }) {
   const [posts, setPosts] = useState(null);
   const [people, setPeople] = useState(new Map());
   const [shown, setShown] = useState(20);
+  const [likes, setLikes] = useState(new Map()); // post id -> [{ liker, at }]
+  const [showing, setShowing] = useState(null); // the post whose likers are listed
   useEffect(() => {
     if (!connections.ready) return;
     let on = true;
@@ -554,17 +574,86 @@ function Feed({ ctx, onMovieClick, timeAgo, onFind, onLoaded }) {
     }).catch(e => { console.error("Feed couldn't load:", e); if (on) setPosts([]); }).finally(() => { if (on && onLoaded) onLoaded(); });
     return () => { on = false; };
   }, [key, connections.ready]);
+  // Likes for the posts on screen, as more are shown.
+  useEffect(() => {
+    if (!posts) return;
+    const want = posts.slice(0, shown).map(p => p._id).filter(id => !likes.has(id));
+    if (!want.length) return;
+    let on = true;
+    social.likes(want).then(got => { if (on) setLikes(m => new Map([...m, ...got])); });
+    return () => { on = false; };
+  }, [posts, shown]);
+  async function toggle(ev, liked) {
+    if (ctx.needUsername()) return;
+    const before = likes.get(ev._id) || [];
+    const after = liked ? before.filter(l => l.liker !== uid) : [...before, { liker: uid, at: Date.now() }];
+    setLikes(m => new Map(m).set(ev._id, after));
+    try {
+      await (liked ? social.unlike(uid, ev) : social.like(uid, ev));
+    } catch (e) {
+      console.error(e);
+      setLikes(m => new Map(m).set(ev._id, before));
+      ctx.toast(liked ? "Couldn't take the like back. Try again." : "Couldn't like that. Check your connection and try again.");
+    }
+  }
   if (!posts) return <Loading />;
   const others = posts.filter(p => p.uid !== uid);
+  const likersOf = ev => visibleLikers(likes.get(ev._id) || [], connections.blocked);
   return (
     <>
       {connections.following.size === 0 && <Empty><p>Your feed shows what people you follow are ranking.</p><button className="import-btn import-btn-primary" onClick={onFind}>Find people</button></Empty>}
       {connections.following.size > 0 && others.length === 0 && <Empty><p>Nothing yet from the people you follow.</p></Empty>}
       <div className="activity-feed">
-        {posts.slice(0, shown).map(ev => <FeedPost key={ev._id} ev={ev} person={people.get(ev.uid)} ctx={ctx} onMovieClick={onMovieClick} timeAgo={timeAgo} />)}
+        {posts.slice(0, shown).map(ev => <FeedPost key={ev._id} ev={ev} person={people.get(ev.uid)} ctx={ctx} onMovieClick={onMovieClick} timeAgo={timeAgo}
+          likes={likes.has(ev._id) ? { likers: likersOf(ev), onToggle: toggle, onShow: setShowing } : null} />)}
         {posts.length > shown && <button className="activity-more" onClick={() => setShown(s => s + 20)}>Show more</button>}
       </div>
+      {showing && <PeopleModal title="Liked by" uids={likersOf(showing)} ctx={ctx} onClose={() => setShowing(null)} />}
     </>
+  );
+}
+
+// Likes on my posts and new followers, newest first. Loaded when the Feed tab
+// opens and again whenever Activity does.
+function useActivity(ctx, active) {
+  const [likes, setLikes] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!ctx.uid) return;
+    let on = true;
+    ctx.social.likesOnMine(ctx.uid).then(l => { if (on) { setLikes(l); setFailed(false); } }, e => { console.error("Activity couldn't load:", e); if (on) setFailed(true); });
+    return () => { on = false; };
+  }, [ctx.uid, active]);
+  const items = useMemo(() => activityItems(likes || [], ctx.connections.followers, ctx.uid, ctx.connections.blocked),
+    [likes, ctx.connections.followers, ctx.connections.blocked, ctx.uid]);
+  return { items, ready: likes !== null && ctx.connections.ready, failed };
+}
+
+function Activity({ ctx, activity, since, onMovieClick, timeAgo }) {
+  const people = usePeople(ctx, activity.ready ? [...new Set(activity.items.map(i => i.uid))] : null);
+  if (activity.failed && !activity.ready) return <Empty><p>Activity couldn't load. Check your connection and try again.</p></Empty>;
+  if (!activity.ready || !people) return <Loading />;
+  const named = new Map(people.map(p => [p.uid, p]));
+  const items = activity.items.filter(i => named.has(i.uid));
+  if (!items.length) return <Empty><p>When people like your posts or follow you, you'll see it here.</p></Empty>;
+  return (
+    <div className="activity-feed">
+      {items.map(i => {
+        const person = named.get(i.uid);
+        const post = i.post;
+        const open = i.kind === "like" && post.type === "ranked" && post.movie ? () => onMovieClick(post.movie, !!post.isTV) : () => ctx.onViewProfile(i.uid);
+        return (
+          <div key={i.kind + i.uid + (post ? post._id : "")} className={"activity-item clickable" + (i.at > since ? " unseen" : "")} role="button" tabIndex={0} onClick={open}
+            onKeyDown={e => { if (e.key === "Enter" && e.target === e.currentTarget) open(); }}>
+            <button className="feed-avatar" aria-label={`See ${person.displayName}'s profile`} onClick={e => { e.stopPropagation(); ctx.onViewProfile(i.uid); }}><Avatar person={person} size={34} /></button>
+            <div className="activity-text">{i.kind === "like" ? <><strong>{person.displayName}</strong> liked {likedWhat(post)}</> : <><strong>{person.displayName}</strong> started following you</>}</div>
+            {i.kind === "like" && post.type === "ranked" && post.movie && post.movie.poster && <img src={"https://image.tmdb.org/t/p/w92" + post.movie.poster} alt="" className="activity-poster" />}
+            {i.kind === "follow" && <FollowButton person={person} ctx={ctx} small />}
+            <div className="activity-time">{timeAgo(i.at)}</div>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -766,6 +855,18 @@ export function FeedTab({ ctx, user, account, library, tools, onMovieClick, onIn
   const [view, setView] = useState("feed");
   const [feedLoaded, setFeedLoaded] = useState(false);
   const suggestions = useSuggestions(ctx, library, feedLoaded || view !== "feed");
+  const activity = useActivity(ctx, view === "activity");
+  // When Activity was last opened on this device. What came after is marked new
+  // there until it's opened again.
+  const activityKey = ctx.uid ? "movi-activity-seen-" + ctx.uid : null;
+  const [activitySeen, setActivitySeen] = useState({ at: Infinity, before: Infinity });
+  useEffect(() => {
+    let at = 0;
+    try { at = Number(activityKey && localStorage.getItem(activityKey)) || 0; } catch { /* private window */ }
+    // A first visit has nothing new.
+    if (!at) { at = Date.now(); try { localStorage.setItem(activityKey, String(at)); } catch { /* private window */ } }
+    setActivitySeen({ at, before: at });
+  }, [activityKey]);
   // Suggestions hidden with ✕, kept on this device.
   const hiddenKey = ctx.uid ? "movi-hidden-suggestions-" + ctx.uid : null;
   const [hidden, setHidden] = useState(() => new Set());
@@ -785,17 +886,27 @@ export function FeedTab({ ctx, user, account, library, tools, onMovieClick, onIn
   // New followers are listed on their own just above, so not suggested twice.
   const inFeed = s => shows(s) && !(s.kind === "back" && ctx.connections.followers.get(s.uid) > seenAt);
   // Looking at the Followers list counts as seeing everyone on it.
-  const open = id => { setView(id); if (id === "followers") onSeeFollowers(); };
+  const open = id => {
+    setView(id);
+    if (id === "followers") onSeeFollowers();
+    if (id === "activity") {
+      const now = Date.now();
+      try { localStorage.setItem(activityKey, String(now)); } catch { /* private window */ }
+      setActivitySeen(s => ({ at: now, before: s.at }));
+    }
+  };
   if (!user) return <div className="community-section"><Empty><p>Sign in to follow friends and see what they're ranking.</p><button className="import-btn import-btn-primary" onClick={onSignIn}>Sign in</button></Empty></div>;
   if (account.failed) return <div className="community-section"><Empty><p>Your feed couldn't load. Check your connection and reload the page.</p></Empty></div>;
   if (account.card === undefined) return <div className="community-section"><Loading /></div>;
   if (account.card === null) return <div className="community-section"><Empty><p>Pick a username to follow friends and be found.</p><button className="import-btn import-btn-primary" onClick={onPickUsername}>Pick a username</button></Empty></div>;
   const n = ctx.connections;
-  const tabs = [["feed", "Feed"], ["following", `Following${n.ready ? ` (${n.following.size})` : ""}`], ["followers", `Followers${n.ready ? ` (${n.followers.size})` : ""}`], ["find", "Find people"]];
+  const fresh = activity.ready && view !== "activity" ? unseen(activity.items, activitySeen.at) : 0;
+  const tabs = [["feed", "Feed"], ["activity", <>Activity{fresh > 0 && <span className="tab-count" aria-label={`, ${fresh} new`}>{fresh}</span>}</>], ["following", `Following${n.ready ? ` (${n.following.size})` : ""}`], ["followers", `Followers${n.ready ? ` (${n.followers.size})` : ""}`], ["find", "Find people"]];
   return (
     <div className="community-section">
       <div className="profile-subtabs" role="tablist">{tabs.map(([id, label]) => <button key={id} role="tab" aria-selected={view === id} className={"profile-subtab" + (view === id ? " active" : "")} onClick={() => open(id)}>{label}</button>)}</div>
       {view === "feed" && <><Requests ctx={ctx} /><NewFollowers ctx={ctx} since={seenAt} dismissed={dismissed} onDismiss={onDismissFollower} /><SuggestedForYou ctx={ctx} suggestions={suggestions} shows={inFeed} onHide={hide} onSeeAll={() => setView("find")} /><Feed ctx={ctx} onMovieClick={onMovieClick} timeAgo={tools.timeAgo} onFind={() => setView("find")} onLoaded={() => setFeedLoaded(true)} /></>}
+      {view === "activity" && <Activity ctx={ctx} activity={activity} since={activitySeen.before} onMovieClick={onMovieClick} timeAgo={tools.timeAgo} />}
       {view === "following" && <Following ctx={ctx} myMovies={library.movies} myTv={library.tvShows} me={account.card} tools={tools} onFind={() => setView("find")} />}
       {view === "followers" && <Followers ctx={ctx} onFind={() => setView("find")} />}
       {view === "find" && <FindPeople ctx={ctx} suggestions={suggestions} shows={shows} onInvite={onInvite} />}

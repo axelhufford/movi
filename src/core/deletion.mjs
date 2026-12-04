@@ -6,7 +6,7 @@
 //   pause()           stops syncing, so nothing is put back meanwhile.
 //   erase()           in one commit: marks the account deleted and removes the
 //                     profile, card and username. Can run again.
-//   sweep()           removes posts, follows, blocks and backups. Can run again.
+//   sweep()           removes likes, posts, follows, blocks and backups. Can run again.
 //   isErased()        whether that commit went through.
 //   removeLogin()     deletes the sign-in itself.
 //   forget()          clears this account's lists from this device: only the one it

@@ -142,13 +142,25 @@ export function createSocial({ db, firebase }) {
     }
   }
 
-  // Also ends any follow or request between the two.
+  // Also ends any follow or request between the two, and takes away likes either
+  // gave the other. (Those are hidden anyway if this part fails.)
   async function block(me, uid, connections) {
     const batch = db.batch();
     batch.set(blocks.doc(me + "_" + uid), { blocker: me, blocked: uid, createdAt: now() });
     if (connections.following.has(uid) || connections.requested.has(uid)) batch.delete(follows.doc(me + "_" + uid));
     if (connections.followers.has(uid) || connections.requests.has(uid)) batch.delete(follows.doc(uid + "_" + me));
     await batch.commit();
+    try {
+      const group = db.collectionGroup("likes");
+      const found = await Promise.all([group.where("owner", "==", me).where("liker", "==", uid).get(), group.where("liker", "==", me).where("owner", "==", uid).get()]);
+      for (const part of chunks(found.flatMap(s => s.docs), 400)) {
+        const clear = db.batch();
+        part.forEach(d => clear.delete(d.ref));
+        await clear.commit();
+      }
+    } catch (e) {
+      console.error("Couldn't clear likes after blocking:", e);
+    }
   }
 
   const unblock = (me, uid) => blocks.doc(me + "_" + uid).delete();
@@ -192,6 +204,32 @@ export function createSocial({ db, firebase }) {
     const time = e => (e.timestamp && e.timestamp.toMillis ? e.timestamp.toMillis() : 0);
     const byId = new Map([...open, ...shut].flat().map(e => [e._id, e]));
     return [...byId.values()].sort((a, b) => time(b) - time(a)).slice(0, limit);
+  }
+
+  // ─── Likes ────────────────────────────────────────────────
+  // One per person, at activity/{post}/likes/{liker}. The rules check the rest.
+
+  const likesOn = id => activity.doc(id).collection("likes");
+  const likedAt = d => { const t = d.data({ serverTimestamps: "estimate" }).createdAt; return t && t.toMillis ? t.toMillis() : 0; };
+
+  // Who liked each of these posts: Map of post id -> [{ liker, at }].
+  async function likes(postIds) {
+    return new Map(await Promise.all(postIds.map(id => likesOn(id).get().then(
+      s => [id, s.docs.map(d => ({ liker: d.id, at: likedAt(d) }))],
+      e => { console.error("Likes couldn't load:", e); return [id, []]; }))));
+  }
+
+  const like = (me, post) => likesOn(post._id).doc(me).set({ liker: me, owner: post.uid, createdAt: now() });
+  const unlike = (me, post) => likesOn(post._id).doc(me).delete();
+
+  // The newest likes on my posts, each with its post: [{ liker, post, at }]. Likes
+  // on posts that have since gone are left out.
+  async function likesOnMine(me, limit = 50) {
+    const snap = await db.collectionGroup("likes").where("owner", "==", me).orderBy("createdAt", "desc").limit(limit).get();
+    const postOf = d => d.ref.parent.parent.id;
+    const ids = [...new Set(snap.docs.map(postOf))];
+    const posts = new Map(await Promise.all(ids.map(id => activity.doc(id).get().then(s => [id, s.exists ? { ...s.data(), _id: id } : null], () => [id, null]))));
+    return snap.docs.map(d => ({ liker: d.data().liker, post: posts.get(postOf(d)), at: likedAt(d) })).filter(l => l.post);
   }
 
   // Who may see my older posts follows my privacy. Safe to run again: it only
@@ -279,7 +317,7 @@ export function createSocial({ db, firebase }) {
   return {
     getCards, claimUsername, refreshCard, usernameFree, uidFor, setDisplayName,
     watchConnections, follow, unfollow, removeFollower, approve, approveAll, block, unblock, report, people,
-    feed, matchPostsToPrivacy, search, suggestFriends, suggestTaste, suggestFollowBack, suggestAlike, suggestNew, visibleProfiles,
+    feed, likes, like, unlike, likesOnMine, matchPostsToPrivacy, search, suggestFriends, suggestTaste, suggestFollowBack, suggestAlike, suggestNew, visibleProfiles,
     forget: uid => cards.delete(uid),
   };
 }
