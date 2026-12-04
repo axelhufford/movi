@@ -8,6 +8,7 @@ import { mergeImported, parseLetterboxdRatings, ratingsFileName } from "../src/c
 import { createSession, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
+import { activityItems, likedWhat, unseen, visibleLikers } from "../src/core/likes.mjs";
 import { cardFields, cleanUsername, displayNameProblem, followBack, friendsOfFriends, hasBlockedWord, matchesSearch, nameKeys, newcomers, searchKey, similarFollows, similarTaste, suggestUsernames, usernameProblem } from "../src/core/people.mjs";
 
 const OUT = new URL("../shared/fixtures/", import.meta.url);
@@ -236,3 +237,26 @@ write("letterboxd", [
   ...lbNames.map(names => ({ names, found: ratingsFileName(names) })),
   ...lbMerges.map(m => ({ merge: m })),
 ]);
+
+// Likes. Times repeat on purpose, to pin down how ties are ordered.
+// Posts as stored, so the app reads them the way it reads real ones.
+const POSTS = [
+  { type: "ranked", movie: { id: 949, title: "Heat" }, rank: 3 }, { type: "ranked", movie: { id: 136315, title: "The Bear" }, rank: 1, isTV: true },
+  { type: "ranked", movie: { id: 949, title: "Heat" } }, { type: "ranked" }, { type: "top10" }, { type: "top10", isTV: true },
+  ...[1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 100, 101, 111, 112].map((count, i) => ({ type: "milestone", count, isTV: i % 2 === 1 })),
+  { type: "milestone" }, { type: "joined" }, { type: "something new" },
+].map(p => ({ uid: "pat", ...p }));
+POSTS.unshift(null);
+const PEOPLE = ["ann", "bob", "cat", "dan", "eve", "me"];
+const likeCases = [];
+for (let n = 0; n < 60; n++) {
+  const pick = () => PEOPLE[int(PEOPLE.length)];
+  const blocked = [...new Set(Array.from({ length: int(3) }, pick))];
+  const on = [...new Set(Array.from({ length: n < 3 ? n : int(6), }, pick))].map(liker => ({ liker, at: 1000 + int(4) * 10 }));
+  const likes = Array.from({ length: n < 3 ? n : int(12) }, () => ({ liker: pick(), post: "p" + int(4), at: 1000 + int(6) * 10 }));
+  const followers = [...new Map(Array.from({ length: int(5) }, () => [pick(), int(4) === 0 ? 0 : 1000 + int(6) * 10]))];
+  const limit = n % 5 === 0 ? 3 : 50;
+  const items = activityItems(likes, followers, "me", new Set(blocked), limit);
+  likeCases.push({ blocked, on, likers: visibleLikers(on, new Set(blocked)), likes, followers, limit, items, since: 1020, unseen: unseen(items, 1020) });
+}
+write("likes", [...POSTS.map(post => ({ post, what: likedWhat(post) })), ...likeCases]);

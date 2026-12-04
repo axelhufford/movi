@@ -9,7 +9,13 @@
       { "fieldPath": "timestamp", "order": "DESCENDING" } ] },
     { "collectionGroup": "users", "queryScope": "COLLECTION", "fields": [
       { "fieldPath": "isPrivate", "order": "ASCENDING" },
-      { "fieldPath": "top", "arrayConfig": "CONTAINS" } ] }
+      { "fieldPath": "top", "arrayConfig": "CONTAINS" } ] },
+    { "collectionGroup": "likes", "queryScope": "COLLECTION_GROUP", "fields": [
+      { "fieldPath": "owner", "order": "ASCENDING" },
+      { "fieldPath": "createdAt", "order": "DESCENDING" } ] }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    { "collectionGroup": "likes", "fieldPath": "liker", "indexes": [{"order": "ASCENDING", "queryScope": "COLLECTION"}, {"order": "DESCENDING", "queryScope": "COLLECTION"}, {"arrayConfig": "CONTAINS", "queryScope": "COLLECTION"}, {"order": "ASCENDING", "queryScope": "COLLECTION_GROUP"}]},
+    { "collectionGroup": "likes", "fieldPath": "owner", "indexes": [{"order": "ASCENDING", "queryScope": "COLLECTION"}, {"order": "DESCENDING", "queryScope": "COLLECTION"}, {"arrayConfig": "CONTAINS", "queryScope": "COLLECTION"}, {"order": "ASCENDING", "queryScope": "COLLECTION_GROUP"}]}
+  ]
 }

@@ -27,6 +27,14 @@ final class Social {
     private(set) var feedFailed = false
     /// Lists of the people followed, for comparing with yours. Nil until loaded.
     private(set) var rankings: [String: Rankings]?
+    /// Who liked each post, by post id, loaded as posts come into view.
+    private(set) var likes: [String: [Like]] = [:]
+    /// Likes on this account's posts, newest first. Nil until loaded.
+    private(set) var received: [ReceivedLike]?
+    private(set) var activityFailed = false
+    /// When Activity was last opened, and before that: what came after is new.
+    private(set) var activitySeenAt = Date.distantFuture
+    private(set) var activityShownSince = Date.distantFuture
 
     /// Each person once, in the first list they fit.
     struct Suggestions: Equatable {
@@ -68,6 +76,8 @@ final class Social {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var feedFor: (uids: Set<String>, at: Date)?
     @ObservationIgnored private var rankingsFor: Set<String>?
+    @ObservationIgnored private var likesAsked: Set<String> = []
+    @ObservationIgnored private var isLoadingActivity = false
 
     private static let feedLength = 60, mostCompared = 50
 
@@ -121,6 +131,8 @@ final class Social {
     private func settle() {
         guard hasCard, hasConnections, let uid else { return }
         state = people[uid] == nil ? .needsUsername : .ready
+        // For the tab's badge, before the Feed is ever opened.
+        if state == .ready, received == nil, !activityFailed { Task { await loadActivity() } }
     }
 
     func signOut() {
@@ -143,6 +155,13 @@ final class Social {
         feedFailed = false
         rankings = nil
         suggestions = nil
+        likes = [:]
+        likesAsked = []
+        received = nil
+        activityFailed = false
+        isLoadingActivity = false
+        activitySeenAt = .distantFuture
+        activityShownSince = .distantFuture
         state = .signedOut
     }
 
@@ -151,6 +170,7 @@ final class Social {
         if self.uid == uid { signOut() }
         defaults.removeObject(forKey: seenKey(uid))
         defaults.removeObject(forKey: hiddenKey(uid))
+        defaults.removeObject(forKey: activityKey(uid))
     }
 
     /// Starts over after a failure, or to see whether a username has been picked.
@@ -199,6 +219,90 @@ final class Social {
         }
         if let problem, !worked { throw problem }
         return found
+    }
+
+    // MARK: Likes
+
+    /// Who liked a post, once. Again after a pull to refresh.
+    func loadLikes(_ post: String) async {
+        guard state == .ready, let backend, likesAsked.insert(post).inserted else { return }
+        let mine = generation
+        do {
+            let found = try await backend.likes(on: post)
+            if mine == generation { likes[post] = found }
+        } catch {
+            if mine == generation { likesAsked.remove(post) }
+        }
+    }
+
+    /// The likes already shown, asked for again.
+    func reloadLikes() async {
+        let shown = Array(likes.keys)
+        likesAsked.subtract(shown)
+        let asked = shown.map { post in Task { await loadLikes(post) } }
+        for answer in asked { await answer.value }
+    }
+
+    /// Who liked a post, newest first, but nobody this account blocked.
+    func likers(of post: String) -> [String] { visibleLikers(likes[post] ?? [], blocked: connections.blocked) }
+
+    func isLiked(_ post: String) -> Bool { uid.map { me in likes[post]?.contains { $0.liker == me } ?? false } ?? false }
+
+    /// Likes a post, or takes the like back. Shown at once; put back if it fails, with
+    /// what to say. Nobody likes their own.
+    func toggleLike(_ post: Post) async -> String? {
+        guard state == .ready, let uid, let backend, post.uid != uid else { return nil }
+        let before = likes[post.id] ?? [], liked = isLiked(post.id), mine = generation
+        likes[post.id] = liked ? before.filter { $0.liker != uid } : before + [Like(liker: uid, at: .now)]
+        do {
+            if liked { try await backend.unlike(uid, post.id) } else { try await backend.like(uid, post) }
+            return nil
+        } catch {
+            guard mine == generation else { return nil }
+            likes[post.id] = before
+            return liked ? "Couldn't take the like back. Try again." : "Couldn't like that. Check your connection and try again."
+        }
+    }
+
+    // MARK: Activity
+
+    /// Likes on this account's posts and people who started following it, newest
+    /// first, without anyone blocked.
+    var activity: [ActivityItem] {
+        guard let uid else { return [] }
+        return activityItems(likes: (received ?? []).map { ($0.liker, $0.post.id, $0.at) }, followers: connections.followers, me: uid,
+                             blocked: connections.blocked)
+    }
+
+    /// The posts Activity mentions, by id.
+    var likedPosts: [String: Post] { Dictionary((received ?? []).map { ($0.post.id, $0.post) }, uniquingKeysWith: { first, _ in first }) }
+
+    /// For the Activity button: everything new since it was last opened.
+    var activityBadge: Int { state == .ready && received != nil ? unseen(activity, since: activitySeenAt) : 0 }
+
+    func loadActivity() async {
+        guard state == .ready, let uid, let backend, !isLoadingActivity else { return }
+        isLoadingActivity = true
+        let mine = generation
+        defer { if mine == generation { isLoadingActivity = false } }
+        do {
+            let found = try await backend.likesOnMine(uid, limit: 50)
+            guard mine == generation else { return }
+            received = found
+            activityFailed = false
+        } catch {
+            if mine == generation { activityFailed = true }
+        }
+    }
+
+    /// Activity is open: what's there now is no longer new, though it's marked as new
+    /// until the next visit.
+    func seeActivity() {
+        guard let uid, state == .ready else { return }
+        activityShownSince = activitySeenAt
+        // Up to the newest too, in case the server's clock runs ahead of this one.
+        activitySeenAt = max(.now, activity.first?.at ?? .distantPast)
+        defaults.set(activitySeenAt, forKey: activityKey(uid))
     }
 
     private func remember(_ found: [Person], for mine: Int? = nil) {
@@ -392,10 +496,20 @@ final class Social {
 
     // MARK: Blocking and reporting
 
+    /// Also takes away likes either gave the other. (Those are hidden anyway if that
+    /// part fails.)
     func block(_ person: Person) async -> String {
         let ending = [Follow(follower: uid ?? "", followee: person.uid)].filter { _ in following.contains(person.uid) || requested.contains(person.uid) }
             + [Follow(follower: person.uid, followee: uid ?? "")].filter { _ in connections.followers[person.uid] != nil || connections.requests[person.uid] != nil }
-        return await attempt { me, backend in try await backend.block(me, person.uid, ending: ending) } ?? "Blocked \(person.displayName)"
+        if let failed = await attempt({ me, backend in try await backend.block(me, person.uid, ending: ending) }) { return failed }
+        if let uid, let backend {
+            try? await backend.clearLikes(between: uid, and: person.uid)
+            if self.uid == uid {
+                likes = likes.mapValues { $0.filter { $0.liker != person.uid } }
+                received?.removeAll { $0.liker == person.uid }
+            }
+        }
+        return "Blocked \(person.displayName)"
     }
 
     func unblock(_ person: Person) async -> String {
@@ -413,11 +527,16 @@ final class Social {
     private func seenKey(_ uid: String) -> String { "seen-followers-\(uid)" }
     private func dismissedKey(_ uid: String) -> String { "dismissed-followers-\(uid)" }
     private func hiddenKey(_ uid: String) -> String { "hidden-suggestions-\(uid)" }
+    private func activityKey(_ uid: String) -> String { "seen-activity-\(uid)" }
 
     private func loadSeen(_ uid: String) {
         let stored = defaults.dictionary(forKey: dismissedKey(uid)) as? [String: Double] ?? [:]
         dismissedFollowers = stored.mapValues { Date(timeIntervalSinceReferenceDate: $0) }
         hiddenSuggestions = Set(defaults.stringArray(forKey: hiddenKey(uid)) ?? [])
+        // On a first visit nothing is new.
+        activitySeenAt = defaults.object(forKey: activityKey(uid)) as? Date ?? .now
+        activityShownSince = activitySeenAt
+        defaults.set(activitySeenAt, forKey: activityKey(uid))
         if let seen = defaults.object(forKey: seenKey(uid)) as? Date {
             seenFollowersAt = seen
         } else {
@@ -442,10 +561,12 @@ final class Social {
         connections.followers.sorted { ($0.value, $0.key) > ($1.value, $1.key) }.map(\.key)
     }
 
-    /// For the tab's badge: requests waiting, and followers not looked at yet.
+    /// For the tab's badge: requests waiting, followers not looked at yet, and likes
+    /// since Activity was last opened.
     var badge: Int {
         guard state == .ready else { return 0 }
         return connections.requests.count + connections.followers.count { $0.value > max(seenFollowersAt, countedAt) && !isDismissed($0.key, followedAt: $0.value) }
+            + activity.count { $0.kind == .like && $0.at > activitySeenAt }
     }
 
     /// Takes one person off the new-followers list. They still follow you.

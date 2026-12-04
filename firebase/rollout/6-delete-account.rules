@@ -1,0 +1,177 @@
+// Step 6: people can delete their own account.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.uid == 'lF7taXh4NETa3h2UPZI6SGnWWcj2';
+    }
+    function me() { return request.auth.uid; }
+    function signedIn() { return request.auth != null; }
+    function doc(collection, id) {
+      return /databases/$(database)/documents/$(collection)/$(id);
+    }
+
+    // The profile alone says whether someone is private.
+    function isPublic(uid) {
+      return get(doc('profiles', uid)).data.get('isPrivate', false) == false;
+    }
+    function blocked(by, uid) { return exists(doc('blocks', by + '_' + uid)); }
+    function follows(a, b) {
+      return exists(doc('follows', a + '_' + b))
+        && get(doc('follows', a + '_' + b)).data.status == 'active';
+    }
+    // Someone's lists, activity and connections: themselves, approved followers,
+    // and anyone at all if they're public (unless they blocked you).
+    function canSee(uid) {
+      return (signedIn() && me() == uid)
+        || (signedIn() && follows(me(), uid))
+        || (isPublic(uid) && (!signedIn() || !blocked(uid, me())));
+    }
+    // Someone who deleted their account. Every device treats a missing profile as a
+    // loss and uploads it again, so without this one still signed in would bring the
+    // account back.
+    function isDeleted(uid) { return exists(doc('deleted', uid)); }
+    function validVisibility(v) {
+      return v == 'followers' || (v == 'public' && isPublic(me()));
+    }
+    function visibilityOnly() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['visibility'])
+        && validVisibility(request.resource.data.visibility);
+    }
+
+    match /profiles/{uid} {
+      // Opening one profile. Only the admin can list them all.
+      allow get: if canSee(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if request.auth != null
+        && (request.auth.uid == uid || isAdmin())
+        && !isDeleted(uid);
+      // Every save moves rev forward by one, so a tab from before the new sync,
+      // which doesn't send rev, can't replace newer lists.
+      allow update: if request.auth != null
+        && (request.auth.uid == uid || isAdmin())
+        && request.resource.data.rev is int
+        && request.resource.data.rev == resource.data.get('rev', 0) + 1;
+      // The owner's own only as part of deleting the account, never by itself.
+      allow delete: if isAdmin()
+        || (signedIn() && me() == uid && existsAfter(doc('deleted', uid)));
+
+      // Copies of a profile. Only the owner can see them, and none can be changed.
+      match /backups/{label} {
+        allow read, delete: if request.auth != null
+          && request.auth.uid == uid;
+        allow create: if request.auth != null
+          && request.auth.uid == uid && !isDeleted(uid);
+        allow update: if false;
+      }
+    }
+
+    // Holds only when. Made in the same commit that takes the profile and card away,
+    // so an account can't be marked while it still has rankings. It stays.
+    match /deleted/{uid} {
+      allow get: if signedIn() && me() == uid;
+      allow create: if signedIn() && me() == uid
+        && request.resource.data.keys().hasOnly(['at'])
+        && request.resource.data.at == request.time
+        && !existsAfter(doc('profiles', uid))
+        && !existsAfter(doc('users', uid));
+    }
+
+    match /activity/{post} {
+      // A public post needs no lookup, so a feed can ask for many people at once.
+      allow read: if resource.data.visibility == 'public' || canSee(resource.data.uid);
+      allow create: if signedIn() && request.resource.data.uid == me()
+        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'timestamp', 'type', 'movie', 'rank', 'count', 'isTV', 'visibility'])
+        && validVisibility(request.resource.data.visibility)
+        && !isDeleted(me());
+      // Going private, or public again, changes who can see older posts.
+      allow update: if signedIn() && resource.data.uid == me() && visibilityOnly();
+      allow delete: if signedIn() && (isAdmin() || resource.data.uid == me());
+    }
+
+    // Small public cards: what search, requests and lists of people show.
+    match /users/{uid} {
+      allow read: if true;
+      allow create, update: if (signedIn() && me() == uid && validCard(uid));
+      allow delete: if isAdmin() || (signedIn() && me() == uid);
+    }
+    function validCard(uid) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['username', 'displayName', 'nameLower', 'nameKeys', 'photoURL', 'isPrivate', 'movieCount', 'tvShowCount', 'top', 'createdAt'])
+        && d.username is string
+        && getAfter(doc('usernames', d.username)).data.uid == uid
+        && d.displayName is string && d.displayName.size() > 0 && d.displayName.size() <= 50
+        && d.nameLower == d.displayName.lower()
+        && (d.photoURL == null || (d.photoURL is string && d.photoURL.size() <= 500))
+        && d.isPrivate == getAfter(doc('profiles', uid)).data.get('isPrivate', false)
+        && d.top is list && d.top.size() <= 80
+        // The starts of the name's words, to search by (nameKeys in src/core/people.mjs).
+        // Optional, so cards from before still save.
+        && (!('nameKeys' in d) || (d.nameKeys is list && d.nameKeys.size() <= 100))
+        // A private account's titles stay off its card.
+        && (d.isPrivate == false || d.top.size() == 0);
+    }
+
+    // One document per taken username. Claiming one means pointing your card at
+    // it in the same commit; letting one go means your card has moved on.
+    match /usernames/{name} {
+      allow get: if true;
+      allow create: if (signedIn()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == me()
+        && name.matches('^[a-z0-9_]{3,20}$')
+        && getAfter(doc('users', me())).data.username == name);
+      allow delete: if isAdmin() || (signedIn() && resource.data.uid == me()
+        && (!existsAfter(doc('users', me())) || getAfter(doc('users', me())).data.username != name));
+    }
+
+    // follower_followee. Pending until a private account approves it.
+    match /follows/{id} {
+      // Each line stands alone, so a query that only fixes one side still passes.
+      allow read: if signedIn() && (resource.data.followee == me()
+        || resource.data.follower == me()
+        || (resource.data.status == 'active' && canSee(resource.data.followee))
+        || (resource.data.status == 'active' && canSee(resource.data.follower)));
+      allow create: if (signedIn()
+        && request.resource.data.keys().hasOnly(['follower', 'followee', 'status', 'createdAt'])
+        && request.resource.data.follower == me()
+        && request.resource.data.followee != me()
+        && id == me() + '_' + request.resource.data.followee
+        && request.resource.data.createdAt == request.time
+        && exists(doc('users', me()))
+        && !blocked(request.resource.data.followee, me())
+        && !blocked(me(), request.resource.data.followee)
+        && request.resource.data.status == (isPublic(request.resource.data.followee) ? 'active' : 'pending'));
+      allow update: if signedIn() && resource.data.followee == me()
+        && resource.data.status == 'pending' && request.resource.data.status == 'active'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      allow delete: if signedIn() && (me() == resource.data.follower || me() == resource.data.followee);
+    }
+
+    // blocker_blocked. Nobody else can see who blocked whom.
+    match /blocks/{id} {
+      allow read: if signedIn() && resource.data.blocker == me();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['blocker', 'blocked', 'createdAt'])
+        && request.resource.data.blocker == me()
+        && request.resource.data.blocked != me()
+        && id == me() + '_' + request.resource.data.blocked;
+      allow delete: if signedIn() && resource.data.blocker == me();
+    }
+
+    match /reports/{id} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['reporter', 'reported', 'reason', 'details', 'createdAt'])
+        && request.resource.data.reporter == me()
+        && request.resource.data.reason in ['name', 'photo', 'titles', 'harassment', 'other']
+        && request.resource.data.details is string && request.resource.data.details.size() <= 500
+        && request.resource.data.createdAt == request.time;
+      allow read, delete: if isAdmin();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

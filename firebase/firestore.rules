@@ -1,4 +1,4 @@
-// Step 6: people can delete their own account. (Before: rollout/5-follow-private.rules.)
+// Step 7: likes on posts. (Before: rollout/6-delete-account.rules.)
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -88,6 +88,32 @@ service cloud.firestore {
       // Going private, or public again, changes who can see older posts.
       allow update: if signedIn() && resource.data.uid == me() && visibilityOnly();
       allow delete: if signedIn() && (isAdmin() || resource.data.uid == me());
+
+      // One like per person, kept under their uid. Seen by whoever can see the post.
+      // Given only by someone with a card who can see it, never by its author, and
+      // never to or from someone who blocked the other.
+      match /likes/{liker} {
+        function thePost() { return get(doc('activity', post)).data; }
+        allow read: if thePost().visibility == 'public' || canSee(thePost().uid);
+        allow create: if signedIn() && liker == me()
+          && request.resource.data.keys().hasOnly(['liker', 'owner', 'createdAt'])
+          && request.resource.data.liker == me()
+          && request.resource.data.owner == thePost().uid
+          && request.resource.data.createdAt == request.time
+          && thePost().uid != me()
+          && canSee(thePost().uid)
+          && !blocked(me(), thePost().uid)
+          && exists(doc('users', me()))
+          && !isDeleted(me());
+        // The liker takes it back; the post's author can clear it (on blocking, or
+        // deleting the account).
+        allow delete: if signedIn() && (liker == me() || resource.data.owner == me() || isAdmin());
+      }
+    }
+
+    // Every like on my posts, for my Activity, and every like I gave, to clear.
+    match /{path=**}/likes/{liker} {
+      allow read: if signedIn() && (resource.data.owner == me() || resource.data.liker == me());
     }
 
     // Small public cards: what search, requests and lists of people show.

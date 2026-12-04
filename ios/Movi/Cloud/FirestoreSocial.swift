@@ -40,6 +40,23 @@ import MoviCore
     func newest(limit: Int) async throws -> [Person]
     /// Who may see older posts follows the account's privacy.
     func matchPosts(of uid: String, isPrivate: Bool) async throws
+
+    /// Who liked a post.
+    func likes(on post: String) async throws -> [Like]
+    func like(_ me: String, _ post: Post) async throws
+    func unlike(_ me: String, _ post: String) async throws
+    /// The newest likes on this account's posts, each with its post. Likes on posts
+    /// that have since gone are left out.
+    func likesOnMine(_ me: String, limit: Int) async throws -> [ReceivedLike]
+    /// Takes away any likes either of the two gave the other.
+    func clearLikes(between me: String, and uid: String) async throws
+}
+
+/// Someone's like on one of this account's posts.
+nonisolated struct ReceivedLike: Equatable, Sendable {
+    let liker: String
+    let post: Post
+    let at: Date
 }
 
 nonisolated enum FollowSide: Hashable, Sendable { case followers, following }
@@ -232,6 +249,8 @@ final class FirestoreSocial: SocialBackend {
         case block(String, String)
         case unblock(String, String)
         case report(String, String, String, String)
+        case like(String, post: String, owner: String)
+        case delete(path: String)
     }
 
     private nonisolated static func send(_ changes: [Change]) async throws {
@@ -257,6 +276,11 @@ final class FirestoreSocial: SocialBackend {
                 case .report(let me, let uid, let reason, let details):
                     transaction.setData(["reporter": me, "reported": uid, "reason": reason, "details": details, "createdAt": FieldValue.serverTimestamp()],
                                         forDocument: db.collection("reports").document())
+                case .like(let me, let post, let owner):
+                    transaction.setData(["liker": me, "owner": owner, "createdAt": FieldValue.serverTimestamp()],
+                                        forDocument: db.collection("activity").document(post).collection("likes").document(me))
+                case .delete(let path):
+                    transaction.deleteDocument(db.document(path))
                 }
             }
             return true
@@ -334,6 +358,51 @@ final class FirestoreSocial: SocialBackend {
                 .whereField("visibility", isEqualTo: isPrivate ? "public" : "followers").limit(to: 200).getDocuments(source: .server)
             if wrong.isEmpty { return }
             try await Self.send(wrong.documents.map { .visibility($0.documentID, isPrivate ? "followers" : "public") })
+        }
+    }
+
+    // MARK: Likes
+
+    /// One per person, at activity/{post}/likes/{liker}. The rules check the rest.
+    private nonisolated static func likedAt(_ document: QueryDocumentSnapshot) -> Date {
+        (document.data(with: .estimate)["createdAt"] as? Timestamp)?.dateValue() ?? .distantPast
+    }
+
+    nonisolated func likes(on post: String) async throws -> [Like] {
+        try await Self.db.collection("activity").document(post).collection("likes").getDocuments(source: .server).documents
+            .map { Like(liker: $0.documentID, at: Self.likedAt($0)) }
+    }
+
+    nonisolated func like(_ me: String, _ post: Post) async throws { try await Self.send([.like(me, post: post.id, owner: post.uid)]) }
+
+    nonisolated func unlike(_ me: String, _ post: String) async throws { try await Self.send([.delete(path: "activity/\(post)/likes/\(me)")]) }
+
+    nonisolated func likesOnMine(_ me: String, limit: Int) async throws -> [ReceivedLike] {
+        let found = try await Self.db.collectionGroup("likes").whereField("owner", isEqualTo: me)
+            .order(by: "createdAt", descending: true).limit(to: limit).getDocuments(source: .server).documents
+        let ids = Set(found.compactMap { $0.reference.parent.parent?.documentID })
+        let posts = await withTaskGroup(of: (String, Post?).self) { group in
+            for id in ids {
+                group.addTask {
+                    let document = try? await Self.db.collection("activity").document(id).getDocument(source: .server)
+                    return (id, (try? document?.data(as: StoredPost.self))?.post(id: id))
+                }
+            }
+            return await group.reduce(into: [String: Post]()) { $0[$1.0] = $1.1 }
+        }
+        return found.compactMap { document in
+            guard let id = document.reference.parent.parent?.documentID, let post = posts[id], let liker = document.get("liker") as? String else { return nil }
+            return ReceivedLike(liker: liker, post: post, at: Self.likedAt(document))
+        }
+    }
+
+    nonisolated func clearLikes(between me: String, and uid: String) async throws {
+        let likes = Self.db.collectionGroup("likes")
+        async let theirs = likes.whereField("owner", isEqualTo: me).whereField("liker", isEqualTo: uid).getDocuments(source: .server)
+        async let mine = likes.whereField("liker", isEqualTo: me).whereField("owner", isEqualTo: uid).getDocuments(source: .server)
+        let paths = try await (theirs.documents + mine.documents).map(\.reference.path)
+        for start in stride(from: 0, to: paths.count, by: 400) {
+            try await Self.send(paths[start..<min(start + 400, paths.count)].map { .delete(path: $0) })
         }
     }
 

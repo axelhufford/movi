@@ -11,6 +11,8 @@ struct FeedView: View {
     @State private var isPicking = false
 
     private enum Page: String, CaseIterable { case feed = "Feed", following = "Following", followers = "Followers", find = "Find" }
+    /// The Activity screen, opened from the heart at the top.
+    private struct ActivityPage: Hashable {}
 
     private var theme: Theme { .of(ranker.kind) }
 
@@ -41,6 +43,24 @@ struct FeedView: View {
                         .pickerStyle(.segmented)
                 }
             }
+            .toolbar {
+                if social.state == .ready {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        NavigationLink(value: ActivityPage()) {
+                            Image(systemName: social.activityBadge > 0 ? "heart.fill" : "heart")
+                                .overlay(alignment: .topTrailing) {
+                                    if social.activityBadge > 0 {
+                                        Text("\(min(social.activityBadge, 99))").font(.caption2.bold().monospacedDigit()).foregroundStyle(.white)
+                                            .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16).background(theme.accent, in: .capsule)
+                                            .offset(x: 10, y: -8)
+                                    }
+                                }
+                        }
+                        .accessibilityLabel(social.activityBadge > 0 ? "Activity, \(social.activityBadge) new" : "Activity")
+                    }
+                }
+            }
+            .navigationDestination(for: ActivityPage.self) { _ in ActivityView() }
             .navigationDestination(for: Person.ID.self) { ProfileView(uid: $0) }
             .navigationDestination(for: FollowList.self) { FollowListView(list: $0) }
             .titlePages()
@@ -94,6 +114,7 @@ private struct FeedList: View {
     @Environment(Social.self) private var social
     @Environment(LibraryStore.self) private var store
     @State private var opened: TitleRef?
+    @State private var likersOf: Post?
 
     var body: some View {
         List {
@@ -108,15 +129,18 @@ private struct FeedList: View {
                     .foregroundStyle(theme.muted).listRowBackground(theme.background).listRowSeparator(.hidden)
             }
             ForEach(social.posts ?? []) { post in
-                PostRow(post: post, theme: theme) { opened = $0 }.listRowBackground(theme.surface)
+                PostRow(post: post, theme: theme, open: { opened = $0 }, showLikers: { likersOf = post }).listRowBackground(theme.surface)
             }
         }
         .navigationDestination(item: $opened) { TitlePage(ref: $0) }
+        .navigationDestination(item: $likersOf) { LikersView(post: $0, theme: theme) }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         // Posts first: suggestions take a few dozen queries and would slow them down.
         .refreshable {
             await social.loadFeed(force: true)
+            await social.reloadLikes()
+            await social.loadActivity()
             await social.loadSuggestions(store.library, force: true)
         }
         .overlay {
@@ -149,6 +173,7 @@ private struct PostRow: View {
     let post: Post
     let theme: Theme
     let open: (TitleRef) -> Void
+    let showLikers: () -> Void
     @Environment(Social.self) private var social
 
     var body: some View {
@@ -166,6 +191,7 @@ private struct PostRow: View {
             }
             .navigationLinkIndicatorVisibility(.hidden)
             .accessibilityHint("Shows \(name)'s rankings")
+            LikeControl(post: post, theme: theme, showLikers: showLikers)
             if case .ranked(let title, _) = post.event {
                 // A button rather than a second link: a link in a list row takes over the whole row.
                 Button { open(TitleRef(title: title, kind: post.isTV ? .tv : .movies, isWhole: false)) } label: { Poster(title: title, size: "w154").frame(width: 34) }
@@ -184,6 +210,133 @@ private struct PostRow: View {
         case .topTen: Text("\(who)’s top 10 \(post.isTV ? "TV shows" : "movies") changed")
         case .ranked(let title, let rank): Text("\(who) ranked \(Text(title.title).bold()) at #\(rank)\(post.isTV ? " (TV)" : "")")
         }
+    }
+}
+
+/// A heart to like the post, and how many have: tapping the number lists them. On
+/// your own posts only the number, since nobody likes their own.
+private struct LikeControl: View {
+    let post: Post
+    let theme: Theme
+    let showLikers: () -> Void
+    @Environment(Social.self) private var social
+    @Environment(Ranker.self) private var ranker
+
+    var body: some View {
+        let likers = social.likers(of: post.id), isMine = post.uid == social.uid, isLiked = social.isLiked(post.id)
+        VStack(spacing: 0) {
+            if !isMine {
+                Button {
+                    Task { if let said = await social.toggleLike(post) { withAnimation { ranker.notice = said } } }
+                } label: {
+                    Image(systemName: isLiked ? "heart.fill" : "heart").font(.title3)
+                        .foregroundStyle(isLiked ? theme.accent : theme.muted)
+                        .frame(width: 34, height: 30).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .sensoryFeedback(.selection, trigger: isLiked)
+                .accessibilityLabel(isLiked ? "Unlike" : "Like")
+            } else if !likers.isEmpty {
+                Image(systemName: "heart.fill").font(.caption).foregroundStyle(theme.muted).frame(height: 20).accessibilityHidden(true)
+            }
+            if !likers.isEmpty {
+                Button(action: showLikers) {
+                    Text("\(likers.count)").font(.caption.monospacedDigit()).foregroundStyle(theme.muted)
+                        .frame(minWidth: 34, minHeight: 22).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(likers.count) \(likers.count == 1 ? "like" : "likes")")
+                .accessibilityHint("Shows who liked it.")
+            }
+        }
+        .task(id: post.id) { await social.loadLikes(post.id) }
+    }
+}
+
+/// Everyone who liked a post, newest first.
+private struct LikersView: View {
+    let post: Post
+    let theme: Theme
+    @Environment(Social.self) private var social
+
+    var body: some View {
+        let uids = social.likers(of: post.id), people = uids.compactMap { social.people[$0] }
+        List(people) { person in
+            PersonRow(person: person, theme: theme) { if person.uid != social.uid { FollowButton(person: person, theme: theme) } }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(theme.background)
+        .navigationTitle("Liked by")
+        .overlay {
+            if uids.isEmpty { ContentUnavailableView("No likes yet", systemImage: "heart") }
+            else if people.isEmpty { ProgressView() }
+        }
+        .task(id: uids) { await social.load(uids) }
+    }
+}
+
+/// Likes on your posts and people who started following you, newest first. What
+/// came since you last looked is tinted.
+private struct ActivityView: View {
+    @Environment(Social.self) private var social
+    @Environment(Ranker.self) private var ranker
+    @State private var opened: TitleRef?
+
+    var body: some View {
+        let theme = Theme.of(ranker.kind), posts = social.likedPosts, since = social.activityShownSince
+        let items = social.activity.filter { social.people[$0.uid] != nil }
+        List(items) { item in
+            if let person = social.people[item.uid] {
+                let post = item.post.flatMap { posts[$0] }
+                HStack(spacing: 12) {
+                    NavigationLink(value: item.uid) {
+                        HStack(spacing: 12) {
+                            Avatar(name: person.displayName, photo: person.photo, size: 38)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Group {
+                                    if item.kind == .like { Text("\(Text(person.displayName).bold()) liked \(likedWhat(post))") }
+                                    else { Text("\(Text(person.displayName).bold()) started following you") }
+                                }
+                                .font(.subheadline)
+                                Text(timeAgo(item.at)).font(.caption).foregroundStyle(theme.muted)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .navigationLinkIndicatorVisibility(.hidden)
+                    if let post, case .ranked(let title, _) = post.event {
+                        Button { opened = TitleRef(title: title, kind: post.isTV ? .tv : .movies, isWhole: false) } label: { Poster(title: title, size: "w154").frame(width: 34) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(title.title)
+                    }
+                    if item.kind == .follow { FollowButton(person: person, theme: theme) }
+                }
+                .listRowBackground(item.at > since ? theme.accent.opacity(0.1) : theme.surface)
+                .accessibilityElement(children: .contain)
+                .accessibilityHint(item.at > since ? "New" : "")
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(theme.background)
+        .navigationTitle("Activity")
+        .navigationDestination(item: $opened) { TitlePage(ref: $0) }
+        .refreshable { await social.loadActivity() }
+        .overlay {
+            if social.received == nil && social.activityFailed {
+                ContentUnavailableView("Couldn't load", systemImage: "wifi.slash", description: Text("Check your connection and pull down to try again."))
+            } else if social.received == nil {
+                ProgressView()
+            } else if social.activity.isEmpty {
+                ContentUnavailableView("Nothing yet", systemImage: "heart", description: Text("When people like your posts or follow you, you'll see it here."))
+            }
+        }
+        .task {
+            await social.loadActivity()
+            await social.load(Set(social.activity.map(\.uid)))
+        }
+        .onAppear { social.seeActivity() }
     }
 }
 

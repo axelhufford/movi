@@ -50,9 +50,11 @@ export async function commit(uid, ...writes) {
 export const where = (field, op, v) => ({ fieldFilter: { field: { fieldPath: field }, op, value: value(v) } });
 
 // The number of documents, or false if refused.
-export async function query(uid, collection, filters, { order, limit = 50 } = {}) {
-  const r = await call(uid, "POST", `${root}:runQuery`, { structuredQuery: {
-    from: [{ collectionId: collection }],
+// `under` asks within one document's collection ("activity/p1"); `everywhere` asks
+// every collection of that name (a collection group).
+export async function query(uid, collection, filters, { order, limit = 50, under, everywhere = false } = {}) {
+  const r = await call(uid, "POST", `${root}${under ? "/" + under : ""}:runQuery`, { structuredQuery: {
+    from: [{ collectionId: collection, ...(everywhere ? { allDescendants: true } : {}) }],
     ...(filters.length ? { where: { compositeFilter: { op: "AND", filters } } } : {}),
     ...(order ? { orderBy: [{ field: { fieldPath: order }, direction: "DESCENDING" }] } : {}),
     limit,

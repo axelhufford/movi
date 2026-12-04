@@ -910,6 +910,15 @@
     .activity-text strong { color: var(--text); font-weight: 600; }
     .activity-poster { width: 24px; height: 36px; border-radius: 3px; object-fit: cover; flex-shrink: 0; }
     .activity-time { font-size: 0.65rem; color: var(--text-muted); opacity: 0.7; flex-shrink: 0; white-space: nowrap; }
+    .like-group { display: flex; align-items: center; flex-shrink: 0; }
+    .like-btn, .like-count { background: none; border: 0; color: var(--text-muted); cursor: pointer; font: inherit; border-radius: 8px; }
+    .like-btn { font-size: 1.15rem; line-height: 1; min-width: 36px; min-height: 36px; padding: 0; }
+    .like-btn.liked { color: var(--accent); }
+    .like-count { font-size: 0.75rem; min-height: 36px; padding: 0 6px 0 0; }
+    .like-btn:hover, .like-count:hover { color: var(--accent); }
+    .like-btn:focus-visible, .like-count:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .activity-item.unseen { background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 10px; padding-left: 8px; padding-right: 8px; }
+    .tab-count { display: inline-block; margin-left: 6px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 0.7rem; line-height: 18px; text-align: center; }
     .activity-more { background: none; border: none; color: var(--accent); font-size: 0.78rem; cursor: pointer; padding: 8px 0 0; font-weight: 500; }
     .activity-more:hover { text-decoration: underline; }
     .genre-pills { display: flex; gap: 6px; overflow-x: auto; padding: 0 0 12px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
@@ -1700,6 +1709,6 @@
   <script src="/nyt-lists.js?v=f06f95b2d8"></script>
   <script src="/firebase-config.js?v=265ac4fcf9"></script>
 
-  <script src="/app.js?v=4f5d9b2026"></script>
+  <script src="/app.js?v=19467961d8"></script>
 </body>
 </html>

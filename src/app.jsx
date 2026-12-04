@@ -21,12 +21,26 @@
       && FIREBASE_CONFIG.apiKey
       && FIREBASE_CONFIG.apiKey !== "YOUR_API_KEY_HERE";
 
+    // For trying things out: on this computer only, ?practice uses the local practice
+    // server (npm run practice) instead of the real accounts, until the tab closes.
+    const PRACTICE = (() => {
+      if (!["localhost", "127.0.0.1"].includes(location.hostname)) return false;
+      try {
+        if (new URLSearchParams(location.search).has("practice")) sessionStorage.setItem("movi-practice", "1");
+        return sessionStorage.getItem("movi-practice") === "1";
+      } catch { return false; }
+    })();
+
     let db = null;
     let auth = null;
     if (FIREBASE_READY) {
-      firebase.initializeApp(FIREBASE_CONFIG);
+      firebase.initializeApp(PRACTICE ? { ...FIREBASE_CONFIG, projectId: "demo-movi" } : FIREBASE_CONFIG);
       auth = firebase.auth();
       db = firebase.firestore();
+      if (PRACTICE) {
+        auth.useEmulator("http://127.0.0.1:9099");
+        db.useEmulator("127.0.0.1", 8085);
+      }
     }
 
     const ADMIN_UID = "lF7taXh4NETa3h2UPZI6SGnWWcj2";
@@ -777,7 +791,8 @@
 
     const cloud = db && createCloud({
       db, firebase,
-      documents: `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents`,
+      documents: PRACTICE ? "http://127.0.0.1:8085/v1/projects/demo-movi/databases/(default)/documents"
+        : `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents`,
       token: async uid => {
         const user = auth.currentUser;
         if (!user || user.uid !== uid) throw new Error("Signed out");
@@ -3086,7 +3101,7 @@
         if (account.card === null) setPickUsername("Pick a username so people know who's following them.");
         return true;
       };
-      const ctx = { social, uid: account.uid, connections, act, needUsername, onSignIn: () => { handleGoHome(); setAuthMode("signin"); }, onViewProfile: handleViewProfile };
+      const ctx = { social, uid: account.uid, connections, act, needUsername, toast: showToast, onSignIn: () => { handleGoHome(); setAuthMode("signin"); }, onViewProfile: handleViewProfile };
 
       useEffect(() => {
         if (!seenKey) return;

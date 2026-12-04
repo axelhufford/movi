@@ -82,6 +82,33 @@ private final class FakeCloud: SocialBackend {
         return cards.values.filter { !$0.isPrivate }.sorted { $0.uid < $1.uid }
     }
     func matchPosts(of uid: String, isPrivate: Bool) async throws { try send("posts \(isPrivate ? "followers" : "public")") }
+
+    /// Likes by post, likes on my posts, and whose likes were cleared on blocking.
+    var likesOn: [String: [Like]] = [:]
+    var received: [ReceivedLike] = []
+    var cleared: [String] = []
+    var likeAsks = 0
+    func likes(on post: String) async throws -> [Like] {
+        likeAsks += 1
+        if isDown { throw URLError(.notConnectedToInternet) }
+        return likesOn[post] ?? []
+    }
+    func like(_ me: String, _ post: Post) async throws {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        likesOn[post.id, default: []].append(Like(liker: me, at: .now))
+    }
+    func unlike(_ me: String, _ post: String) async throws {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        likesOn[post]?.removeAll { $0.liker == me }
+    }
+    func likesOnMine(_ me: String, limit: Int) async throws -> [ReceivedLike] {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        return received
+    }
+    func clearLikes(between me: String, and uid: String) async throws {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        cleared.append(uid)
+    }
 }
 
 @MainActor
@@ -421,6 +448,69 @@ struct SocialTests {
         #expect(store.library.isPrivate)
         store.setPrivate(false)
         #expect(store.library == before)
+    }
+
+    // MARK: Likes
+
+    @Test func aLikeShowsAtOnceAndCanBeTakenBack() async {
+        let social = await signedIn(following: ["ann": true])
+        let theirs = post("a", by: "ann", 3), mine = post("m", by: "me", 2)
+        await social.loadLikes("a")
+        #expect(social.likers(of: "a").isEmpty)
+        #expect(await social.toggleLike(theirs) == nil)
+        #expect(social.isLiked("a") && social.likers(of: "a") == ["me"])
+        #expect(cloud.likesOn["a"]?.map(\.liker) == ["me"])
+        #expect(await social.toggleLike(theirs) == nil)
+        #expect(!social.isLiked("a") && cloud.likesOn["a"]?.isEmpty == true)
+        // Put back when it doesn't go through.
+        cloud.isDown = true
+        #expect(await social.toggleLike(theirs)?.hasPrefix("Couldn't like that") == true)
+        #expect(!social.isLiked("a"))
+        cloud.isDown = false
+        // Nobody likes their own.
+        #expect(await social.toggleLike(mine) == nil)
+        #expect(cloud.likesOn["m"] == nil)
+    }
+
+    @Test func likesAreAskedForOnceAndBlockedPeopleDontShow() async {
+        let social = await signedIn(following: ["ann": true])
+        let at = { (n: Double) in Date(timeIntervalSince1970: n) }
+        cloud.likesOn["a"] = [Like(liker: "cat", at: at(1)), Like(liker: "pat", at: at(2))]
+        await social.loadLikes("a")
+        await social.loadLikes("a")
+        #expect(cloud.likeAsks == 1)
+        #expect(social.likers(of: "a") == ["pat", "cat"])
+        cloud.watching["me"]?(connected(["ann": true], blocked: ["cat"]))
+        #expect(social.likers(of: "a") == ["pat"])
+        cloud.likesOn["a"]?.append(Like(liker: "ann", at: at(3)))
+        await social.reloadLikes()
+        #expect(cloud.likeAsks == 2)
+        #expect(social.likers(of: "a") == ["ann", "pat"])
+    }
+
+    @Test func activityShowsLikesAndFollowersAndWhatsNew() async {
+        let later = Date.now.addingTimeInterval(60)
+        cloud.received = [ReceivedLike(liker: "ann", post: post("m", by: "me", 2), at: later), ReceivedLike(liker: "pat", post: post("m", by: "me", 2), at: .distantPast)]
+        let social = await signedIn(following: ["ann": true])
+        cloud.watching["me"]?(connected(["ann": true], followers: ["cat": later.addingTimeInterval(-30)]))
+        await settle()
+        #expect(social.activity.map(\.uid) == ["ann", "cat", "pat"])
+        #expect(social.activity.map(\.kind) == [.like, .follow, .like])
+        #expect(social.likedPosts["m"] != nil)
+        // One new like, one new follower.
+        #expect(social.activityBadge == 2)
+        #expect(social.badge == 2)
+        social.seeActivity()
+        #expect(social.activityBadge == 0)
+        #expect(social.activityShownSince < later)
+        // The follower is still new on the Feed until seen there.
+        #expect(social.badge == 1)
+        // Blocking takes their likes away, here and in the cloud.
+        _ = await social.block(person("ann"))
+        #expect(cloud.cleared == ["ann"])
+        #expect(social.activity.map(\.uid) == ["cat", "pat"])
+        social.signOut()
+        #expect(social.received == nil && social.likes.isEmpty)
     }
 
     // MARK: Blocking, reporting and suggestions

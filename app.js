@@ -1023,6 +1023,17 @@
       if (connections.following.has(uid) || connections.requested.has(uid)) batch.delete(follows.doc(me + "_" + uid));
       if (connections.followers.has(uid) || connections.requests.has(uid)) batch.delete(follows.doc(uid + "_" + me));
       await batch.commit();
+      try {
+        const group = db2.collectionGroup("likes");
+        const found = await Promise.all([group.where("owner", "==", me).where("liker", "==", uid).get(), group.where("liker", "==", me).where("owner", "==", uid).get()]);
+        for (const part of chunks(found.flatMap((s) => s.docs), 400)) {
+          const clear = db2.batch();
+          part.forEach((d) => clear.delete(d.ref));
+          await clear.commit();
+        }
+      } catch (e) {
+        console.error("Couldn't clear likes after blocking:", e);
+      }
     }
     const unblock = (me, uid) => blocks.doc(me + "_" + uid).delete();
     const report = (me, uid, reason, details) => db2.collection("reports").add({ reporter: me, reported: uid, reason, details: (details || "").slice(0, 500), createdAt: now() });
@@ -1054,6 +1065,29 @@
       const time = (e) => e.timestamp && e.timestamp.toMillis ? e.timestamp.toMillis() : 0;
       const byId = new Map([...open, ...shut].flat().map((e) => [e._id, e]));
       return [...byId.values()].sort((a, b) => time(b) - time(a)).slice(0, limit);
+    }
+    const likesOn = (id) => activity.doc(id).collection("likes");
+    const likedAt = (d) => {
+      const t = d.data({ serverTimestamps: "estimate" }).createdAt;
+      return t && t.toMillis ? t.toMillis() : 0;
+    };
+    async function likes(postIds) {
+      return new Map(await Promise.all(postIds.map((id) => likesOn(id).get().then(
+        (s) => [id, s.docs.map((d) => ({ liker: d.id, at: likedAt(d) }))],
+        (e) => {
+          console.error("Likes couldn't load:", e);
+          return [id, []];
+        }
+      ))));
+    }
+    const like = (me, post) => likesOn(post._id).doc(me).set({ liker: me, owner: post.uid, createdAt: now() });
+    const unlike = (me, post) => likesOn(post._id).doc(me).delete();
+    async function likesOnMine(me, limit = 50) {
+      const snap = await db2.collectionGroup("likes").where("owner", "==", me).orderBy("createdAt", "desc").limit(limit).get();
+      const postOf = (d) => d.ref.parent.parent.id;
+      const ids = [...new Set(snap.docs.map(postOf))];
+      const posts = new Map(await Promise.all(ids.map((id) => activity.doc(id).get().then((s) => [id, s.exists ? { ...s.data(), _id: id } : null], () => [id, null]))));
+      return snap.docs.map((d) => ({ liker: d.data().liker, post: posts.get(postOf(d)), at: likedAt(d) })).filter((l) => l.post);
     }
     async function matchPostsToPrivacy(uid, isPrivate) {
       const wrong = isPrivate ? "public" : "followers";
@@ -1136,6 +1170,10 @@
       report,
       people,
       feed,
+      likes,
+      like,
+      unlike,
+      likesOnMine,
       matchPostsToPrivacy,
       search,
       suggestFriends,
@@ -1895,6 +1933,9 @@
       },
       async sweep() {
         const mine = [
+          // Likes it gave, and likes on its posts (found even once the posts are gone).
+          db2.collectionGroup("likes").where("liker", "==", uid),
+          db2.collectionGroup("likes").where("owner", "==", uid),
           db2.collection("activity").where("uid", "==", uid),
           db2.collection("follows").where("follower", "==", uid),
           db2.collection("follows").where("followee", "==", uid),
@@ -2123,6 +2164,31 @@
     });
     return best.m;
   }
+
+  // src/core/likes.mjs
+  var ending = (n) => n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th";
+  function likedWhat(post) {
+    if (!post) return "your post";
+    const tv = !!post.isTV;
+    if (post.type === "ranked" && post.movie && post.movie.title && Number.isInteger(post.rank)) return `your #${post.rank} ranking of ${post.movie.title}`;
+    if (post.type === "top10") return `your top 10 ${tv ? "TV shows" : "movies"}`;
+    if (post.type === "milestone" && Number.isInteger(post.count)) return `your ${post.count}${ending(post.count)} ${tv ? "TV show" : "movie"}`;
+    if (post.type === "joined") return "your post about joining Movirank";
+    return "your post";
+  }
+  function visibleLikers(likes, blocked = /* @__PURE__ */ new Set()) {
+    return [...likes].filter((l) => !blocked.has(l.liker)).sort((a, b) => b.at - a.at || (a.liker < b.liker ? -1 : 1)).map((l) => l.liker);
+  }
+  function activityItems(likes, followers, me, blocked = /* @__PURE__ */ new Set(), limit = 50) {
+    const keep = (uid) => uid !== me && !blocked.has(uid);
+    const items = [
+      ...likes.filter((l) => keep(l.liker)).map((l) => ({ kind: "like", uid: l.liker, post: l.post, at: l.at })),
+      ...[...followers].filter(([uid, at]) => keep(uid) && at > 0).map(([uid, at]) => ({ kind: "follow", uid, at }))
+    ];
+    const order = { like: 0, follow: 1 };
+    return items.sort((a, b) => b.at - a.at || order[a.kind] - order[b.kind] || (a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0)).slice(0, limit);
+  }
+  var unseen = (items, since) => items.filter((i) => i.at > since).length;
 
   // src/social-ui.jsx
   var { useState, useEffect, useRef, useMemo, useCallback } = React;
@@ -2494,7 +2560,7 @@
         setBusy(false);
       }
     }
-    return /* @__PURE__ */ React.createElement(Modal, { title: "Delete your account?", onClose: busy ? null : onClose, closeLabel: "Cancel" }, /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("b", null, "This can't be undone."), " It removes your ", counts.ranked, " ranked ", counts.ranked === 1 ? "title" : "titles", ", your watchlists, backups, posts, followers and who you follow", username ? /* @__PURE__ */ React.createElement(React.Fragment, null, ", and frees ", /* @__PURE__ */ React.createElement("b", null, "@", username)) : null, ". They go from this device too."), /* @__PURE__ */ React.createElement("p", null, "Copies on your other devices stay there until you clear them, but can't be uploaded again."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary social-wide", onClick: onSaveCopy, disabled: busy }, "Save a copy of my rankings first"), /* @__PURE__ */ React.createElement("form", { onSubmit: go }, /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Type ", /* @__PURE__ */ React.createElement("b", null, deletionPhrase(username)), " to confirm"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", value: typed, onChange: (e) => setTyped(e.target.value), autoCapitalize: "none", autoCorrect: "off", autoComplete: "off", spellCheck: false, disabled: busy })), hasPassword ? /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Your password"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "password", autoComplete: "current-password", value: password, onChange: (e) => setPassword(e.target.value), disabled: busy })) : /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("small", null, "You'll be asked to sign in with ", proof === "apple" ? "Apple" : "Google", " once more.")), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "import-btn social-wide social-delete", disabled: !ready || busy }, busy ? "Deleting\u2026" : "Delete my account")));
+    return /* @__PURE__ */ React.createElement(Modal, { title: "Delete your account?", onClose: busy ? null : onClose, closeLabel: "Cancel" }, /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("b", null, "This can't be undone."), " It removes your ", counts.ranked, " ranked ", counts.ranked === 1 ? "title" : "titles", ", your watchlists, backups, posts, likes, followers and who you follow", username ? /* @__PURE__ */ React.createElement(React.Fragment, null, ", and frees ", /* @__PURE__ */ React.createElement("b", null, "@", username)) : null, ". They go from this device too."), /* @__PURE__ */ React.createElement("p", null, "Copies on your other devices stay there until you clear them, but can't be uploaded again."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-secondary social-wide", onClick: onSaveCopy, disabled: busy }, "Save a copy of my rankings first"), /* @__PURE__ */ React.createElement("form", { onSubmit: go }, /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Type ", /* @__PURE__ */ React.createElement("b", null, deletionPhrase(username)), " to confirm"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", value: typed, onChange: (e) => setTyped(e.target.value), autoCapitalize: "none", autoCorrect: "off", autoComplete: "off", spellCheck: false, disabled: busy })), hasPassword ? /* @__PURE__ */ React.createElement("label", { className: "social-field" }, /* @__PURE__ */ React.createElement("span", null, "Your password"), /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "password", autoComplete: "current-password", value: password, onChange: (e) => setPassword(e.target.value), disabled: busy })) : /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("small", null, "You'll be asked to sign in with ", proof === "apple" ? "Apple" : "Google", " once more.")), error && /* @__PURE__ */ React.createElement("div", { className: "auth-error", role: "alert" }, error), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "import-btn social-wide social-delete", disabled: !ready || busy }, busy ? "Deleting\u2026" : "Delete my account")));
   }
   var REASONS = [["name", "Their name or username"], ["photo", "Their photo"], ["titles", "Titles they added"], ["harassment", "Harassment"], ["other", "Something else"]];
   function ReportModal({ person, ctx, onClose, onToast }) {
@@ -2551,11 +2617,28 @@
       setReporting(true);
     } }, "Report")), open && /* @__PURE__ */ React.createElement(PeopleModal, { title: open === "followers" ? "Followers" : "Following", uids: lists[open], ctx, onClose: () => setOpen(null) }), reporting && /* @__PURE__ */ React.createElement(ReportModal, { person, ctx, onClose: () => setReporting(false), onToast }));
   }
-  function FeedPost({ ev, person, ctx, onMovieClick, timeAgo: timeAgo2 }) {
+  function Likes({ ev, likers, ctx, onToggle, onShow }) {
+    const mine = ev.uid === ctx.uid;
+    const liked = likers.includes(ctx.uid);
+    const n = likers.length;
+    const who = ev.displayName || "this";
+    return /* @__PURE__ */ React.createElement("div", { className: "like-group", onClick: (e) => e.stopPropagation() }, !mine && /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        className: "like-btn" + (liked ? " liked" : ""),
+        "aria-pressed": liked,
+        "aria-label": liked ? "Unlike" : "Like",
+        title: liked ? "Unlike" : "Like",
+        onClick: () => onToggle(ev, liked)
+      },
+      liked ? "\u2665" : "\u2661"
+    ), n > 0 && /* @__PURE__ */ React.createElement("button", { className: "like-count", "aria-label": `${n} ${n === 1 ? "like" : "likes"}. See who liked it.`, onClick: () => onShow(ev) }, mine && "\u2665 ", n));
+  }
+  function FeedPost({ ev, person, ctx, onMovieClick, timeAgo: timeAgo2, likes }) {
     const label = ev.isTV ? "TV show" : "movie";
     const name = /* @__PURE__ */ React.createElement("strong", null, person ? person.displayName : ev.displayName);
-    const ending = (n) => n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th";
-    const text = ev.type === "ranked" && ev.movie ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " ranked ", /* @__PURE__ */ React.createElement("strong", null, ev.movie.title), " at #", ev.rank, ev.isTV ? " (TV)" : "") : ev.type === "top10" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, "\u2019s top 10 ", ev.isTV ? "TV shows" : "movies", " changed") : ev.type === "milestone" ? /* @__PURE__ */ React.createElement(React.Fragment, null, "\u{1F389} ", name, " ranked their ", ev.count, ending(ev.count), " ", label, "!") : ev.type === "joined" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " joined Movirank!") : null;
+    const ending2 = (n) => n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th";
+    const text = ev.type === "ranked" && ev.movie ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " ranked ", /* @__PURE__ */ React.createElement("strong", null, ev.movie.title), " at #", ev.rank, ev.isTV ? " (TV)" : "") : ev.type === "top10" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, "\u2019s top 10 ", ev.isTV ? "TV shows" : "movies", " changed") : ev.type === "milestone" ? /* @__PURE__ */ React.createElement(React.Fragment, null, "\u{1F389} ", name, " ranked their ", ev.count, ending2(ev.count), " ", label, "!") : ev.type === "joined" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " joined Movirank!") : null;
     if (!text) return null;
     const open = ev.type === "ranked" && ev.movie ? () => onMovieClick(ev.movie, !!ev.isTV) : () => ctx.onViewProfile(ev.uid);
     return /* @__PURE__ */ React.createElement("div", { className: "activity-item clickable", role: "button", tabIndex: 0, onClick: open, onKeyDown: (e) => {
@@ -2563,7 +2646,7 @@
     } }, /* @__PURE__ */ React.createElement("button", { className: "feed-avatar", "aria-label": `See ${person ? person.displayName : ev.displayName}'s profile`, onClick: (e) => {
       e.stopPropagation();
       ctx.onViewProfile(ev.uid);
-    } }, /* @__PURE__ */ React.createElement(Avatar, { person: person || ev, size: 34 })), /* @__PURE__ */ React.createElement("div", { className: "activity-text" }, text), ev.type === "ranked" && ev.movie && ev.movie.poster && /* @__PURE__ */ React.createElement("img", { src: "https://image.tmdb.org/t/p/w92" + ev.movie.poster, alt: "", className: "activity-poster" }), /* @__PURE__ */ React.createElement("div", { className: "activity-time" }, timeAgo2(ev.timestamp)));
+    } }, /* @__PURE__ */ React.createElement(Avatar, { person: person || ev, size: 34 })), /* @__PURE__ */ React.createElement("div", { className: "activity-text" }, text), ev.type === "ranked" && ev.movie && ev.movie.poster && /* @__PURE__ */ React.createElement("img", { src: "https://image.tmdb.org/t/p/w92" + ev.movie.poster, alt: "", className: "activity-poster" }), /* @__PURE__ */ React.createElement("div", { className: "activity-time" }, timeAgo2(ev.timestamp)), likes && /* @__PURE__ */ React.createElement(Likes, { ev: { ...ev, displayName: person ? person.displayName : ev.displayName }, ctx, ...likes }));
   }
   function Feed({ ctx, onMovieClick, timeAgo: timeAgo2, onFind, onLoaded }) {
     const { social: social2, uid, connections } = ctx;
@@ -2572,6 +2655,8 @@
     const [posts, setPosts] = useState(null);
     const [people, setPeople] = useState(/* @__PURE__ */ new Map());
     const [shown, setShown] = useState(20);
+    const [likes, setLikes] = useState(/* @__PURE__ */ new Map());
+    const [showing, setShowing] = useState(null);
     useEffect(() => {
       if (!connections.ready) return;
       let on = true;
@@ -2591,9 +2676,105 @@
         on = false;
       };
     }, [key, connections.ready]);
+    useEffect(() => {
+      if (!posts) return;
+      const want = posts.slice(0, shown).map((p) => p._id).filter((id) => !likes.has(id));
+      if (!want.length) return;
+      let on = true;
+      social2.likes(want).then((got) => {
+        if (on) setLikes((m) => new Map([...m, ...got]));
+      });
+      return () => {
+        on = false;
+      };
+    }, [posts, shown]);
+    async function toggle(ev, liked) {
+      if (ctx.needUsername()) return;
+      const before = likes.get(ev._id) || [];
+      const after = liked ? before.filter((l) => l.liker !== uid) : [...before, { liker: uid, at: Date.now() }];
+      setLikes((m) => new Map(m).set(ev._id, after));
+      try {
+        await (liked ? social2.unlike(uid, ev) : social2.like(uid, ev));
+      } catch (e) {
+        console.error(e);
+        setLikes((m) => new Map(m).set(ev._id, before));
+        ctx.toast(liked ? "Couldn't take the like back. Try again." : "Couldn't like that. Check your connection and try again.");
+      }
+    }
     if (!posts) return /* @__PURE__ */ React.createElement(Loading, null);
     const others = posts.filter((p) => p.uid !== uid);
-    return /* @__PURE__ */ React.createElement(React.Fragment, null, connections.following.size === 0 && /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Your feed shows what people you follow are ranking."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: onFind }, "Find people")), connections.following.size > 0 && others.length === 0 && /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Nothing yet from the people you follow.")), /* @__PURE__ */ React.createElement("div", { className: "activity-feed" }, posts.slice(0, shown).map((ev) => /* @__PURE__ */ React.createElement(FeedPost, { key: ev._id, ev, person: people.get(ev.uid), ctx, onMovieClick, timeAgo: timeAgo2 })), posts.length > shown && /* @__PURE__ */ React.createElement("button", { className: "activity-more", onClick: () => setShown((s) => s + 20) }, "Show more")));
+    const likersOf = (ev) => visibleLikers(likes.get(ev._id) || [], connections.blocked);
+    return /* @__PURE__ */ React.createElement(React.Fragment, null, connections.following.size === 0 && /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Your feed shows what people you follow are ranking."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: onFind }, "Find people")), connections.following.size > 0 && others.length === 0 && /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Nothing yet from the people you follow.")), /* @__PURE__ */ React.createElement("div", { className: "activity-feed" }, posts.slice(0, shown).map((ev) => /* @__PURE__ */ React.createElement(
+      FeedPost,
+      {
+        key: ev._id,
+        ev,
+        person: people.get(ev.uid),
+        ctx,
+        onMovieClick,
+        timeAgo: timeAgo2,
+        likes: likes.has(ev._id) ? { likers: likersOf(ev), onToggle: toggle, onShow: setShowing } : null
+      }
+    )), posts.length > shown && /* @__PURE__ */ React.createElement("button", { className: "activity-more", onClick: () => setShown((s) => s + 20) }, "Show more")), showing && /* @__PURE__ */ React.createElement(PeopleModal, { title: "Liked by", uids: likersOf(showing), ctx, onClose: () => setShowing(null) }));
+  }
+  function useActivity(ctx, active) {
+    const [likes, setLikes] = useState(null);
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+      if (!ctx.uid) return;
+      let on = true;
+      ctx.social.likesOnMine(ctx.uid).then((l) => {
+        if (on) {
+          setLikes(l);
+          setFailed(false);
+        }
+      }, (e) => {
+        console.error("Activity couldn't load:", e);
+        if (on) setFailed(true);
+      });
+      return () => {
+        on = false;
+      };
+    }, [ctx.uid, active]);
+    const items = useMemo(
+      () => activityItems(likes || [], ctx.connections.followers, ctx.uid, ctx.connections.blocked),
+      [likes, ctx.connections.followers, ctx.connections.blocked, ctx.uid]
+    );
+    return { items, ready: likes !== null && ctx.connections.ready, failed };
+  }
+  function Activity({ ctx, activity, since, onMovieClick, timeAgo: timeAgo2 }) {
+    const people = usePeople(ctx, activity.ready ? [...new Set(activity.items.map((i) => i.uid))] : null);
+    if (activity.failed && !activity.ready) return /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Activity couldn't load. Check your connection and try again."));
+    if (!activity.ready || !people) return /* @__PURE__ */ React.createElement(Loading, null);
+    const named = new Map(people.map((p) => [p.uid, p]));
+    const items = activity.items.filter((i) => named.has(i.uid));
+    if (!items.length) return /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "When people like your posts or follow you, you'll see it here."));
+    return /* @__PURE__ */ React.createElement("div", { className: "activity-feed" }, items.map((i) => {
+      const person = named.get(i.uid);
+      const post = i.post;
+      const open = i.kind === "like" && post.type === "ranked" && post.movie ? () => onMovieClick(post.movie, !!post.isTV) : () => ctx.onViewProfile(i.uid);
+      return /* @__PURE__ */ React.createElement(
+        "div",
+        {
+          key: i.kind + i.uid + (post ? post._id : ""),
+          className: "activity-item clickable" + (i.at > since ? " unseen" : ""),
+          role: "button",
+          tabIndex: 0,
+          onClick: open,
+          onKeyDown: (e) => {
+            if (e.key === "Enter" && e.target === e.currentTarget) open();
+          }
+        },
+        /* @__PURE__ */ React.createElement("button", { className: "feed-avatar", "aria-label": `See ${person.displayName}'s profile`, onClick: (e) => {
+          e.stopPropagation();
+          ctx.onViewProfile(i.uid);
+        } }, /* @__PURE__ */ React.createElement(Avatar, { person, size: 34 })),
+        /* @__PURE__ */ React.createElement("div", { className: "activity-text" }, i.kind === "like" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, person.displayName), " liked ", likedWhat(post)) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, person.displayName), " started following you")),
+        i.kind === "like" && post.type === "ranked" && post.movie && post.movie.poster && /* @__PURE__ */ React.createElement("img", { src: "https://image.tmdb.org/t/p/w92" + post.movie.poster, alt: "", className: "activity-poster" }),
+        i.kind === "follow" && /* @__PURE__ */ React.createElement(FollowButton, { person, ctx, small: true }),
+        /* @__PURE__ */ React.createElement("div", { className: "activity-time" }, timeAgo2(i.at))
+      );
+    }));
   }
   function Requests({ ctx }) {
     const uids = [...ctx.connections.requests.keys()];
@@ -2777,6 +2958,24 @@
     const [view, setView] = useState("feed");
     const [feedLoaded, setFeedLoaded] = useState(false);
     const suggestions = useSuggestions(ctx, library, feedLoaded || view !== "feed");
+    const activity = useActivity(ctx, view === "activity");
+    const activityKey = ctx.uid ? "movi-activity-seen-" + ctx.uid : null;
+    const [activitySeen, setActivitySeen] = useState({ at: Infinity, before: Infinity });
+    useEffect(() => {
+      let at = 0;
+      try {
+        at = Number(activityKey && localStorage.getItem(activityKey)) || 0;
+      } catch {
+      }
+      if (!at) {
+        at = Date.now();
+        try {
+          localStorage.setItem(activityKey, String(at));
+        } catch {
+        }
+      }
+      setActivitySeen({ at, before: at });
+    }, [activityKey]);
     const hiddenKey = ctx.uid ? "movi-hidden-suggestions-" + ctx.uid : null;
     const [hidden, setHidden] = useState(() => /* @__PURE__ */ new Set());
     useEffect(() => {
@@ -2800,14 +2999,23 @@
     const open = (id) => {
       setView(id);
       if (id === "followers") onSeeFollowers();
+      if (id === "activity") {
+        const now = Date.now();
+        try {
+          localStorage.setItem(activityKey, String(now));
+        } catch {
+        }
+        setActivitySeen((s) => ({ at: now, before: s.at }));
+      }
     };
     if (!user) return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Sign in to follow friends and see what they're ranking."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: onSignIn }, "Sign in")));
     if (account.failed) return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Your feed couldn't load. Check your connection and reload the page.")));
     if (account.card === void 0) return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement(Loading, null));
     if (account.card === null) return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement(Empty, null, /* @__PURE__ */ React.createElement("p", null, "Pick a username to follow friends and be found."), /* @__PURE__ */ React.createElement("button", { className: "import-btn import-btn-primary", onClick: onPickUsername }, "Pick a username")));
     const n = ctx.connections;
-    const tabs = [["feed", "Feed"], ["following", `Following${n.ready ? ` (${n.following.size})` : ""}`], ["followers", `Followers${n.ready ? ` (${n.followers.size})` : ""}`], ["find", "Find people"]];
-    return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement("div", { className: "profile-subtabs", role: "tablist" }, tabs.map(([id, label]) => /* @__PURE__ */ React.createElement("button", { key: id, role: "tab", "aria-selected": view === id, className: "profile-subtab" + (view === id ? " active" : ""), onClick: () => open(id) }, label))), view === "feed" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Requests, { ctx }), /* @__PURE__ */ React.createElement(NewFollowers, { ctx, since: seenAt, dismissed, onDismiss: onDismissFollower }), /* @__PURE__ */ React.createElement(SuggestedForYou, { ctx, suggestions, shows: inFeed, onHide: hide, onSeeAll: () => setView("find") }), /* @__PURE__ */ React.createElement(Feed, { ctx, onMovieClick, timeAgo: tools.timeAgo, onFind: () => setView("find"), onLoaded: () => setFeedLoaded(true) })), view === "following" && /* @__PURE__ */ React.createElement(Following, { ctx, myMovies: library.movies, myTv: library.tvShows, me: account.card, tools, onFind: () => setView("find") }), view === "followers" && /* @__PURE__ */ React.createElement(Followers, { ctx, onFind: () => setView("find") }), view === "find" && /* @__PURE__ */ React.createElement(FindPeople, { ctx, suggestions, shows, onInvite }), adminPanel);
+    const fresh = activity.ready && view !== "activity" ? unseen(activity.items, activitySeen.at) : 0;
+    const tabs = [["feed", "Feed"], ["activity", /* @__PURE__ */ React.createElement(React.Fragment, null, "Activity", fresh > 0 && /* @__PURE__ */ React.createElement("span", { className: "tab-count", "aria-label": `, ${fresh} new` }, fresh))], ["following", `Following${n.ready ? ` (${n.following.size})` : ""}`], ["followers", `Followers${n.ready ? ` (${n.followers.size})` : ""}`], ["find", "Find people"]];
+    return /* @__PURE__ */ React.createElement("div", { className: "community-section" }, /* @__PURE__ */ React.createElement("div", { className: "profile-subtabs", role: "tablist" }, tabs.map(([id, label]) => /* @__PURE__ */ React.createElement("button", { key: id, role: "tab", "aria-selected": view === id, className: "profile-subtab" + (view === id ? " active" : ""), onClick: () => open(id) }, label))), view === "feed" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Requests, { ctx }), /* @__PURE__ */ React.createElement(NewFollowers, { ctx, since: seenAt, dismissed, onDismiss: onDismissFollower }), /* @__PURE__ */ React.createElement(SuggestedForYou, { ctx, suggestions, shows: inFeed, onHide: hide, onSeeAll: () => setView("find") }), /* @__PURE__ */ React.createElement(Feed, { ctx, onMovieClick, timeAgo: tools.timeAgo, onFind: () => setView("find"), onLoaded: () => setFeedLoaded(true) })), view === "activity" && /* @__PURE__ */ React.createElement(Activity, { ctx, activity, since: activitySeen.before, onMovieClick, timeAgo: tools.timeAgo }), view === "following" && /* @__PURE__ */ React.createElement(Following, { ctx, myMovies: library.movies, myTv: library.tvShows, me: account.card, tools, onFind: () => setView("find") }), view === "followers" && /* @__PURE__ */ React.createElement(Followers, { ctx, onFind: () => setView("find") }), view === "find" && /* @__PURE__ */ React.createElement(FindPeople, { ctx, suggestions, shows, onInvite }), adminPanel);
   }
   function AdminPanel({ db: db2, ctx, loadProfiles, deleteProfile: deleteProfile2 }) {
     const [open, setOpen] = useState(false);
@@ -2837,12 +3045,25 @@
   // src/app.jsx
   var { useState: useState2, useEffect: useEffect2, useRef: useRef2, useMemo: useMemo2, useCallback: useCallback2 } = React;
   var FIREBASE_READY = typeof FIREBASE_CONFIG !== "undefined" && FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.apiKey !== "YOUR_API_KEY_HERE";
+  var PRACTICE = (() => {
+    if (!["localhost", "127.0.0.1"].includes(location.hostname)) return false;
+    try {
+      if (new URLSearchParams(location.search).has("practice")) sessionStorage.setItem("movi-practice", "1");
+      return sessionStorage.getItem("movi-practice") === "1";
+    } catch {
+      return false;
+    }
+  })();
   var db = null;
   var auth = null;
   if (FIREBASE_READY) {
-    firebase.initializeApp(FIREBASE_CONFIG);
+    firebase.initializeApp(PRACTICE ? { ...FIREBASE_CONFIG, projectId: "demo-movi" } : FIREBASE_CONFIG);
     auth = firebase.auth();
     db = firebase.firestore();
+    if (PRACTICE) {
+      auth.useEmulator("http://127.0.0.1:9099");
+      db.useEmulator("127.0.0.1", 8085);
+    }
   }
   var ADMIN_UID = "lF7taXh4NETa3h2UPZI6SGnWWcj2";
   var APP_STORE_URL = "https://apps.apple.com/app/id6841715070";
@@ -3546,7 +3767,7 @@
   var cloud = db && createCloud({
     db,
     firebase,
-    documents: `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents`,
+    documents: PRACTICE ? "http://127.0.0.1:8085/v1/projects/demo-movi/databases/(default)/documents" : `https://firestore.googleapis.com/v1/projects/${FIREBASE_CONFIG.projectId}/databases/(default)/documents`,
     token: async (uid) => {
       const user = auth.currentUser;
       if (!user || user.uid !== uid) throw new Error("Signed out");
@@ -5376,7 +5597,7 @@
       if (account.card === null) setPickUsername("Pick a username so people know who's following them.");
       return true;
     };
-    const ctx = { social, uid: account.uid, connections, act, needUsername, onSignIn: () => {
+    const ctx = { social, uid: account.uid, connections, act, needUsername, toast: showToast, onSignIn: () => {
       handleGoHome();
       setAuthMode("signin");
     }, onViewProfile: handleViewProfile };
