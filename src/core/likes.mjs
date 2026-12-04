@@ -8,6 +8,7 @@ export function likedWhat(post) {
   if (!post) return "your post";
   const tv = !!post.isTV;
   if (post.type === "ranked" && post.movie && post.movie.title && Number.isInteger(post.rank)) return `your #${post.rank} ranking of ${post.movie.title}`;
+  if (post.type === "review" && post.movie && post.movie.title) return `your review of ${post.movie.title}`;
   if (post.type === "top10") return `your top 10 ${tv ? "TV shows" : "movies"}`;
   if (post.type === "milestone" && Number.isInteger(post.count)) return `your ${post.count}${ending(post.count)} ${tv ? "TV show" : "movie"}`;
   if (post.type === "joined") return "your post about joining Movirank";

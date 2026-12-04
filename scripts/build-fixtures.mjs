@@ -9,6 +9,7 @@ import { createSession, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
 import { activityItems, likedWhat, unseen, visibleLikers } from "../src/core/likes.mjs";
+import { cleanReview, reviewId, reviewLength, reviewProblem, titleReviews } from "../src/core/reviews.mjs";
 import { cardFields, cleanUsername, displayNameProblem, followBack, friendsOfFriends, hasBlockedWord, matchesSearch, nameKeys, newcomers, searchKey, similarFollows, similarTaste, suggestUsernames, usernameProblem } from "../src/core/people.mjs";
 
 const OUT = new URL("../shared/fixtures/", import.meta.url);
@@ -245,6 +246,8 @@ const POSTS = [
   { type: "ranked", movie: { id: 949, title: "Heat" } }, { type: "ranked" }, { type: "top10" }, { type: "top10", isTV: true },
   ...[1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 100, 101, 111, 112].map((count, i) => ({ type: "milestone", count, isTV: i % 2 === 1 })),
   { type: "milestone" }, { type: "joined" }, { type: "something new" },
+  { type: "review", movie: { id: 949, title: "Heat" }, rank: 3, text: "Still great.", spoilers: false },
+  { type: "review", movie: { id: 136315, title: "The Bear" }, rank: null, text: "Yes, chef.", spoilers: true, isTV: true },
 ].map(p => ({ uid: "pat", ...p }));
 POSTS.unshift(null);
 const PEOPLE = ["ann", "bob", "cat", "dan", "eve", "me"];
@@ -260,3 +263,25 @@ for (let n = 0; n < 60; n++) {
   likeCases.push({ blocked, on, likers: visibleLikers(on, new Set(blocked)), likes, followers, limit, items, since: 1020, unseen: unseen(items, 1020) });
 }
 write("likes", [...POSTS.map(post => ({ post, what: likedWhat(post) })), ...likeCases]);
+
+// Reviews: the words as saved, and the order on a title's page.
+const WORDS = [
+  "", "   ", "\n\n", "Great.", "  Great.  ", "Line one\r\nLine two", "One\rTwo", "a\n\n\n\nb", "a  \n  b", "a\t\nb",
+  "\u00a0Heat\u00a0", "\u3000Heat\u2003", "\ufeffHeat", "Heat\u200b", "x".repeat(500), "x".repeat(501), "é".repeat(500),
+  "👍".repeat(500), "👍".repeat(501), "👨‍👩‍👧".repeat(100), "e\u0301".repeat(250), "e\u0301".repeat(251),
+  "  " + "y".repeat(500) + "\n\n\n", "Spoilers:\n\n\n\nHe dies.",
+];
+const reviewCases = WORDS.map(text => ({ text, clean: cleanReview(text), length: reviewLength(text), problem: reviewProblem(text) }));
+const reviewIds = [[ "ann", 949, false ], [ "ann", 1399, true ], [ "bob", "custom_abc", false ]].map(([uid, title, isTV]) => ({ uid, title, isTV, id: reviewId(uid, title, isTV) }));
+const pageCases = [];
+for (let n = 0; n < 40; n++) {
+  const pick = () => PEOPLE[int(PEOPLE.length)];
+  const following = [...new Set(Array.from({ length: int(4) }, pick))];
+  const blocked = [...new Set(Array.from({ length: int(2) }, pick))];
+  const reviews = Array.from({ length: n < 2 ? n : int(10) }, () => {
+    const uid = pick();
+    return { _id: uid + "_review_m" + int(3), uid, at: 1000 + int(5) * 10 };
+  });
+  pageCases.push({ following, blocked, reviews, shown: titleReviews(reviews, "me", new Set(following), new Set(blocked)).map(r => r._id) });
+}
+write("reviews", [...reviewCases, ...reviewIds, ...pageCases]);

@@ -15,8 +15,12 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Opens titles' pages. For the first screen of a navigation stack.
-    func titlePages() -> some View { navigationDestination(for: TitleRef.self) { TitlePage(ref: $0) } }
+    /// Opens titles' pages, and the profiles of people who reviewed them. For the first
+    /// screen of a navigation stack.
+    func titlePages() -> some View {
+        navigationDestination(for: TitleRef.self) { TitlePage(ref: $0) }
+            .navigationDestination(for: Person.ID.self) { ProfileView(uid: $0) }
+    }
 }
 
 /// What a movie or show is, where it stands with you, and what you can do about it.
@@ -49,6 +53,7 @@ struct TitlePage: View {
                 if let index { standing(index, of: ranked.count) }
                 if !isGlance { actions(title, whole: whole, isRanked: index != nil) }
                 description
+                if !isGlance { TitleReviews(title: title, kind: kind, isRanked: index != nil).padding(.top, 8) }
             }
             .padding()
             .frame(maxWidth: .infinity)

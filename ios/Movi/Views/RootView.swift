@@ -73,6 +73,7 @@ struct RootView: View {
             }
         }
         .sheet(item: $ranker.sharing) { ShareCardView(item: $0) }
+        .sheet(item: $ranker.reviewing) { ReviewEditor(title: $0.title, kind: $0.kind, mine: nil, lookUp: true) }
         .onChange(of: webLink, initial: true) {
             guard let webLink else { return }
             self.webLink = nil
@@ -149,7 +150,6 @@ private struct OpenedView: View {
                 }
             }
             .titlePages()
-            .navigationDestination(for: Person.ID.self) { ProfileView(uid: $0) }
             .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } } }
         }
     }
@@ -214,6 +214,7 @@ private struct MainToolbar<Switcher: View>: ViewModifier {
 
 private struct NoticeBar: ViewModifier {
     @Environment(Ranker.self) private var ranker
+    @Environment(Social.self) private var social
 
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom) {
@@ -227,6 +228,15 @@ private struct NoticeBar: ViewModifier {
                         }
                         .padding(.horizontal, 12).padding(.vertical, 6)
                         .background(.white.opacity(0.22), in: .capsule)
+                    }
+                    if let target = ranker.reviewable, social.state == .ready {
+                        Button("Review", systemImage: "text.bubble") {
+                            withAnimation { ranker.notice = nil }
+                            ranker.reviewing = target
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(.white.opacity(0.22), in: .capsule)
+                        .accessibilityLabel("Review \(target.title.title)")
                     }
                 }
                 .font(.subheadline.bold()).foregroundStyle(.white)

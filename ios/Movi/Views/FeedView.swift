@@ -61,7 +61,6 @@ struct FeedView: View {
                 }
             }
             .navigationDestination(for: ActivityPage.self) { _ in ActivityView() }
-            .navigationDestination(for: Person.ID.self) { ProfileView(uid: $0) }
             .navigationDestination(for: FollowList.self) { FollowListView(list: $0) }
             .titlePages()
             .noticeBar()
@@ -178,12 +177,22 @@ private struct PostRow: View {
 
     var body: some View {
         let person = social.people[post.uid], name = person?.displayName ?? post.displayName
+        VStack(alignment: .leading, spacing: 8) {
+            heading(person, name)
+            if case .review(_, let review) = post.event {
+                ReviewWords(review: review, isMine: post.uid == social.uid, theme: theme).padding(.leading, 50)
+            }
+        }
+    }
+
+    private func heading(_ person: Person?, _ name: String) -> some View {
         HStack(spacing: 12) {
             NavigationLink(value: post.uid) {
                 HStack(spacing: 12) {
                     Avatar(name: name, photo: person?.photo ?? post.photo, size: 38)
                     VStack(alignment: .leading, spacing: 2) {
-                        text(name).font(.subheadline)
+                        // Wraps rather than cut short when a review's words sit below.
+                        text(name).font(.subheadline).fixedSize(horizontal: false, vertical: true)
                         Text(timeAgo(post.date)).font(.caption).foregroundStyle(theme.muted)
                     }
                     Spacer(minLength: 0)
@@ -192,7 +201,7 @@ private struct PostRow: View {
             .navigationLinkIndicatorVisibility(.hidden)
             .accessibilityHint("Shows \(name)'s rankings")
             LikeControl(post: post, theme: theme, showLikers: showLikers)
-            if case .ranked(let title, _) = post.event {
+            if let title = post.aboutTitle {
                 // A button rather than a second link: a link in a list row takes over the whole row.
                 Button { open(TitleRef(title: title, kind: post.isTV ? .tv : .movies, isWhole: false)) } label: { Poster(title: title, size: "w154").frame(width: 34) }
                     .buttonStyle(.plain)
@@ -209,6 +218,8 @@ private struct PostRow: View {
         case .milestone(let count): Text("🎉 \(who) ranked their \(ordinal(count)) \(post.isTV ? "TV show" : "movie")!")
         case .topTen: Text("\(who)’s top 10 \(post.isTV ? "TV shows" : "movies") changed")
         case .ranked(let title, let rank): Text("\(who) ranked \(Text(title.title).bold()) at #\(rank)\(post.isTV ? " (TV)" : "")")
+        case .review(let title, let review):
+            Text("\(who) reviewed \(Text(title.title).bold())\(post.isTV ? " (TV)" : "")\(review.rank.map { " · ranked #\($0)" } ?? "")")
         }
     }
 }
@@ -305,7 +316,7 @@ private struct ActivityView: View {
                         }
                     }
                     .navigationLinkIndicatorVisibility(.hidden)
-                    if let post, case .ranked(let title, _) = post.event {
+                    if let title = post?.aboutTitle, let post {
                         Button { opened = TitleRef(title: title, kind: post.isTV ? .tv : .movies, isWhole: false) } label: { Poster(title: title, size: "w154").frame(width: 34) }
                             .buttonStyle(.plain)
                             .accessibilityLabel(title.title)

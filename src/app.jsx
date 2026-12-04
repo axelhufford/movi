@@ -12,7 +12,7 @@
     import { createEraser, rankingsCopy } from "./account.mjs";
     import { deleteAccount, finishDeletion } from "./core/deletion.mjs";
     import { accountProof, joinExisting } from "./core/joining.mjs";
-    import { AddAppleModal, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, FeedTab, InviteModal, ProfileHeader, UsernameModal, profileLink, useSocial } from "./social-ui.jsx";
+    import { AddAppleModal, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, FeedTab, InviteModal, ProfileHeader, TitleReviews, UsernameModal, profileLink, useSocial } from "./social-ui.jsx";
 
     const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -2496,13 +2496,16 @@
     }
 
     // ─── Toast ──────────────────────────────────────────────────
-    function Toast({ message, actionLabel, onAction }) {
+    function Toast({ message, actionLabel, onAction, secondLabel, onSecond }) {
       if (!message) return null;
       return (
         <div className="toast">
           <span>{message}</span>
           {actionLabel && onAction && (
             <button className="toast-action" onClick={onAction}>{actionLabel}</button>
+          )}
+          {secondLabel && onSecond && (
+            <button className="toast-action" onClick={onSecond}>{secondLabel}</button>
           )}
         </div>
       );
@@ -2773,7 +2776,7 @@
     }
 
     // A movie or show's own shareable page.
-    function TitlePage({ id, isTV, rankedList, watchlistIds, onRank, onWatchlist, onRerank, onShareCard, onToast, onHome }) {
+    function TitlePage({ id, isTV, rankedList, watchlistIds, onRank, onWatchlist, onRerank, onShareCard, onToast, onHome, ctx }) {
       var catalogEntry = useMemo(function() {
         return (isTV ? TV_DB : MOVIE_DB).find(function(m) { return m.id === id; }) || null;
       }, [id, isTV]);
@@ -2877,11 +2880,12 @@
               </div>
             </div>
           </article>
+          {ctx && <TitleReviews ctx={ctx} movie={movie} isTV={isTV} myRank={isRanked ? rankIndex + 1 : null} timeAgo={timeAgo} />}
         </main>
       );
     }
 
-    function MovieDetail({ movie, onClose, onRerank, onRemove, rankedList, isTV, onShareCard, onToast }) {
+    function MovieDetail({ movie, onClose, onRerank, onRemove, rankedList, isTV, onShareCard, onToast, ctx, writeReview }) {
       var tmdb = useTmdbDetail(movie ? movie.id : null, isTV);
       var tmdbDetail = tmdb.detail;
       var detailLoading = tmdb.loading;
@@ -2974,6 +2978,12 @@
                 </button>
               </div>
             )}
+            {ctx && (
+              <div className="movie-detail-reviews">
+                <TitleReviews key={(isTV ? "t" : "m") + movie.id} ctx={ctx} movie={movie} isTV={isTV} myRank={isRanked ? rankIndex + 1 : null}
+                  startWriting={writeReview} timeAgo={timeAgo} />
+              </div>
+            )}
           </div>
         </div>
       );
@@ -3032,6 +3042,8 @@
       // Non-null while the share modal is open; same shape as justRanked.
       const [shareCard, setShareCard] = useState(null);
       const [detailMovie, setDetailMovie] = useState(null);
+      // The title whose details open straight to writing a review.
+      const [reviewFor, setReviewFor] = useState(null);
       const [showImport, setShowImport] = useState(false);
       const [showBackups, setShowBackups] = useState(false);
       const [showDelete, setShowDelete] = useState(false);
@@ -3101,7 +3113,10 @@
         if (account.card === null) setPickUsername("Pick a username so people know who's following them.");
         return true;
       };
-      const ctx = { social, uid: account.uid, connections, act, needUsername, toast: showToast, onSignIn: () => { handleGoHome(); setAuthMode("signin"); }, onViewProfile: handleViewProfile };
+      // Who I am on what I post.
+      const identity = () => ({ displayName: (account.card && account.card.displayName) || (user && user.displayName) || "Anonymous", photoURL: (user && user.photoURL) || null });
+      const ctx = { social, uid: account.uid, connections, act, needUsername, toast: showToast, onSignIn: () => { handleGoHome(); setAuthMode("signin"); }, onViewProfile: handleViewProfile,
+        identity, isPrivate };
 
       useEffect(() => {
         if (!seenKey) return;
@@ -3437,6 +3452,14 @@
           above: index > 0 ? list[index - 1] : null,
           below: index < total - 1 ? list[index + 1] : null,
         };
+      }
+
+      // From the toast after ranking: the title's details, ready for a review.
+      function reviewJustRanked(ranked) {
+        if (!ranked || needUsername()) return;
+        setToast(""); setJustRanked(null);
+        handleActivityMovieClick(ranked.movie, !!ranked.isTV);
+        setReviewFor(ranked.movie.id);
       }
 
       function handleActivityMovieClick(evMovie, evIsTV) {
@@ -4101,15 +4124,18 @@
                 onWatchlist={handleAddToWatchlistFromComparison}
                 onSkip={handleCantDecide}
                 itemLabel={isTV ? "TV show" : "movie"} />
-              <MovieDetail movie={detailMovie} onClose={() => setDetailMovie(null)}
+              <MovieDetail movie={detailMovie} onClose={() => { setDetailMovie(null); setReviewFor(null); }}
                 onRerank={handleRerank} onRemove={handleRemove} rankedList={activeList} isTV={isTV}
-                onShareCard={openShareCardFor} onToast={showToast} />
+                onShareCard={openShareCardFor} onToast={showToast}
+            ctx={ctx} writeReview={!!detailMovie && reviewFor === detailMovie.id} />
               <ShareCard item={shareCard} user={user} isPrivate={isPrivate}
                 onClose={() => setShareCard(null)} onToast={showToast}
                 onMakePublic={isPrivate ? handleTogglePrivate : null} />
               <Toast message={toast}
                 actionLabel={justRanked ? "Share \u2197" : null}
-                onAction={() => setShareCard(justRanked)} />
+                onAction={() => setShareCard(justRanked)}
+                secondLabel={justRanked && account.uid ? "Review" : null}
+                onSecond={() => reviewJustRanked(justRanked)} />
               <AppStoreLink />
               <footer style={{textAlign:"center",padding:"16px 0 20px",opacity:0.5}}>
                 <div style={{color:"var(--text-muted)",fontSize:"12px",marginBottom:"8px"}}>a website by Axel Hufford &middot; <a href="https://axelhufford.com" target="_blank" rel="noopener noreferrer" style={{color:"var(--text-muted)"}}>axelhufford.com</a></div>
@@ -4163,7 +4189,7 @@
               watchlistIds={activeWatchlistIds}
               onRank={handleSelectMovie} onWatchlist={handleAddToWatchlist}
               onRerank={handleRerank} onShareCard={openShareCardFor}
-              onToast={showToast} onHome={handleGoHome} />
+              onToast={showToast} onHome={handleGoHome} ctx={ctx} />
           )}
 
           {!titleRoute && <>
@@ -4272,9 +4298,10 @@
             onWatchlist={handleAddToWatchlistFromComparison}
             onSkip={handleCantDecide}
             itemLabel={isTV ? "TV show" : "movie"} />
-          <MovieDetail movie={detailMovie} onClose={() => setDetailMovie(null)}
+          <MovieDetail movie={detailMovie} onClose={() => { setDetailMovie(null); setReviewFor(null); }}
             onRerank={handleRerank} onRemove={handleRemove} rankedList={activeList} isTV={isTV}
-            onShareCard={openShareCardFor} onToast={showToast} />
+            onShareCard={openShareCardFor} onToast={showToast}
+            ctx={ctx} writeReview={!!detailMovie && reviewFor === detailMovie.id} />
           <ShareCard item={shareCard} user={user} isPrivate={isPrivate}
             onClose={() => setShareCard(null)} onToast={showToast}
             onMakePublic={isPrivate ? handleTogglePrivate : null} />
@@ -4292,7 +4319,9 @@
           )}
           <Toast message={toast}
             actionLabel={justRanked ? "Share \u2197" : null}
-            onAction={() => setShareCard(justRanked)} />
+            onAction={() => setShareCard(justRanked)}
+            secondLabel={justRanked && account.uid ? "Review" : null}
+            onSecond={() => reviewJustRanked(justRanked)} />
           <AppStoreLink />
               <footer style={{textAlign:"center",padding:"16px 0 20px",opacity:0.5}}>
             <div style={{color:"var(--text-muted)",fontSize:"12px",marginBottom:"8px"}}>a website by Axel Hufford &middot; <a href="https://axelhufford.com" target="_blank" rel="noopener noreferrer" style={{color:"var(--text-muted)"}}>axelhufford.com</a></div>

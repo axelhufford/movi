@@ -23,7 +23,7 @@ struct DeleteAccountView: View {
             Form {
                 Section {
                     Text("This can't be undone.").font(.headline)
-                    Text("It removes your \(count) ranked \(count == 1 ? "title" : "titles"), your watchlists, backups, posts, likes, followers and who you follow\(username.map { ", and frees @\($0)" } ?? ""). They go from this phone too.")
+                    Text("It removes your \(count) ranked \(count == 1 ? "title" : "titles"), your watchlists, backups, posts, reviews, likes, followers and who you follow\(username.map { ", and frees @\($0)" } ?? ""). They go from this phone too.")
                     Text("Copies on your other devices stay there until you clear them, but can't be uploaded again.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section {

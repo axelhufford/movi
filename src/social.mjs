@@ -1,6 +1,7 @@
 // Following, over Firestore. The rules in firebase/firestore.rules decide what is
 // allowed; this only asks. `db` and `firebase` are passed in so tests can use the
 // emulator.
+import { reviewId } from "./core/reviews.mjs";
 import { USERNAME, cardFields, chunks, followBack, friendsOfFriends, matchesSearch, nameKeys, newcomers, searchKey, similarFollows, similarTaste, topIds } from "./core/people.mjs";
 
 const IN = 30; // Firestore's limit for an "in" query
@@ -165,7 +166,10 @@ export function createSocial({ db, firebase }) {
 
   const unblock = (me, uid) => blocks.doc(me + "_" + uid).delete();
 
-  const report = (me, uid, reason, details) => db.collection("reports").add({ reporter: me, reported: uid, reason, details: (details || "").slice(0, 500), createdAt: now() });
+  // `post` names the review reported, when it's one.
+  const report = (me, uid, reason, details, post) => db.collection("reports").add({
+    reporter: me, reported: uid, reason, details: (details || "").slice(0, 500), createdAt: now(), ...(post ? { post } : {}),
+  });
 
   // Someone's followers ("followee") or who they follow ("follower"), or null if
   // they're private and I don't follow them. Up to PAGE.
@@ -230,6 +234,48 @@ export function createSocial({ db, firebase }) {
     const ids = [...new Set(snap.docs.map(postOf))];
     const posts = new Map(await Promise.all(ids.map(id => activity.doc(id).get().then(s => [id, s.exists ? { ...s.data(), _id: id } : null], () => [id, null]))));
     return snap.docs.map(d => ({ liker: d.data().liker, post: posts.get(postOf(d)), at: likedAt(d) })).filter(l => l.post);
+  }
+
+  // ─── Reviews ──────────────────────────────────────────────
+  // A review is a post of type "review" at reviewId(...), so likes, privacy and
+  // deleting an account already cover it. The words are checked by reviewProblem.
+
+  const withTime = d => {
+    const data = d.data({ serverTimestamps: "estimate" });
+    return { ...data, _id: d.id, at: data.timestamp && data.timestamp.toMillis ? data.timestamp.toMillis() : 0 };
+  };
+
+  // Reviews of one title: everyone's public ones, mine, and those of private people
+  // I follow (one query each, as the rules ask). Order them with titleReviews.
+  async function reviewsOf(titleId, isTV, me, following = []) {
+    const of = activity.where("type", "==", "review").where("movie.id", "==", titleId).where("isTV", "==", !!isTV);
+    const ask = q => q.get().then(s => s.docs.map(withTime), e => { console.error("Reviews couldn't load:", e); return []; });
+    const known = following.length ? await getCards(following) : new Map();
+    const closed = following.filter(uid => known.get(uid) && known.get(uid).isPrivate);
+    const parts = await Promise.all([ask(of.where("visibility", "==", "public").limit(100)), ...[me, ...closed].filter(Boolean).map(uid => ask(of.where("uid", "==", uid)))]);
+    return parts.flat();
+  }
+
+  // Writes a new review, or rewords mine. `had` is the review as it was, if any.
+  async function saveReview(me, { movie, isTV, rank, text, spoilers, isPrivate, identity }, had) {
+    const ref = activity.doc(reviewId(me, movie.id, isTV));
+    const who = { displayName: identity.displayName, photoURL: identity.photoURL || null };
+    const at = Number.isInteger(rank) ? rank : null;
+    if (had) return ref.update({ text, spoilers: !!spoilers, rank: at, editedAt: now(), ...who });
+    return ref.set({
+      uid: me, ...who, timestamp: now(), type: "review", movie: { id: movie.id, title: movie.title, poster: movie.poster || null },
+      rank: at, count: null, isTV: !!isTV, visibility: isPrivate ? "followers" : "public", text, spoilers: !!spoilers,
+    });
+  }
+
+  // With its likes, which would otherwise come back on a new review of the title.
+  async function deleteReview(review) {
+    const ref = activity.doc(review._id);
+    const liked = await ref.collection("likes").get();
+    const batch = db.batch();
+    liked.docs.forEach(d => batch.delete(d.ref));
+    batch.delete(ref);
+    await batch.commit();
   }
 
   // Who may see my older posts follows my privacy. Safe to run again: it only
@@ -317,7 +363,7 @@ export function createSocial({ db, firebase }) {
   return {
     getCards, claimUsername, refreshCard, usernameFree, uidFor, setDisplayName,
     watchConnections, follow, unfollow, removeFollower, approve, approveAll, block, unblock, report, people,
-    feed, likes, like, unlike, likesOnMine, matchPostsToPrivacy, search, suggestFriends, suggestTaste, suggestFollowBack, suggestAlike, suggestNew, visibleProfiles,
+    feed, likes, like, unlike, likesOnMine, reviewsOf, saveReview, deleteReview, matchPostsToPrivacy, search, suggestFriends, suggestTaste, suggestFollowBack, suggestAlike, suggestNew, visibleProfiles,
     forget: uid => cards.delete(uid),
   };
 }

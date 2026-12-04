@@ -22,6 +22,7 @@ public func likedWhat(_ post: Post?) -> String {
     case .topTen: return "your top 10 \(post.isTV ? "TV shows" : "movies")"
     case .milestone(let count): return "your \(ordinal(count)) \(post.isTV ? "TV show" : "movie")"
     case .joined: return "your post about joining Movirank"
+    case .review(let title, _): return "your review of \(title.title)"
     }
 }
 

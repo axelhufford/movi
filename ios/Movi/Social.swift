@@ -516,10 +516,45 @@ final class Social {
         await attempt { me, backend in try await backend.unblock(me, person.uid) } ?? "Unblocked \(person.displayName)"
     }
 
-    /// Nil when it was sent.
-    func report(_ person: Person, _ reason: ReportReason, details: String) async -> String? {
+    /// Nil when it was sent. `post` is the review reported, when it's one.
+    func report(_ person: Person, _ reason: ReportReason, details: String, post: String? = nil) async -> String? {
         let details = String(details.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500))
-        return await attempt { me, backend in try await backend.report(me, person.uid, reason, details: details) }
+        return await attempt { me, backend in try await backend.report(me, person.uid, reason, details: details, post: post) }
+    }
+
+    // MARK: Reviews
+
+    /// Reviews of a title: this account's first, then people it follows, then
+    /// everyone else, leaving out anyone it blocked.
+    func reviews(of title: TitleID, isTV: Bool) async throws -> [Post] {
+        guard let backend else { return [] }
+        await load(following)
+        let closed = following.filter { people[$0]?.isPrivate ?? false }.sorted()
+        let found = try await backend.reviews(of: title, isTV: isTV, by: (uid.map { [$0] } ?? []) + closed)
+        await load(Set(found.map(\.uid)))
+        return titleReviews(found, me: uid, following: following, blocked: connections.blocked)
+    }
+
+    /// Writes a new review or rewords this account's. Nil when saved.
+    func saveReview(_ title: Title, isTV: Bool, text: String, spoilers: Bool, rank: Int?, isNew: Bool, isPrivate: Bool) async -> String? {
+        let me = self.me, review = Review(text: cleanReview(text), spoilers: spoilers, rank: rank)
+        if let problem = reviewProblem(review.text) { return problem }
+        let failed = await attempt { uid, backend in
+            try await backend.saveReview(uid, title, isTV: isTV, review, isNew: isNew, isPrivate: isPrivate,
+                                         name: me?.displayName ?? "Someone", photo: me?.photo?.absoluteString)
+        }
+        if failed != nil { return "Couldn't save the review. Check your connection and try again." }
+        // The feed shows it on its next look.
+        feedFor = nil
+        return nil
+    }
+
+    /// Nil when deleted.
+    func deleteReview(_ post: Post) async -> String? {
+        if await attempt({ _, backend in try await backend.deleteReview(post.id) }) != nil { return "Couldn't delete the review. Try again." }
+        posts?.removeAll { $0.id == post.id }
+        likes[post.id] = nil
+        return nil
     }
 
     // MARK: New followers
