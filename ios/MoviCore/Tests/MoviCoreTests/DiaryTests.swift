@@ -1,0 +1,41 @@
+import Foundation
+import Testing
+@testable import MoviCore
+
+/// The answers the website's src/core/diary.mjs gave (shared/fixtures/diary.json).
+@Test func diaryMatchesTheWebsite() throws {
+    struct Stored: Decodable { let _id: String, titleId: TitleID, isTV: Bool, day: String, at: Double }
+    struct Month: Decodable { let month: String, ids: [String] }
+    struct Case: Decodable {
+        let day, today: String?, valid: Bool?
+        let entries: [Stored]?, months: [Month]?, asked: TitleID?, askedTV, ranked, seen: Bool?, watches: [String]?
+    }
+    var days = 0, diaries = 0
+    for c in try fixture("diary", as: [Case].self) {
+        if let day = c.day {
+            #expect(validDay(day, today: c.today!) == c.valid, "\(day)")
+            days += 1
+            continue
+        }
+        let entries = c.entries!.map {
+            DiaryEntry(id: $0._id, title: Title(id: $0.titleId), isTV: $0.isTV, day: $0.day, rewatch: false, at: Date(timeIntervalSince1970: $0.at / 1000))
+        }
+        let months = diaryMonths(entries)
+        #expect(months.map(\.month) == c.months!.map(\.month))
+        #expect(months.map { $0.entries.map(\.id) } == c.months!.map(\.ids))
+        #expect(seenBefore(entries, title: c.asked!, isTV: c.askedTV!, wasRanked: c.ranked!) == c.seen)
+        #expect(watchesOf(entries, title: c.asked!, isTV: c.askedTV!).map(\.id) == c.watches)
+        diaries += 1
+    }
+    #expect(days == 17 && diaries == 25)
+}
+
+@Test func daysInThePersonsTimeZone() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+    // 3 AM in London on the 6th is still the 5th in New York.
+    let late = try #require(ISO8601DateFormatter().date(from: "2026-12-06T03:00:00Z"))
+    #expect(dayOf(late, calendar: calendar) == "2026-12-05")
+    #expect(dateOf("2026-12-05", calendar: calendar).map { dayOf($0, calendar: calendar) } == "2026-12-05")
+    #expect(dateOf("nope", calendar: calendar) == nil)
+}

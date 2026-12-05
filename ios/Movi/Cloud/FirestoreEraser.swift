@@ -24,6 +24,8 @@ nonisolated struct FirestoreEraser: Sendable {
             db.collection("follows").whereField("followee", isEqualTo: uid),
             db.collection("blocks").whereField("blocker", isEqualTo: uid),
             db.collection("profiles").document(uid).collection("backups"),
+            db.collection("profiles").document(uid).collection("diary"),
+            db.collection("notify").document(uid).collection("devices"),
         ]
         for query in mine {
             let paths = try await query.getDocuments(source: .server).documents.map(\.reference.path)
@@ -46,6 +48,7 @@ nonisolated struct FirestoreEraser: Sendable {
             transaction.setData(["at": FieldValue.serverTimestamp()], forDocument: mark)
             transaction.deleteDocument(db.collection("profiles").document(uid))
             transaction.deleteDocument(cardRef)
+            transaction.deleteDocument(db.collection("notify").document(uid))
             if let held, held.exists, held.get("uid") as? String == uid { transaction.deleteDocument(held.reference) }
         }
     }

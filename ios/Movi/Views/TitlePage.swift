@@ -30,6 +30,7 @@ struct TitlePage: View {
     var isGlance = false
     @Environment(LibraryStore.self) private var store
     @Environment(Ranker.self) private var ranker
+    @Environment(Social.self) private var social
     @Environment(\.titleSource) private var source
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var info: TitleInfo?
@@ -52,6 +53,8 @@ struct TitlePage: View {
                 heading(title)
                 if let index { standing(index, of: ranked.count) }
                 if !isGlance { actions(title, whole: whole, isRanked: index != nil) }
+                if !isGlance, social.state == .ready, let whole { TitleDiary(title: whole, kind: kind, isRanked: index != nil) }
+                if !isGlance, let options = info?.watch[WhereToWatch.region] { WhereToWatch(options: options, theme: theme) }
                 description
                 if !isGlance { TitleReviews(title: title, kind: kind, isRanked: index != nil).padding(.top, 8) }
             }

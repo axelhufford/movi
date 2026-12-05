@@ -11,8 +11,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-    MARKETING_VERSION: "1.0.3"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "1.0.4"
+    CURRENT_PROJECT_VERSION: "7"
 targets:
   Movi:
     type: application
@@ -24,6 +24,7 @@ targets:
       - package: MoviCore
       - { package: Firebase, product: FirebaseAuth }
       - { package: Firebase, product: FirebaseFirestore }
+      - { package: Firebase, product: FirebaseMessaging }
       - { package: GoogleSignIn, product: GoogleSignIn }
     settings:
       base:

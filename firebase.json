@@ -1,5 +1,11 @@
 {
   "firestore": { "rules": "firebase/firestore.rules", "indexes": "firebase/firestore.indexes.json" },
+  "functions": {
+    "source": "firebase/functions",
+    "runtime": "nodejs22",
+    "ignore": ["node_modules", "src"],
+    "predeploy": ["npm run functions:build"]
+  },
   "emulators": {
     "singleProjectMode": true,
     "auth": { "port": 9099 },

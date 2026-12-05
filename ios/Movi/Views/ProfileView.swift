@@ -14,6 +14,7 @@ struct ProfileView: View {
     @State private var open: FollowList?
     @State private var asking: Question?
     @State private var isReporting = false
+    @State private var showDiary = false
 
     private enum Question { case block, remove }
     private var isBlocked: Bool { social.connections.blocked.contains(uid) }
@@ -71,6 +72,7 @@ struct ProfileView: View {
         }
         .noticeBar()
         .navigationDestination(item: $open) { FollowListView(list: $0) }
+        .navigationDestination(isPresented: $showDiary) { DiaryView(uid: uid) }
         .toolbar {
             if !isMe, social.state == .ready, let person = social.people[uid] {
                 Menu("More", systemImage: "ellipsis") {
@@ -122,6 +124,11 @@ struct ProfileView: View {
             HStack(spacing: 20) {
                 count(.followers, counts[.followers] == 1 ? "follower" : "followers")
                 count(.following, "following")
+                // The diary is seen by whoever can see the lists.
+                if rankings != nil, !isBlocked {
+                    Button { showDiary = true } label: { Label("Diary", systemImage: "calendar").bold() }
+                        .buttonStyle(.plain)
+                }
             }
             .font(.subheadline).padding(.vertical, 2)
             if !isMe, !isBlocked, let rankings, let score = Social.match(store.library, rankings) {

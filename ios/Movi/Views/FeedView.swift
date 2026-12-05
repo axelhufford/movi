@@ -107,6 +107,31 @@ struct Avatar: View {
 
 // MARK: Feed
 
+/// Asks once, at the top of the feed, whether to send notifications. Account has
+/// them too, for later.
+private struct PushOffer: View {
+    let theme: Theme
+    @Environment(Push.self) private var push
+    @AppStorage("push-offer-dismissed") private var isDismissed = false
+
+    var body: some View {
+        if push.permission == .notDetermined && !isDismissed {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Get notified", systemImage: "bell.badge").font(.headline)
+                Text("When someone follows you or likes your posts, and when people you follow review something you've ranked.")
+                    .font(.subheadline).foregroundStyle(theme.muted)
+                HStack {
+                    Button { Task { await push.ask() } } label: { Text("Turn On").foregroundStyle(.white) }.buttonStyle(.borderedProminent)
+                    Button("Not Now") { withAnimation { isDismissed = true } }.buttonStyle(.bordered)
+                }
+                .padding(.top, 2)
+            }
+            .padding(.vertical, 6)
+            .listRowBackground(theme.surface)
+        }
+    }
+}
+
 private struct FeedList: View {
     let theme: Theme
     let find: () -> Void
@@ -121,6 +146,7 @@ private struct FeedList: View {
                 Label("Couldn't refresh. Pull down to try again.", systemImage: "wifi.slash").font(.footnote).foregroundStyle(theme.muted)
                     .listRowBackground(theme.background)
             }
+            PushOffer(theme: theme)
             NewConnections(theme: theme)
             SuggestedForYou(theme: theme, seeAll: find)
             if social.posts?.isEmpty == true && !social.feedSuggestions.isEmpty {
@@ -219,7 +245,7 @@ private struct PostRow: View {
         case .topTen: Text("\(who)’s top 10 \(post.isTV ? "TV shows" : "movies") changed")
         case .ranked(let title, let rank): Text("\(who) ranked \(Text(title.title).bold()) at #\(rank)\(post.isTV ? " (TV)" : "")")
         case .review(let title, let review):
-            Text("\(who) reviewed \(Text(title.title).bold())\(post.isTV ? " (TV)" : "")\(review.rank.map { " · ranked #\($0)" } ?? "")")
+            Text("\(who) reviewed \(Text(title.title).bold())\(post.isTV ? " (TV)" : "")\(review.rank.map { " · ranks it #\($0)" } ?? "")")
         }
     }
 }

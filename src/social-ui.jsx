@@ -5,6 +5,7 @@ import { accountProof } from "./core/joining.mjs";
 import { qr } from "./core/qr.mjs";
 import { activityItems, likedWhat, unseen, visibleLikers } from "./core/likes.mjs";
 import { REVIEW_LIMIT, cleanReview, hasSlur, reviewLength, reviewProblem, titleReviews } from "./core/reviews.mjs";
+import { dayOf, diaryMonths, seenBefore, sortDiary, validDay } from "./core/diary.mjs";
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -612,7 +613,7 @@ export function TitleReviews({ ctx, movie, isTV, myRank, startWriting, timeAgo }
     <div className="review-head">
       <button className="feed-avatar" aria-label={`See ${person.displayName}'s profile`} onClick={() => ctx.onViewProfile(r.uid)}><Avatar person={person} size={28} /></button>
       <button className="review-name" onClick={() => ctx.onViewProfile(r.uid)}>{r.uid === ctx.uid ? "You" : person.displayName}</button>
-      {Number.isInteger(r.rank) && <span className="review-rank">ranked it #{r.rank}</span>}
+      {Number.isInteger(r.rank) && <span className="review-rank">{r.uid === ctx.uid ? "rank" : "ranks"} it #{r.rank}</span>}
       <span className="activity-time">{timeAgo(r.at)}{r.editedAt ? " · edited" : ""}</span>
     </div>
   );
@@ -643,6 +644,119 @@ export function TitleReviews({ ctx, movie, isTV, myRank, startWriting, timeAgo }
   );
 }
 
+// ─── Diary ──────────────────────────────────────────────────
+// "Dec 5, 2026", from a stored day.
+const shownDay = day => new Date(day + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+
+function WatchForm({ entry, rewatch, onSave, onCancel, onRemove }) {
+  const today = dayOf(new Date());
+  const [day, setDay] = useState(entry ? entry.day : today);
+  const [again, setAgain] = useState(entry ? !!entry.rewatch : !!rewatch);
+  const [busy, setBusy] = useState(false);
+  const ok = validDay(day, today);
+  async function run(work) {
+    setBusy(true);
+    if (!(await work())) setBusy(false);
+  }
+  return (
+    <form className="watch-form" onSubmit={e => { e.preventDefault(); if (ok) run(() => onSave({ day, rewatch: again })); }}>
+      <label className="watch-form-day">Watched <input className="auth-input" type="date" value={day} min="1888-01-01" max={today} required onChange={e => setDay(e.target.value)} /></label>
+      <label className="review-spoiler-check"><input type="checkbox" checked={again} onChange={e => setAgain(e.target.checked)} /> Seen it before</label>
+      <div className="review-editor-row">
+        {onRemove && <button type="button" className="title-page-btn" disabled={busy} onClick={() => run(onRemove)}>Remove</button>}
+        <button type="button" className="title-page-btn" disabled={busy} onClick={onCancel}>Cancel</button>
+        <button type="submit" className="title-page-btn primary" disabled={busy || !ok}>{busy ? "Saving…" : "Save"}</button>
+      </div>
+    </form>
+  );
+}
+
+// On a title's page: when I watched it, and a way to add another.
+export function TitleDiary({ ctx, movie, isTV, isRanked }) {
+  const [watches, setWatches] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [again, setAgain] = useState(0);
+  const signedIn = !!(ctx.social && ctx.uid);
+  useEffect(() => {
+    if (!signedIn || !movie) return;
+    let on = true;
+    ctx.social.watchesOfTitle(ctx.uid, movie.id, isTV).then(w => { if (on) setWatches(sortDiary(w)); },
+      e => { console.error("Diary couldn't load:", e); if (on) setWatches([]); });
+    return () => { on = false; };
+  }, [ctx.uid, movie && movie.id, isTV, again]);
+  if (!signedIn || !movie) return null;
+  async function act(work, said) {
+    try {
+      await work();
+      setEditing(null);
+      setAgain(a => a + 1);
+      ctx.toast(said);
+      return true;
+    } catch (e) {
+      console.error(e);
+      ctx.toast("Couldn't update your diary. Check your connection and try again.");
+      return false;
+    }
+  }
+  const list = watches || [];
+  return (
+    <section className="diary" aria-label="Diary">
+      <div className="diary-head">
+        <h3 className="reviews-title">Diary</h3>
+        {editing === null && <button className="title-page-btn" onClick={() => setEditing("new")}>Log a watch</button>}
+      </div>
+      {editing === "new" && <WatchForm rewatch={seenBefore(list, movie.id, isTV, isRanked)} onCancel={() => setEditing(null)}
+        onSave={w => act(() => ctx.social.logWatch(ctx.uid, { movie, isTV, ...w }), "Added to your diary")} />}
+      {watches && !list.length && editing !== "new" && <p className="diary-empty">Keep track of when you watched it.</p>}
+      {list.map(w => editing && editing._id === w._id
+        ? <WatchForm key={w._id} entry={w} onCancel={() => setEditing(null)}
+            onSave={c => act(() => ctx.social.changeWatch(ctx.uid, w._id, c), "Diary updated")}
+            onRemove={() => act(() => ctx.social.deleteWatch(ctx.uid, w._id), "Taken out of your diary")} />
+        : <div key={w._id} className="diary-watch">
+            <span>Watched {shownDay(w.day)}{w.rewatch ? <span className="review-rank"> · Rewatch</span> : null}</span>
+            {editing === null && <button className="diary-edit" onClick={() => setEditing(w)}>Change</button>}
+          </div>)}
+    </section>
+  );
+}
+
+// Everything someone has logged, by month.
+export function DiaryList({ ctx, uid, onMovieClick }) {
+  const [entries, setEntries] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!ctx.social) return;
+    let on = true;
+    setEntries(null);
+    setFailed(false);
+    ctx.social.diary(uid).then(e => { if (on) setEntries(e); }, e => { console.error("Diary couldn't load:", e); if (on) setFailed(true); });
+    return () => { on = false; };
+  }, [uid]);
+  if (failed) return <p className="diary-empty">Couldn't load the diary.</p>;
+  if (!entries) return <Loading />;
+  if (!entries.length) return <p className="diary-empty">{uid === ctx.uid ? "Nothing logged yet. Log a watch from any title's page." : "Nothing logged yet."}</p>;
+  return (
+    <div className="diary-list">
+      {diaryMonths(entries).map(m => (
+        <section key={m.month} aria-label={m.month}>
+          <h3 className="diary-month">{new Date(m.month + "-01T12:00:00").toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h3>
+          {m.entries.map(e => {
+            const date = new Date(e.day + "T12:00:00");
+            const movie = { id: e.titleId, title: e.title, year: e.year, poster: e.poster };
+            return (
+              <button key={e._id} className="diary-row" onClick={() => onMovieClick(movie, !!e.isTV)}>
+                <span className="diary-date"><strong>{date.getDate()}</strong><small>{date.toLocaleDateString(undefined, { weekday: "short" })}</small></span>
+                {e.poster ? <img src={"https://image.tmdb.org/t/p/w92" + e.poster} alt="" className="activity-poster" /> : <span className="activity-poster diary-noposter" />}
+                <span className="diary-title"><strong>{e.title}</strong><small>{[e.year, e.isTV ? "TV" : "", e.rewatch ? "Rewatch" : ""].filter(Boolean).join(" · ")}</small></span>
+              </button>
+            );
+          })}
+        </section>
+      ))}
+    </div>
+  );
+}
+
 // ─── Feed tab ───────────────────────────────────────────────
 // A heart to like the post, and how many have: tapping the number lists them. On
 // my own posts only the number, since nobody likes their own.
@@ -668,7 +782,7 @@ function FeedPost({ ev, person, ctx, onMovieClick, timeAgo, likes }) {
     : ev.type === "top10" ? <>{name}’s top 10 {ev.isTV ? "TV shows" : "movies"} changed</>
     : ev.type === "milestone" ? <>🎉 {name} ranked their {ev.count}{ending(ev.count)} {label}!</>
     : ev.type === "joined" ? <>{name} joined Movirank!</>
-    : ev.type === "review" && ev.movie ? <>{name} reviewed <strong>{ev.movie.title}</strong>{ev.isTV ? " (TV)" : ""}{Number.isInteger(ev.rank) ? <span className="review-rank"> · ranked #{ev.rank}</span> : null}</> : null;
+    : ev.type === "review" && ev.movie ? <>{name} reviewed <strong>{ev.movie.title}</strong>{ev.isTV ? " (TV)" : ""}{Number.isInteger(ev.rank) ? <span className="review-rank"> · ranks it #{ev.rank}</span> : null}</> : null;
   if (!text) return null;
   const aboutTitle = (ev.type === "ranked" || ev.type === "review") && ev.movie;
   const open = aboutTitle ? () => onMovieClick(ev.movie, !!ev.isTV) : () => ctx.onViewProfile(ev.uid);

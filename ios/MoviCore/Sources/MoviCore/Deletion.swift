@@ -13,7 +13,7 @@ import Foundation
     let reauthenticate: () async throws -> Void
     /// Stops syncing, so nothing is put back meanwhile.
     let pause: () -> Void
-    /// Removes posts, follows, blocks and backups. Can run again.
+    /// Removes posts, follows, blocks, backups, the diary and push devices. Can run again.
     let sweep: () async throws -> Void
     /// In one commit: marks the account deleted and removes the profile, card and
     /// username. Can run again.

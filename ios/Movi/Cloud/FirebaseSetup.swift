@@ -5,6 +5,9 @@ import Foundation
 
 /// Starts Firebase if the app has a configuration for it.
 enum FirebaseSetup {
+    /// Talking to the local practice server, which has no messaging.
+    private(set) static var isEmulator = false
+
     /// False when there is nothing to connect to: the app then works on its own.
     static func start() -> Bool {
         #if DEBUG
@@ -30,9 +33,13 @@ enum FirebaseSetup {
     #if DEBUG
     /// "demo-" projects can't reach real services.
     private static func startEmulator() -> Bool {
+        isEmulator = true
         let options = FirebaseOptions(googleAppID: "1:1234567890:ios:0123456789abcdef", gcmSenderID: "1234567890")
         options.projectID = "demo-movi"
-        options.apiKey = "demo-key-for-the-local-emulator-only-000"
+        // Made up. Firebase Installations, which Messaging brings in, stops the app at launch
+        // unless it's 39 characters starting with A. Not "AIza…", which looks like a real
+        // Google key to GitHub's secret scanning.
+        options.apiKey = "A-made-up-key-for-the-practice-server-0"
         FirebaseApp.configure(options: options)
         Auth.auth().useEmulator(withHost: "127.0.0.1", port: 9099)
         let settings = FirestoreSettings()

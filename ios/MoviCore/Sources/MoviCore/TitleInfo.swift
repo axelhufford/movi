@@ -11,6 +11,8 @@ public struct TitleInfo: Equatable, Sendable {
     /// In minutes.
     public var runtime: Int?
     public var seasons: Int?
+    /// Where to watch it, by country code.
+    public var watch: [String: WatchOptions] = [:]
 
     public init(title: Title, overview: String = "", makers: [String] = [], cast: [String] = [], runtime: Int? = nil, seasons: Int? = nil) {
         self.title = title
@@ -48,6 +50,10 @@ public struct TitleInfo: Equatable, Sendable {
         seasons = length?.number_of_seasons.flatMap { $0 > 0 ? $0 : nil }
         makers = isTV ? people?.created_by?.map(\.name) ?? [] : people?.credits?.crew?.filter { $0.job == "Director" }.map(\.name) ?? []
         cast = people?.credits?.cast?.prefix(5).map(\.name) ?? []
+        let all = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["watch/providers"] as? [String: Any]
+        if let results = all?["results"] as? [String: Any] {
+            for region in results.keys { watch[region.uppercased()] = watchOptions(results, region: region) }
+        }
     }
 
     /// 2h 19m.

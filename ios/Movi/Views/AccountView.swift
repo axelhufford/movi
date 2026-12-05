@@ -6,7 +6,10 @@ struct AccountView: View {
     @Environment(Account.self) private var account
     @Environment(LibraryStore.self) private var store
     @Environment(Social.self) private var social
+    @Environment(Push.self) private var push
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @State private var pushProblem: String?
     @State private var email = ""
     @State private var password = ""
     @State private var problem: String?
@@ -104,6 +107,7 @@ struct AccountView: View {
                 Button("Pick a username", systemImage: "at") { sheet = .username }
             }
         }
+        if social.me != nil { notifications }
         rankings
         methods
         Section {
@@ -117,6 +121,37 @@ struct AccountView: View {
             Button("Delete Account", role: .destructive) { sheet = .delete }.disabled(isBusy)
         } footer: {
             Text("Removes your account and rankings for good.")
+        }
+    }
+
+    /// Which notifications come to this phone.
+    private var notifications: some View {
+        Section {
+            switch push.permission {
+            case .notDetermined:
+                Button("Turn On Notifications", systemImage: "bell") { Task { await push.ask() } }
+            case .denied:
+                Button("Turn On in Settings", systemImage: "bell.slash") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                }
+            default:
+                ForEach(Push.Kind.allCases) { kind in
+                    Toggle(isOn: Binding { push.isOn(kind) } set: { on in
+                        pushProblem = nil
+                        Task { pushProblem = await push.set(kind, on: on) }
+                    }) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(kind.label)
+                            if let detail = kind.detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("Notifications")
+        } footer: {
+            if let pushProblem { Text(pushProblem).foregroundStyle(.red) }
+            else if push.permission == .denied { Text("Notifications for Movirank are off in the Settings app.") }
         }
     }
 

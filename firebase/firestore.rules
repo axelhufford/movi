@@ -1,4 +1,4 @@
-// Step 9: the admin can read reported reviews. (Before: rollout/8-reviews.rules.)
+// Step 10: diaries, reviews whose rank follows the lists, and push settings. (Before: rollout/9-moderation.rules.)
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -57,6 +57,33 @@ service cloud.firestore {
       allow delete: if isAdmin()
         || (signedIn() && me() == uid && existsAfter(doc('deleted', uid)));
 
+      // The diary: one document per watch. Seen by whoever can see the lists.
+      match /diary/{entry} {
+        function validDay(day) {
+          return day is string && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            && int(day[0:4]) >= 1888
+            // Up to a day ahead of the server, for people east of it.
+            && timestamp.date(int(day[0:4]), int(day[5:7]), int(day[8:10])) <= request.time + duration.value(1, 'd');
+        }
+        allow read: if canSee(uid);
+        allow create: if signedIn() && me() == uid && !isDeleted(uid)
+          && request.resource.data.keys().hasOnly(['titleId', 'isTV', 'title', 'poster', 'year', 'day', 'rewatch', 'at'])
+          && (request.resource.data.titleId is int || (request.resource.data.titleId is string && request.resource.data.titleId.size() <= 100))
+          && request.resource.data.isTV is bool
+          && request.resource.data.title is string && request.resource.data.title.size() <= 300
+          && (request.resource.data.poster == null || (request.resource.data.poster is string && request.resource.data.poster.size() <= 200))
+          && request.resource.data.year is string && request.resource.data.year.size() <= 10
+          && validDay(request.resource.data.day)
+          && request.resource.data.rewatch is bool
+          && request.resource.data.at == request.time;
+        // Moving it to another day, or saying whether it was seen before.
+        allow update: if signedIn() && me() == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['day', 'rewatch'])
+          && validDay(request.resource.data.day)
+          && request.resource.data.rewatch is bool;
+        allow delete: if signedIn() && me() == uid;
+      }
+
       // Copies of a profile. Only the owner can see them, and none can be changed.
       match /backups/{label} {
         allow read, delete: if request.auth != null
@@ -111,6 +138,15 @@ service cloud.firestore {
         && validReview(d);
     }
 
+    // A review shows where its author ranks the title now, so the author's devices move
+    // the rank on it when the lists change, without marking it edited.
+    function rankOnly() {
+      let d = request.resource.data;
+      return resource.data.get('type', null) == 'review'
+        && d.diff(resource.data).affectedKeys().hasOnly(['rank'])
+        && (d.rank == null || d.rank is int);
+    }
+
     match /activity/{post} {
       // A public post needs no lookup, so a feed can ask for many people at once.
       // The admin reads any, to see what a report is about.
@@ -122,8 +158,8 @@ service cloud.firestore {
           ? newReview(post)
           : request.resource.data.keys().hasOnly(POST_FIELDS()));
       // Going private, or public again, changes who can see older posts. A review's
-      // author can also reword it.
-      allow update: if signedIn() && resource.data.uid == me() && (visibilityOnly() || reviewEdit());
+      // author can also reword it, or move its rank.
+      allow update: if signedIn() && resource.data.uid == me() && (visibilityOnly() || reviewEdit() || rankOnly());
       allow delete: if signedIn() && (isAdmin() || resource.data.uid == me());
 
       // One like per person, kept under their uid. Seen by whoever can see the post.
@@ -221,6 +257,25 @@ service cloud.firestore {
         && request.resource.data.blocked != me()
         && id == me() + '_' + request.resource.data.blocked;
       allow delete: if signedIn() && resource.data.blocker == me();
+    }
+
+    // Push notifications for the iPhone app, which only its owner reads or writes; the
+    // server (firebase/functions) reads them past the rules. Each kind is on unless
+    // set to false. A device is one install of the app; its token is how to reach it.
+    match /notify/{uid} {
+      allow read, delete: if signedIn() && me() == uid;
+      allow create, update: if signedIn() && me() == uid && !isDeleted(uid)
+        && request.resource.data.keys().hasOnly(['followers', 'approvals', 'likes', 'reviews'])
+        && request.resource.data.values().hasOnly([true, false]);
+      match /devices/{device} {
+        allow read, delete: if signedIn() && me() == uid;
+        allow create, update: if signedIn() && me() == uid && !isDeleted(uid)
+          && request.resource.data.keys().hasOnly(['token', 'platform', 'updatedAt'])
+          && request.resource.data.token is string
+          && request.resource.data.token.size() > 0 && request.resource.data.token.size() <= 4096
+          && request.resource.data.platform == 'ios'
+          && request.resource.data.updatedAt == request.time;
+      }
     }
 
     match /reports/{id} {

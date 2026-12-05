@@ -24,6 +24,8 @@ export function createEraser({ db, firebase, uid }) {
         db.collection("follows").where("followee", "==", uid),
         db.collection("blocks").where("blocker", "==", uid),
         doc("profiles", uid).collection("backups"),
+        doc("profiles", uid).collection("diary"),
+        doc("notify", uid).collection("devices"),
       ];
       for (const query of mine) {
         const found = await query.get({ source: "server" });
@@ -44,6 +46,7 @@ export function createEraser({ db, firebase, uid }) {
         tx.set(doc("deleted", uid), { at: firebase.firestore.FieldValue.serverTimestamp() });
         tx.delete(doc("profiles", uid));
         tx.delete(doc("users", uid));
+        tx.delete(doc("notify", uid));
         if (held && held.exists && held.data().uid === uid) tx.delete(held.ref);
       });
     },

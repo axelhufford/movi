@@ -1,7 +1,7 @@
 // Following, over Firestore. The rules in firebase/firestore.rules decide what is
 // allowed; this only asks. `db` and `firebase` are passed in so tests can use the
 // emulator.
-import { reviewId } from "./core/reviews.mjs";
+import { reviewId, reviewRankChanges } from "./core/reviews.mjs";
 import { USERNAME, cardFields, chunks, followBack, friendsOfFriends, matchesSearch, nameKeys, newcomers, searchKey, similarFollows, similarTaste, topIds } from "./core/people.mjs";
 
 const IN = 30; // Firestore's limit for an "in" query
@@ -268,6 +268,54 @@ export function createSocial({ db, firebase }) {
     });
   }
 
+  // Moves the rank on my reviews to where their titles stand in my lists now. Safe to
+  // run again: it only touches reviews that are wrong. Returns how many moved.
+  async function moveReviewRanks(me, { movies, tvShows }) {
+    const snap = await activity.where("uid", "==", me).where("type", "==", "review").get();
+    const mine = snap.docs.map(d => {
+      const data = d.data();
+      return { _id: d.id, movieId: data.movie && data.movie.id, isTV: !!data.isTV, rank: data.rank };
+    });
+    const changes = reviewRankChanges(mine, movies, tvShows);
+    for (let i = 0; i < changes.length; i += 400) {
+      const batch = db.batch();
+      changes.slice(i, i + 400).forEach(c => batch.update(activity.doc(c.id), { rank: c.rank }));
+      await batch.commit();
+    }
+    return changes.length;
+  }
+
+  // ─── Diary ────────────────────────────────────────────────
+  // One document per watch at profiles/{uid}/diary/{id}, seen by whoever can see
+  // the lists. Days are "2026-12-05" in the person's own time zone.
+
+  const diaryOf = uid => db.collection("profiles").doc(uid).collection("diary");
+  const asEntry = d => {
+    const data = d.data({ serverTimestamps: "estimate" });
+    return { ...data, _id: d.id, at: data.at && data.at.toMillis ? data.at.toMillis() : 0 };
+  };
+
+  // Someone's diary, newest day first. Throws when this account may not see it.
+  async function diary(uid, limit = 500) {
+    const snap = await diaryOf(uid).orderBy("day", "desc").limit(limit).get();
+    return snap.docs.map(asEntry);
+  }
+
+  // My watches of one title.
+  async function watchesOfTitle(me, titleId, isTV) {
+    const snap = await diaryOf(me).where("titleId", "==", titleId).where("isTV", "==", !!isTV).get();
+    return snap.docs.map(asEntry);
+  }
+
+  async function logWatch(me, { movie, isTV, day, rewatch }) {
+    const ref = diaryOf(me).doc();
+    await ref.set({ titleId: movie.id, isTV: !!isTV, title: movie.title || "", poster: movie.poster || null, year: movie.year || "", day, rewatch: !!rewatch, at: now() });
+    return ref.id;
+  }
+
+  const changeWatch = (me, id, { day, rewatch }) => diaryOf(me).doc(id).update({ day, rewatch: !!rewatch });
+  const deleteWatch = (me, id) => diaryOf(me).doc(id).delete();
+
   // With its likes, which would otherwise come back on a new review of the title.
   async function deleteReview(review) {
     const ref = activity.doc(review._id);
@@ -363,7 +411,7 @@ export function createSocial({ db, firebase }) {
   return {
     getCards, claimUsername, refreshCard, usernameFree, uidFor, setDisplayName,
     watchConnections, follow, unfollow, removeFollower, approve, approveAll, block, unblock, report, people,
-    feed, likes, like, unlike, likesOnMine, reviewsOf, saveReview, deleteReview, matchPostsToPrivacy, search, suggestFriends, suggestTaste, suggestFollowBack, suggestAlike, suggestNew, visibleProfiles,
+    feed, likes, like, unlike, likesOnMine, reviewsOf, saveReview, deleteReview, moveReviewRanks, diary, watchesOfTitle, logWatch, changeWatch, deleteWatch, matchPostsToPrivacy, search, suggestFriends, suggestTaste, suggestFollowBack, suggestAlike, suggestNew, visibleProfiles,
     forget: uid => cards.delete(uid),
   };
 }

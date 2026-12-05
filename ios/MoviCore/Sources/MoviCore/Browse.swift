@@ -99,7 +99,7 @@ public struct TMDBEndpoint: Hashable, Sendable {
     public static func recommended(for id: Int, isTV: Bool) -> TMDBEndpoint { TMDBEndpoint("\(isTV ? "tv" : "movie")/\(id)/recommendations") }
 
     public static func details(_ id: Int, isTV: Bool) -> TMDBEndpoint {
-        TMDBEndpoint("\(isTV ? "tv" : "movie")/\(id)", ["append_to_response": "credits"])
+        TMDBEndpoint("\(isTV ? "tv" : "movie")/\(id)", ["append_to_response": "credits,watch/providers"])
     }
 
     public static func search(_ text: String, isTV: Bool, year: String = "") -> TMDBEndpoint {

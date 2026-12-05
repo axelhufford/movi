@@ -17,6 +17,7 @@ final class Ranker {
         didSet {
             shareable = nil
             reviewable = nil
+            loggable = nil
             if notice != nil { said += 1 }
         }
     }
@@ -28,6 +29,8 @@ final class Ranker {
     /// What the notice offers to review, alongside sharing.
     private(set) var reviewable: ReviewTarget?
     var reviewing: ReviewTarget?
+    /// A title ranked for the first time, which the notice offers to log as watched today.
+    private(set) var loggable: ReviewTarget?
     /// Counts finished rankings, so a search can close after one.
     private(set) var finished = 0
     /// Goes up at a good moment to ask for an App Store rating: after the 10th, 50th and 200th
@@ -82,6 +85,7 @@ final class Ranker {
         withAnimation { notice = "\(title.title) ranked #\(index + 1) (\(value.formatted(.number.precision(.fractionLength(1)))))" }
         shareable = ShareItem(title.id, in: store.ranked(kind), isTV: kind == .tv)
         reviewable = ReviewTarget(title: title, kind: kind)
+        if isNew { loggable = ReviewTarget(title: title, kind: kind) }
     }
 
     /// Opens the share card of a ranked title.

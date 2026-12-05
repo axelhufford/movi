@@ -6,8 +6,13 @@ struct RankingView: View {
     let browse: () -> Void
     @Environment(LibraryStore.self) private var store
     @Environment(Ranker.self) private var ranker
+    @Environment(Social.self) private var social
     @State private var removing: Title?
     @State private var query = ""
+    @State private var opened: Extra?
+
+    /// What the toolbar opens.
+    private enum Extra: Hashable { case stats, diary(String) }
 
     private var kind: MediaKind { ranker.kind }
     private var theme: Theme { .of(kind) }
@@ -25,8 +30,14 @@ struct RankingView: View {
             .mainToolbar()
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if !ranked.isEmpty {
-                        NavigationLink { StatsView(kind: kind) } label: { Label("Stats", systemImage: "chart.bar") }
+                    // One button, so the logo keeps its room.
+                    if social.state == .ready, let uid = social.uid {
+                        Menu("More", systemImage: "ellipsis") {
+                            Button("Diary", systemImage: "calendar") { opened = .diary(uid) }
+                            if !ranked.isEmpty { Button("Stats", systemImage: "chart.bar") { opened = .stats } }
+                        }
+                    } else if !ranked.isEmpty {
+                        Button("Stats", systemImage: "chart.bar") { opened = .stats }
                     }
                     // Moving titles needs the whole list in view.
                     if !ranked.isEmpty && query.isEmpty { EditButton() }
@@ -35,6 +46,12 @@ struct RankingView: View {
             .modifier(Searching(query: $query, isShown: ranked.count >= Self.enoughToSearch, kind: kind))
             .overlay { if ranked.isEmpty && store.loadError == nil { empty } }
             .titlePages()
+            .navigationDestination(item: $opened) { extra in
+                switch extra {
+                case .stats: StatsView(kind: kind)
+                case .diary(let uid): DiaryView(uid: uid)
+                }
+            }
             .noticeBar()
         }
         .alert("Remove \(removing?.title ?? "")?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, presenting: removing) { title in

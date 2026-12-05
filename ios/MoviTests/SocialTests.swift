@@ -130,6 +130,51 @@ private final class FakeCloud: SocialBackend {
         try send("unreview \(post)")
         reviews[post] = nil
     }
+    func myReviews(_ me: String) async throws -> [MyReview] {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        return reviews.values.filter { $0.uid == me }.sorted { $0.id < $1.id }.compactMap { post in
+            guard case .review(let title, let review) = post.event else { return nil }
+            return MyReview(id: post.id, title: title.id, isTV: post.isTV, rank: review.rank)
+        }
+    }
+    var diaries: [String: [DiaryEntry]] = [:]
+    var watchIDs = 0
+    func diary(of uid: String, limit: Int) async throws -> [DiaryEntry] {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        if refused.contains(uid) { throw URLError(.noPermissionsToReadFile) }
+        return Array(sortDiary(diaries[uid] ?? []).prefix(limit))
+    }
+    func newWatchID(_ me: String) -> String {
+        watchIDs += 1
+        return "w\(watchIDs)"
+    }
+    func logWatch(_ me: String, _ entry: DiaryEntry) async throws {
+        try send("log \(entry.title.title) \(entry.day)\(entry.rewatch ? " again" : "")")
+        diaries[me, default: []].append(entry)
+    }
+    func changeWatch(_ me: String, _ id: String, day: String, rewatch: Bool) async throws {
+        try send("move \(id) \(day)\(rewatch ? " again" : "")")
+        diaries[me] = diaries[me]?.map { entry in
+            guard entry.id == id else { return entry }
+            var changed = entry
+            changed.day = day
+            changed.rewatch = rewatch
+            return changed
+        }
+    }
+    func deleteWatch(_ me: String, _ id: String) async throws {
+        try send("unlog \(id)")
+        diaries[me]?.removeAll { $0.id == id }
+    }
+    func moveRanks(_ changes: [ReviewRank]) async throws {
+        try send("ranks " + changes.map { "\($0.id)=\($0.rank.map(String.init) ?? "none")" }.joined(separator: ","))
+        for change in changes {
+            guard let post = reviews[change.id], case .review(let title, let review) = post.event else { continue }
+            reviews[change.id] = Post(id: post.id, uid: post.uid, displayName: post.displayName,
+                                      event: .review(title, Review(text: review.text, spoilers: review.spoilers, rank: change.rank, edited: review.edited)),
+                                      isTV: post.isTV, date: post.date)
+        }
+    }
 }
 
 @MainActor
@@ -666,6 +711,55 @@ struct SocialTests {
         #expect(cloud.sent.suffix(4) == ["review Heat public", "reword Heat followers", "report zed review  on zed_review_m949", "unreview me_review_m949"])
         cloud.isDown = true
         #expect(await social.saveReview(heat, isTV: false, text: "Hi", spoilers: false, rank: 1, isNew: true, isPrivate: false) != nil)
+    }
+
+    @Test func reviewRanksFollowMyLists() async throws {
+        let social = await signedIn(following: [:])
+        let heat = Title(id: 949, title: "Heat"), alien = Title(id: 348, title: "Alien"), lost = Title(id: 4607, title: "Lost")
+        #expect(await social.saveReview(heat, isTV: false, text: "Yes.", spoilers: false, rank: 3, isNew: true, isPrivate: false) == nil)
+        #expect(await social.saveReview(alien, isTV: false, text: "Yes.", spoilers: false, rank: 1, isNew: true, isPrivate: false) == nil)
+        #expect(await social.saveReview(lost, isTV: true, text: "Yes.", spoilers: false, rank: 1, isNew: true, isPrivate: false) == nil)
+        cloud.reviews["zed_review_m949"] = Post(id: "zed_review_m949", uid: "zed", displayName: "zed", event: .review(heat, Review(text: "No.", rank: 9)), date: .now)
+        await social.keepReviewRanks(movies: [heat, alien], tv: [])
+        // Heat moved up, Alien moved down, Lost left the list; nobody else's changes.
+        #expect(cloud.sent.last == "ranks me_review_m348=2,me_review_m949=1,me_review_t4607=none")
+        let rank = { (id: String) -> Int? in if case .review(_, let review) = self.cloud.reviews[id]?.event { review.rank } else { nil } }
+        #expect(rank("me_review_m949") == 1 && rank("me_review_m348") == 2 && rank("me_review_t4607") == nil && rank("zed_review_m949") == 9)
+        // Nothing to move, nothing sent.
+        let sent = cloud.sent.count
+        await social.keepReviewRanks(movies: [heat, alien], tv: [])
+        #expect(cloud.sent.count == sent)
+    }
+
+    @Test func keepingADiary() async throws {
+        let social = await signedIn(following: ["ann": true])
+        let heat = Title(id: 949, title: "Heat", year: "1995", genre: "Crime", poster: "/h.jpg", rating: 8)
+        let today = dayOf(.now)
+        #expect(await social.logWatch(heat, isTV: false, day: "2026-11-30", rewatch: false) == nil)
+        #expect(await social.logWatch(heat, isTV: false, day: today, rewatch: true) == nil)
+        // Only what a post keeps about the title.
+        #expect(social.diary?.map(\.day) == [today, "2026-11-30"])
+        #expect(social.diary?.first?.title == Title(id: 949, title: "Heat", year: "1995", poster: "/h.jpg"))
+        #expect(await social.logWatch(heat, isTV: false, day: "2999-01-01", rewatch: false) == "Pick a day up to today.")
+        let first = try #require(social.diary?.last)
+        #expect(await social.changeWatch(first, day: "2026-11-29", rewatch: true) == nil)
+        #expect(social.diary?.last?.day == "2026-11-29" && social.diary?.last?.rewatch == true)
+        #expect(await social.deleteWatch(first) == nil)
+        #expect(social.diary?.count == 1)
+        #expect(cloud.sent.suffix(4) == ["log Heat 2026-11-30", "log Heat \(today) again", "move w1 2026-11-29 again", "unlog w1"])
+
+        // Someone else's, unless they're private and not followed.
+        cloud.diaries["ann"] = [DiaryEntry(id: "a", title: heat, isTV: false, day: "2026-10-01", rewatch: false, at: .now)]
+        #expect(try await social.diary(of: "ann").map(\.id) == ["a"])
+        cloud.refused = ["ann"]
+        await #expect(throws: (any Error).self) { try await social.diary(of: "ann") }
+
+        // A failed write doesn't stay.
+        cloud.isDown = true
+        #expect(await social.logWatch(heat, isTV: false, day: today, rewatch: true) != nil)
+        #expect(social.diary?.count == 1)
+        social.signOut()
+        #expect(social.diary == nil)
     }
 
     @Test func awardsComeFromTheWebsitesCode() async {

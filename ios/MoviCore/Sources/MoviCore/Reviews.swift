@@ -107,3 +107,45 @@ public func titleReviews(_ posts: [Post], me: String?, following: Set<String>, b
         return a.id < b.id
     }
 }
+
+/// One of my reviews, as far as keeping its rank current goes.
+public struct MyReview: Equatable, Sendable {
+    public let id: String
+    public let title: TitleID
+    public let isTV: Bool
+    public let rank: Int?
+
+    public init(id: String, title: TitleID, isTV: Bool, rank: Int?) {
+        self.id = id
+        self.title = title
+        self.isTV = isTV
+        self.rank = rank
+    }
+}
+
+/// A review's rank as it should be now.
+public struct ReviewRank: Equatable, Sendable {
+    public let id: String
+    public let rank: Int?
+
+    public init(id: String, rank: Int?) {
+        self.id = id
+        self.rank = rank
+    }
+}
+
+/// My reviews whose titles have moved in my lists since the rank on them was saved,
+/// with where they stand now (nil once a title leaves the list). A review shows where
+/// its author ranks the title today, not where it was when written.
+public func reviewRankChanges(_ reviews: [MyReview], movies: [Title], tv: [Title]) -> [ReviewRank] {
+    func places(_ list: [Title]) -> [TitleID: Int] {
+        var found: [TitleID: Int] = [:]
+        for (index, title) in list.enumerated() where found[title.id] == nil { found[title.id] = index + 1 }
+        return found
+    }
+    let movie = places(movies), show = places(tv)
+    return reviews.compactMap { review in
+        let now = (review.isTV ? show : movie)[review.title]
+        return now == review.rank ? nil : ReviewRank(id: review.id, rank: now)
+    }
+}

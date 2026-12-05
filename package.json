@@ -7,6 +7,7 @@
     "test:rules": "npx -y firebase-tools@15.37.0 emulators:exec --only firestore --project demo-movi 'node --test --test-concurrency=1 tests/emulator/*.test.mjs'",
     "ios:awards": "esbuild src/core/awards-ios.mjs --bundle --format=iife --target=es2020 --charset=utf8 --outfile=ios/Movi/Resources/awards.js",
     "fixtures": "node scripts/build-fixtures.mjs",
+    "functions:build": "esbuild firebase/functions/src/index.mjs --bundle --platform=node --format=esm --target=node22 --external:firebase-admin --external:firebase-functions --outfile=firebase/functions/lib/index.js",
     "practice": "npx -y firebase-tools@15.37.0 emulators:start --only auth,firestore --project demo-movi"
   },
   "devDependencies": {
