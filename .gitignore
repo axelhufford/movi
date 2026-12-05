@@ -1,3 +1,7 @@
 node_modules/
 .claude/
 firestore-debug.log
+
+# Cloud Functions: installed and built at deploy.
+firebase/functions/node_modules/
+firebase/functions/lib/

@@ -15,6 +15,12 @@
 			<array><string>movirank</string></array>
 		</dict>
 	</array>
+	<!-- Push.swift's AppDelegate hands Firebase the notification token itself. -->
+	<key>FirebaseAppDelegateProxyEnabled</key>
+	<false/>
+	<!-- Push.swift starts Messaging, and only where it can work. -->
+	<key>FirebaseMessagingAutoInitEnabled</key>
+	<false/>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Saves the share cards you make to your photos.</string>
 	<!-- To know whether to offer Instagram. -->

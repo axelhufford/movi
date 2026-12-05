@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cleanReview, reviewId, reviewLength, reviewProblem, titleReviews } from "../src/core/reviews.mjs";
+import { cleanReview, reviewId, reviewLength, reviewProblem, reviewRankChanges, titleReviews } from "../src/core/reviews.mjs";
 import { likedWhat } from "../src/core/likes.mjs";
 
 test("the words as saved", () => {
@@ -34,6 +34,7 @@ test("reviews match the fixtures the iPhone app is held to", () => {
       assert.equal(reviewLength(c.text), c.length);
       assert.equal(reviewProblem(c.text), c.problem);
     } else if ("id" in c) assert.equal(reviewId(c.uid, c.title, c.isTV), c.id);
+    else if ("changes" in c) assert.deepEqual(reviewRankChanges(c.mine, c.movies, c.tvShows), c.changes);
     else assert.deepEqual(titleReviews(c.reviews, "me", new Set(c.following), new Set(c.blocked)).map(r => r._id), c.shown);
   }
 });

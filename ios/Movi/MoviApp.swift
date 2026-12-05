@@ -4,6 +4,7 @@ import SwiftUI
 
 @main
 struct MoviApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var account = Account()
     @State private var link: WidgetLink?
     @State private var webLink: WebLink?
@@ -16,8 +17,15 @@ struct MoviApp: App {
                 .environment(account)
                 .environment(account.store)
                 .environment(account.social)
+                .environment(account.push)
                 .environment(updates)
                 .task { await updates.check() }
+                // A tapped notification opens what it's about, as a link would.
+                .onChange(of: account.push.opened) { _, url in
+                    guard let url else { return }
+                    account.push.opened = nil
+                    if let opened = WebLink(url) { webLink = opened }
+                }
                 .onOpenURL { url in
                     // Universal links to movirank.com arrive here too.
                     if let opened = WidgetLink(url) { link = opened }
@@ -28,7 +36,10 @@ struct MoviApp: App {
         .onChange(of: scenePhase) { _, phase in
             guard phase != .inactive else { return }
             save()
-            if phase == .active { Task { await updates.check() } }
+            if phase == .active {
+                Task { await updates.check() }
+                Task { await account.push.refresh() }
+            }
         }
     }
 

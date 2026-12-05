@@ -86,6 +86,22 @@ test("rewording it", async () => {
   await no(edit("ann", { text: "Words." }, "ann_ranked"), "words on a ranking post");
 });
 
+test("its rank follows the author's lists, without marking it edited", async () => {
+  await write("ann");
+  const rank = (value, by = "ann", path = id("ann")) => commit(by, [`activity/${path}`, { rank: value }, "merge"]);
+  await yes(rank(7), "a new place");
+  await yes(rank(null), "no longer ranked");
+  await no(rank("7"), "not a number");
+  await no(rank(2, "bob"), "someone else's review");
+  await no(commit("ann", [`activity/${id("ann")}`, { rank: 2, text: "Sneaked in." }, "merge"]), "words along with it, unmarked");
+  await commit("owner", ["activity/ann_ranked", { uid: "ann", type: "ranked", rank: 3, visibility: "public", timestamp: 1 }]);
+  await no(rank(1, "ann", "ann_ranked"), "a ranking post, which records where it went then");
+  // Finding my own reviews to move them.
+  assert.equal(await query("ann", "activity", [where("uid", "EQUAL", "ann"), where("type", "EQUAL", "review")]), 1);
+  await write("pat", { visibility: "followers" });
+  assert.equal(await query("pat", "activity", [where("uid", "EQUAL", "pat"), where("type", "EQUAL", "review")]), 1, "a private author too");
+});
+
 test("who sees it: the same as any post", async () => {
   await follow("ann", "pat");
   await write("pat", { visibility: "followers" });

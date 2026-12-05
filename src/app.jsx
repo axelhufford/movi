@@ -5,6 +5,7 @@
     import { computeStats } from "./core/stats.mjs";
     import { mergeImported, parseLetterboxdRatings, ratingsFileName } from "./core/letterboxd.mjs";
     import { mergeLists } from "./core/merge.mjs";
+    import { watchOptions, watchRegion } from "./core/watch.mjs";
     import { createSync, rebaseList } from "./core/sync.mjs";
     import { createCloud } from "./cloud.mjs";
     import { createSocial } from "./social.mjs";
@@ -12,7 +13,7 @@
     import { createEraser, rankingsCopy } from "./account.mjs";
     import { deleteAccount, finishDeletion } from "./core/deletion.mjs";
     import { accountProof, joinExisting } from "./core/joining.mjs";
-    import { AddAppleModal, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, FeedTab, InviteModal, ProfileHeader, TitleReviews, UsernameModal, profileLink, useSocial } from "./social-ui.jsx";
+    import { AddAppleModal, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, DiaryList, FeedTab, InviteModal, ProfileHeader, TitleDiary, TitleReviews, UsernameModal, profileLink, useSocial } from "./social-ui.jsx";
 
     const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -2241,6 +2242,8 @@
                 onClick={() => { setProfileTab("movies"); onTabChange && onTabChange("movies"); }}>Movies ({movieList.length})</button>
               <button className={`profile-subtab ${profileTab === "tv" ? "active" : ""}`}
                 onClick={() => { setProfileTab("tv"); onTabChange && onTabChange("tv"); }}>TV Shows ({tvList.length})</button>
+              <button className={`profile-subtab ${profileTab === "diary" ? "active" : ""}`}
+                onClick={() => setProfileTab("diary")}>Diary</button>
             </div>
             {hasChanges && (
               <button className="profile-back" onClick={handleAdminSave}
@@ -2250,7 +2253,9 @@
             )}
             <button className="profile-back" onClick={onBack}>&#x2190; Back</button>
           </div>
-          {isAdmin ? (
+          {profileTab === "diary" ? (
+            <DiaryList ctx={ctx} uid={uid} onMovieClick={(movie, tv) => { onTabChange && onTabChange(tv ? "tv" : "movies"); onMovieClick(movie); }} />
+          ) : isAdmin ? (
             <RankedList list={activeList} readOnly={false}
               onRemove={handleAdminRemove} onMove={handleAdminMove}
               onClear={() => profileTab === "movies" ? setEditedMovies([]) : setEditedTv([])}
@@ -2730,7 +2735,7 @@
         var cancelled = false;
         setLoading(true);
         var type = isTV ? "tv" : "movie";
-        var detailUrl = "https://api.themoviedb.org/3/" + type + "/" + id + "?api_key=" + TMDB_API_KEY + "&language=en-US&append_to_response=credits";
+        var detailUrl = "https://api.themoviedb.org/3/" + type + "/" + id + "?api_key=" + TMDB_API_KEY + "&language=en-US&append_to_response=credits,watch/providers";
 
         fetch(detailUrl).then(function(r) {
           if (!r.ok) throw new Error("TMDB " + r.status);
@@ -2762,6 +2767,7 @@
             tmdbRating: data.vote_average || null,
             runtime: data.runtime || (data.episode_run_time && data.episode_run_time[0]) || null,
             seasons: data.number_of_seasons || null,
+            watch: watchOptions(data["watch/providers"] && data["watch/providers"].results, watchRegion(navigator.language)),
           });
           setLoading(false);
         }).catch(function() {
@@ -2773,6 +2779,37 @@
       }, [id, isTV]);
 
       return { detail: detail, loading: loading, failed: failed };
+    }
+
+    // Which services have a title in this country. TMDB gets the list from
+    // JustWatch, whose terms ask for the credit underneath.
+    function WhereToWatch({ options }) {
+      if (!options) return null;
+      var rows = [["Stream", options.stream], ["Free", options.free], ["Rent or buy", options.buy]];
+      return (
+        <section className="watch" aria-label="Where to watch">
+          <div className="watch-heading">Where to watch</div>
+          {rows.map(function(r) {
+            if (!r[1].length) return null;
+            return (
+              <div className="watch-row" key={r[0]}>
+                <span className="movie-detail-meta-label">{r[0]}</span>
+                <div className="watch-logos">
+                  {r[1].slice(0, 12).map(function(p) {
+                    return p.logo
+                      ? <img key={p.id} className="watch-logo" src={"https://image.tmdb.org/t/p/w92" + p.logo} alt={p.name} title={p.name} loading="lazy" />
+                      : <span key={p.id} className="watch-logo watch-logo-name">{p.name}</span>;
+                  })}
+                </div>
+              </div>
+            );
+          })}
+          <div className="watch-credit">
+            {options.link && <><a href={options.link} target="_blank" rel="noopener noreferrer">Prices and links on TMDB</a>{" · "}</>}
+            Streaming data from JustWatch
+          </div>
+        </section>
+      );
     }
 
     // A movie or show's own shareable page.
@@ -2862,6 +2899,7 @@
                   )}
                 </div>
               )}
+              {detail && <WhereToWatch options={detail.watch} />}
               <div className="title-page-actions">
                 {isRanked ? (
                   <>
@@ -2880,6 +2918,7 @@
               </div>
             </div>
           </article>
+          {ctx && <TitleDiary ctx={ctx} movie={movie} isTV={isTV} isRanked={isRanked} />}
           {ctx && <TitleReviews ctx={ctx} movie={movie} isTV={isTV} myRank={isRanked ? rankIndex + 1 : null} timeAgo={timeAgo} />}
         </main>
       );
@@ -2956,6 +2995,7 @@
                   )}
                 </div>
               )}
+              {tmdbDetail && <WhereToWatch options={tmdbDetail.watch} />}
             </div>
             {!isCustomTitle(movie.id) && (
               <div className="movie-detail-links">
@@ -2980,6 +3020,7 @@
             )}
             {ctx && (
               <div className="movie-detail-reviews">
+                <TitleDiary key={"d" + (isTV ? "t" : "m") + movie.id} ctx={ctx} movie={movie} isTV={isTV} isRanked={isRanked} />
                 <TitleReviews key={(isTV ? "t" : "m") + movie.id} ctx={ctx} movie={movie} isTV={isTV} myRank={isRanked ? rankIndex + 1 : null}
                   startWriting={writeReview} timeAgo={timeAgo} />
               </div>
@@ -3174,6 +3215,16 @@
         social.matchPostsToPrivacy(user.uid, isPrivate).catch(e => { settledRef.current = ""; console.error("Older posts not updated:", e); });
         if (!isPrivate && connections.requests.size) social.approveAll(user.uid, [...connections.requests.keys()]).catch(e => console.error(e));
       }, [user, account.card, connections.ready, syncStatus, isPrivate]);
+
+      // Reviews show where I rank their titles now, so once the lists are saved the
+      // ranks on my reviews follow them.
+      useEffect(() => {
+        if (!user || !account.card || syncStatus !== "synced" || sync.pending()) return;
+        const timer = setTimeout(() => {
+          social.moveReviewRanks(user.uid, { movies: rankedList, tvShows: tvRankedList }).catch(e => console.error("Review ranks not updated:", e));
+        }, 4000);
+        return () => clearTimeout(timer);
+      }, [user, account.card, syncStatus, rankedList, tvRankedList]);
 
       const isTV = mode === "tv";
       const activeList = isTV ? tvRankedList : rankedList;

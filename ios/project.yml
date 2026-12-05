@@ -24,6 +24,7 @@ targets:
       - package: MoviCore
       - { package: Firebase, product: FirebaseAuth }
       - { package: Firebase, product: FirebaseFirestore }
+      - { package: Firebase, product: FirebaseMessaging }
       - { package: GoogleSignIn, product: GoogleSignIn }
     settings:
       base:

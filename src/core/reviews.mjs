@@ -63,3 +63,23 @@ export function titleReviews(reviews, me, following = new Set(), blocked = new S
     .filter(r => !blocked.has(r.uid) && !seen.has(r._id) && seen.add(r._id))
     .sort((a, b) => group(a) - group(b) || b.at - a.at || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
 }
+
+// My reviews whose titles have moved in my lists since the rank on them was saved,
+// with where they stand now (null once a title leaves the list). A review shows
+// where its author ranks the title today, not where it was when written.
+// reviews: [{ _id, movieId, isTV, rank }]; movies, tvShows: ranked lists.
+export function reviewRankChanges(reviews, movies, tvShows) {
+  const places = list => {
+    const found = new Map();
+    (list || []).forEach((m, i) => { if (!found.has(String(m.id))) found.set(String(m.id), i + 1); });
+    return found;
+  };
+  const lists = { movie: places(movies), tv: places(tvShows) };
+  const changes = [];
+  for (const r of reviews) {
+    const now = lists[r.isTV ? "tv" : "movie"].get(String(r.movieId)) ?? null;
+    const had = Number.isInteger(r.rank) ? r.rank : null;
+    if (now !== had) changes.push({ id: r._id, rank: now });
+  }
+  return changes;
+}

@@ -346,6 +346,29 @@
     return merged;
   }
 
+  // src/core/watch.mjs
+  function row(lists) {
+    const seen2 = /* @__PURE__ */ new Set();
+    return lists.flat().filter((p) => p && Number.isInteger(p.provider_id) && typeof p.provider_name === "string").sort((a, b) => (a.display_priority ?? 9999) - (b.display_priority ?? 9999) || (a.provider_name < b.provider_name ? -1 : a.provider_name > b.provider_name ? 1 : 0)).filter((p) => !seen2.has(p.provider_id) && seen2.add(p.provider_id)).map((p) => ({ id: p.provider_id, name: p.provider_name, logo: typeof p.logo_path === "string" ? p.logo_path : null }));
+  }
+  function watchOptions(results, region) {
+    const found = results && typeof results === "object" ? results[String(region || "").toUpperCase()] : null;
+    if (!found || typeof found !== "object") return null;
+    const list = (key) => Array.isArray(found[key]) ? found[key] : [];
+    const stream = row([list("flatrate")]);
+    const taken = new Set(stream.map((p) => p.id));
+    const free = row([list("free"), list("ads")]).filter((p) => !taken.has(p.id));
+    free.forEach((p) => taken.add(p.id));
+    const buy = row([list("rent"), list("buy")]).filter((p) => !taken.has(p.id));
+    if (!stream.length && !free.length && !buy.length) return null;
+    const link = typeof found.link === "string" && found.link.startsWith("https://") ? found.link : null;
+    return { link, stream, free, buy };
+  }
+  function watchRegion(locale) {
+    const match = /[-_]([A-Za-z]{2})(?:$|[-_])/.exec(String(locale || ""));
+    return match ? match[1].toUpperCase() : "US";
+  }
+
   // src/core/sync.mjs
   var LISTS2 = ["movies", "tvShows", "watchlist", "tvWatchlist"];
   var COUNTS = { movies: "movieCount", tvShows: "tvShowCount", watchlist: "watchlistCount", tvWatchlist: "tvWatchlistCount" };
@@ -824,8 +847,8 @@
       });
       if (!response.ok) throw new Error("Couldn't list backups: " + response.status);
       const rows = await response.json();
-      if (rows.some((row) => row.error)) throw new Error("Couldn't list backups");
-      return rows.filter((row) => row.document).map((row) => row.document.name.split("/").pop());
+      if (rows.some((row2) => row2.error)) throw new Error("Couldn't list backups");
+      return rows.filter((row2) => row2.document).map((row2) => row2.document.name.split("/").pop());
     }
     return {
       watch(uid, onProfile, onError) {
@@ -908,6 +931,23 @@
     const seen2 = /* @__PURE__ */ new Set();
     const group = (r) => r.uid === me ? 0 : following.has(r.uid) ? 1 : 2;
     return reviews.filter((r) => !blocked.has(r.uid) && !seen2.has(r._id) && seen2.add(r._id)).sort((a, b) => group(a) - group(b) || b.at - a.at || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
+  }
+  function reviewRankChanges(reviews, movies, tvShows) {
+    const places2 = (list) => {
+      const found = /* @__PURE__ */ new Map();
+      (list || []).forEach((m, i) => {
+        if (!found.has(String(m.id))) found.set(String(m.id), i + 1);
+      });
+      return found;
+    };
+    const lists = { movie: places2(movies), tv: places2(tvShows) };
+    const changes = [];
+    for (const r of reviews) {
+      const now = lists[r.isTV ? "tv" : "movie"].get(String(r.movieId)) ?? null;
+      const had = Number.isInteger(r.rank) ? r.rank : null;
+      if (now !== had) changes.push({ id: r._id, rank: now });
+    }
+    return changes;
   }
 
   // src/social.mjs
@@ -1166,6 +1206,40 @@
         spoilers: !!spoilers
       });
     }
+    async function moveReviewRanks(me, { movies, tvShows }) {
+      const snap = await activity.where("uid", "==", me).where("type", "==", "review").get();
+      const mine = snap.docs.map((d) => {
+        const data = d.data();
+        return { _id: d.id, movieId: data.movie && data.movie.id, isTV: !!data.isTV, rank: data.rank };
+      });
+      const changes = reviewRankChanges(mine, movies, tvShows);
+      for (let i = 0; i < changes.length; i += 400) {
+        const batch = db2.batch();
+        changes.slice(i, i + 400).forEach((c) => batch.update(activity.doc(c.id), { rank: c.rank }));
+        await batch.commit();
+      }
+      return changes.length;
+    }
+    const diaryOf = (uid) => db2.collection("profiles").doc(uid).collection("diary");
+    const asEntry = (d) => {
+      const data = d.data({ serverTimestamps: "estimate" });
+      return { ...data, _id: d.id, at: data.at && data.at.toMillis ? data.at.toMillis() : 0 };
+    };
+    async function diary(uid, limit = 500) {
+      const snap = await diaryOf(uid).orderBy("day", "desc").limit(limit).get();
+      return snap.docs.map(asEntry);
+    }
+    async function watchesOfTitle(me, titleId, isTV) {
+      const snap = await diaryOf(me).where("titleId", "==", titleId).where("isTV", "==", !!isTV).get();
+      return snap.docs.map(asEntry);
+    }
+    async function logWatch(me, { movie, isTV, day, rewatch }) {
+      const ref = diaryOf(me).doc();
+      await ref.set({ titleId: movie.id, isTV: !!isTV, title: movie.title || "", poster: movie.poster || null, year: movie.year || "", day, rewatch: !!rewatch, at: now() });
+      return ref.id;
+    }
+    const changeWatch = (me, id, { day, rewatch }) => diaryOf(me).doc(id).update({ day, rewatch: !!rewatch });
+    const deleteWatch = (me, id) => diaryOf(me).doc(id).delete();
     async function deleteReview(review) {
       const ref = activity.doc(review._id);
       const liked = await ref.collection("likes").get();
@@ -1262,6 +1336,12 @@
       reviewsOf,
       saveReview,
       deleteReview,
+      moveReviewRanks,
+      diary,
+      watchesOfTitle,
+      logWatch,
+      changeWatch,
+      deleteWatch,
       matchPostsToPrivacy,
       search,
       suggestFriends,
@@ -2028,7 +2108,9 @@
           db2.collection("follows").where("follower", "==", uid),
           db2.collection("follows").where("followee", "==", uid),
           db2.collection("blocks").where("blocker", "==", uid),
-          doc("profiles", uid).collection("backups")
+          doc("profiles", uid).collection("backups"),
+          doc("profiles", uid).collection("diary"),
+          doc("notify", uid).collection("devices")
         ];
         for (const query of mine) {
           const found = await query.get({ source: "server" });
@@ -2049,6 +2131,7 @@
           tx.set(doc("deleted", uid), { at: firebase2.firestore.FieldValue.serverTimestamp() });
           tx.delete(doc("profiles", uid));
           tx.delete(doc("users", uid));
+          tx.delete(doc("notify", uid));
           if (held && held.exists && held.data().uid === uid) tx.delete(held.ref);
         });
       }
@@ -2237,7 +2320,7 @@
     bits = stream.map((w) => w.toString(2).padStart(8, "0")).join("").padEnd(free.length, "0");
     let best = null;
     MASKS.forEach((mask, id) => {
-      const m = base.map((row) => [...row]);
+      const m = base.map((row2) => [...row2]);
       free.forEach(([r, c], i) => {
         m[r][c] = bits[i] === "1" !== mask(r, c);
       });
@@ -2278,6 +2361,35 @@
     return items.sort((a, b) => b.at - a.at || order[a.kind] - order[b.kind] || (a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0)).slice(0, limit);
   }
   var unseen = (items, since) => items.filter((i) => i.at > since).length;
+
+  // src/core/diary.mjs
+  var DAY2 = /^(\d{4})-(\d{2})-(\d{2})$/;
+  function dayOf(date) {
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+  function validDay(day, today) {
+    const m = DAY2.exec(String(day));
+    if (!m) return false;
+    const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const days = [31, y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    return y >= 1888 && mo >= 1 && mo <= 12 && d >= 1 && d <= days[mo - 1] && day <= today;
+  }
+  function sortDiary(entries) {
+    return [...entries].sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0) || (b.at || 0) - (a.at || 0) || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
+  }
+  function diaryMonths(entries) {
+    const months = [];
+    for (const entry of sortDiary(entries)) {
+      const month = entry.day.slice(0, 7);
+      if (!months.length || months[months.length - 1].month !== month) months.push({ month, entries: [] });
+      months[months.length - 1].entries.push(entry);
+    }
+    return months;
+  }
+  function seenBefore(entries, titleId, isTV, wasRanked) {
+    return !!wasRanked || entries.some((e) => String(e.titleId) === String(titleId) && !!e.isTV === !!isTV);
+  }
 
   // src/social-ui.jsx
   var { useState, useEffect, useRef, useMemo, useCallback } = React;
@@ -2584,7 +2696,7 @@
     const link = profileLink(card);
     const rows = useMemo(() => qr(link), [link]);
     const n = rows.length + 8;
-    const path = rows.map((row, r) => row.map((dark, c) => dark ? `M${c + 4} ${r + 4}h1v1h-1z` : "").join("")).join("");
+    const path = rows.map((row2, r) => row2.map((dark, c) => dark ? `M${c + 4} ${r + 4}h1v1h-1z` : "").join("")).join("");
     const share = () => {
       if (navigator.share) navigator.share({ title: "Movirank", text: `Follow me on Movirank: @${card.username}`, url: link }).catch(() => {
       });
@@ -2794,10 +2906,107 @@
         ctx.toast("Couldn't delete the review. Try again.");
       }
     }
-    const head = (r, person) => /* @__PURE__ */ React.createElement("div", { className: "review-head" }, /* @__PURE__ */ React.createElement("button", { className: "feed-avatar", "aria-label": `See ${person.displayName}'s profile`, onClick: () => ctx.onViewProfile(r.uid) }, /* @__PURE__ */ React.createElement(Avatar, { person, size: 28 })), /* @__PURE__ */ React.createElement("button", { className: "review-name", onClick: () => ctx.onViewProfile(r.uid) }, r.uid === ctx.uid ? "You" : person.displayName), Number.isInteger(r.rank) && /* @__PURE__ */ React.createElement("span", { className: "review-rank" }, "ranked it #", r.rank), /* @__PURE__ */ React.createElement("span", { className: "activity-time" }, timeAgo2(r.at), r.editedAt ? " \xB7 edited" : ""));
+    const head = (r, person) => /* @__PURE__ */ React.createElement("div", { className: "review-head" }, /* @__PURE__ */ React.createElement("button", { className: "feed-avatar", "aria-label": `See ${person.displayName}'s profile`, onClick: () => ctx.onViewProfile(r.uid) }, /* @__PURE__ */ React.createElement(Avatar, { person, size: 28 })), /* @__PURE__ */ React.createElement("button", { className: "review-name", onClick: () => ctx.onViewProfile(r.uid) }, r.uid === ctx.uid ? "You" : person.displayName), Number.isInteger(r.rank) && /* @__PURE__ */ React.createElement("span", { className: "review-rank" }, r.uid === ctx.uid ? "rank" : "ranks", " it #", r.rank), /* @__PURE__ */ React.createElement("span", { className: "activity-time" }, timeAgo2(r.at), r.editedAt ? " \xB7 edited" : ""));
     return /* @__PURE__ */ React.createElement("section", { className: "reviews", "aria-label": "Reviews" }, /* @__PURE__ */ React.createElement("h3", { className: "reviews-title" }, "Reviews", others.length + (mine ? 1 : 0) > 0 ? ` (${others.length + (mine ? 1 : 0)})` : ""), writing && canWrite ? /* @__PURE__ */ React.createElement(ReviewEditor, { review: mine, onSave: save, onCancel: () => setWriting(false) }) : mine ? /* @__PURE__ */ React.createElement("div", { className: "review mine" }, head(mine, { ...ctx.identity(), uid: ctx.uid }), /* @__PURE__ */ React.createElement(ReviewText, { review: mine, mine: true }), mine.spoilers && /* @__PURE__ */ React.createElement("div", { className: "review-rank" }, "Marked as having spoilers"), /* @__PURE__ */ React.createElement("div", { className: "review-actions" }, /* @__PURE__ */ React.createElement("button", { onClick: () => setWriting(true) }, "Edit"), /* @__PURE__ */ React.createElement("button", { onClick: remove }, "Delete"))) : canWrite ? /* @__PURE__ */ React.createElement("button", { className: "title-page-btn review-write", onClick: () => {
       if (!ctx.needUsername()) setWriting(true);
     } }, "Write a review") : null, !reviews ? /* @__PURE__ */ React.createElement(Loading, null) : others.filter((r) => named.has(r.uid)).map((r) => /* @__PURE__ */ React.createElement("div", { key: r._id, className: "review" }, head(r, named.get(r.uid)), /* @__PURE__ */ React.createElement(ReviewText, { review: r }), ctx.uid && /* @__PURE__ */ React.createElement("div", { className: "review-actions" }, /* @__PURE__ */ React.createElement("button", { onClick: () => setReporting(r) }, "Report")))), reporting && named.get(reporting.uid) && /* @__PURE__ */ React.createElement(ReportModal, { person: named.get(reporting.uid), post: reporting, ctx, onClose: () => setReporting(null), onToast: ctx.toast }));
+  }
+  var shownDay = (day) => (/* @__PURE__ */ new Date(day + "T12:00:00")).toLocaleDateString(void 0, { month: "short", day: "numeric", year: "numeric" });
+  function WatchForm({ entry, rewatch, onSave, onCancel, onRemove }) {
+    const today = dayOf(/* @__PURE__ */ new Date());
+    const [day, setDay] = useState(entry ? entry.day : today);
+    const [again, setAgain] = useState(entry ? !!entry.rewatch : !!rewatch);
+    const [busy, setBusy] = useState(false);
+    const ok = validDay(day, today);
+    async function run(work) {
+      setBusy(true);
+      if (!await work()) setBusy(false);
+    }
+    return /* @__PURE__ */ React.createElement("form", { className: "watch-form", onSubmit: (e) => {
+      e.preventDefault();
+      if (ok) run(() => onSave({ day, rewatch: again }));
+    } }, /* @__PURE__ */ React.createElement("label", { className: "watch-form-day" }, "Watched ", /* @__PURE__ */ React.createElement("input", { className: "auth-input", type: "date", value: day, min: "1888-01-01", max: today, required: true, onChange: (e) => setDay(e.target.value) })), /* @__PURE__ */ React.createElement("label", { className: "review-spoiler-check" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: again, onChange: (e) => setAgain(e.target.checked) }), " Seen it before"), /* @__PURE__ */ React.createElement("div", { className: "review-editor-row" }, onRemove && /* @__PURE__ */ React.createElement("button", { type: "button", className: "title-page-btn", disabled: busy, onClick: () => run(onRemove) }, "Remove"), /* @__PURE__ */ React.createElement("button", { type: "button", className: "title-page-btn", disabled: busy, onClick: onCancel }, "Cancel"), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "title-page-btn primary", disabled: busy || !ok }, busy ? "Saving\u2026" : "Save")));
+  }
+  function TitleDiary({ ctx, movie, isTV, isRanked }) {
+    const [watches, setWatches] = useState(null);
+    const [editing, setEditing] = useState(null);
+    const [again, setAgain] = useState(0);
+    const signedIn = !!(ctx.social && ctx.uid);
+    useEffect(() => {
+      if (!signedIn || !movie) return;
+      let on = true;
+      ctx.social.watchesOfTitle(ctx.uid, movie.id, isTV).then(
+        (w) => {
+          if (on) setWatches(sortDiary(w));
+        },
+        (e) => {
+          console.error("Diary couldn't load:", e);
+          if (on) setWatches([]);
+        }
+      );
+      return () => {
+        on = false;
+      };
+    }, [ctx.uid, movie && movie.id, isTV, again]);
+    if (!signedIn || !movie) return null;
+    async function act(work, said) {
+      try {
+        await work();
+        setEditing(null);
+        setAgain((a) => a + 1);
+        ctx.toast(said);
+        return true;
+      } catch (e) {
+        console.error(e);
+        ctx.toast("Couldn't update your diary. Check your connection and try again.");
+        return false;
+      }
+    }
+    const list = watches || [];
+    return /* @__PURE__ */ React.createElement("section", { className: "diary", "aria-label": "Diary" }, /* @__PURE__ */ React.createElement("div", { className: "diary-head" }, /* @__PURE__ */ React.createElement("h3", { className: "reviews-title" }, "Diary"), editing === null && /* @__PURE__ */ React.createElement("button", { className: "title-page-btn", onClick: () => setEditing("new") }, "Log a watch")), editing === "new" && /* @__PURE__ */ React.createElement(
+      WatchForm,
+      {
+        rewatch: seenBefore(list, movie.id, isTV, isRanked),
+        onCancel: () => setEditing(null),
+        onSave: (w) => act(() => ctx.social.logWatch(ctx.uid, { movie, isTV, ...w }), "Added to your diary")
+      }
+    ), watches && !list.length && editing !== "new" && /* @__PURE__ */ React.createElement("p", { className: "diary-empty" }, "Keep track of when you watched it."), list.map((w) => editing && editing._id === w._id ? /* @__PURE__ */ React.createElement(
+      WatchForm,
+      {
+        key: w._id,
+        entry: w,
+        onCancel: () => setEditing(null),
+        onSave: (c) => act(() => ctx.social.changeWatch(ctx.uid, w._id, c), "Diary updated"),
+        onRemove: () => act(() => ctx.social.deleteWatch(ctx.uid, w._id), "Taken out of your diary")
+      }
+    ) : /* @__PURE__ */ React.createElement("div", { key: w._id, className: "diary-watch" }, /* @__PURE__ */ React.createElement("span", null, "Watched ", shownDay(w.day), w.rewatch ? /* @__PURE__ */ React.createElement("span", { className: "review-rank" }, " \xB7 Rewatch") : null), editing === null && /* @__PURE__ */ React.createElement("button", { className: "diary-edit", onClick: () => setEditing(w) }, "Change"))));
+  }
+  function DiaryList({ ctx, uid, onMovieClick }) {
+    const [entries, setEntries] = useState(null);
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+      if (!ctx.social) return;
+      let on = true;
+      setEntries(null);
+      setFailed(false);
+      ctx.social.diary(uid).then((e) => {
+        if (on) setEntries(e);
+      }, (e) => {
+        console.error("Diary couldn't load:", e);
+        if (on) setFailed(true);
+      });
+      return () => {
+        on = false;
+      };
+    }, [uid]);
+    if (failed) return /* @__PURE__ */ React.createElement("p", { className: "diary-empty" }, "Couldn't load the diary.");
+    if (!entries) return /* @__PURE__ */ React.createElement(Loading, null);
+    if (!entries.length) return /* @__PURE__ */ React.createElement("p", { className: "diary-empty" }, uid === ctx.uid ? "Nothing logged yet. Log a watch from any title's page." : "Nothing logged yet.");
+    return /* @__PURE__ */ React.createElement("div", { className: "diary-list" }, diaryMonths(entries).map((m) => /* @__PURE__ */ React.createElement("section", { key: m.month, "aria-label": m.month }, /* @__PURE__ */ React.createElement("h3", { className: "diary-month" }, (/* @__PURE__ */ new Date(m.month + "-01T12:00:00")).toLocaleDateString(void 0, { month: "long", year: "numeric" })), m.entries.map((e) => {
+      const date = /* @__PURE__ */ new Date(e.day + "T12:00:00");
+      const movie = { id: e.titleId, title: e.title, year: e.year, poster: e.poster };
+      return /* @__PURE__ */ React.createElement("button", { key: e._id, className: "diary-row", onClick: () => onMovieClick(movie, !!e.isTV) }, /* @__PURE__ */ React.createElement("span", { className: "diary-date" }, /* @__PURE__ */ React.createElement("strong", null, date.getDate()), /* @__PURE__ */ React.createElement("small", null, date.toLocaleDateString(void 0, { weekday: "short" }))), e.poster ? /* @__PURE__ */ React.createElement("img", { src: "https://image.tmdb.org/t/p/w92" + e.poster, alt: "", className: "activity-poster" }) : /* @__PURE__ */ React.createElement("span", { className: "activity-poster diary-noposter" }), /* @__PURE__ */ React.createElement("span", { className: "diary-title" }, /* @__PURE__ */ React.createElement("strong", null, e.title), /* @__PURE__ */ React.createElement("small", null, [e.year, e.isTV ? "TV" : "", e.rewatch ? "Rewatch" : ""].filter(Boolean).join(" \xB7 "))));
+    }))));
   }
   function Likes({ ev, likers, ctx, onToggle, onShow }) {
     const mine = ev.uid === ctx.uid;
@@ -2820,7 +3029,7 @@
     const label = ev.isTV ? "TV show" : "movie";
     const name = /* @__PURE__ */ React.createElement("strong", null, person ? person.displayName : ev.displayName);
     const ending2 = (n) => n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th";
-    const text = ev.type === "ranked" && ev.movie ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " ranked ", /* @__PURE__ */ React.createElement("strong", null, ev.movie.title), " at #", ev.rank, ev.isTV ? " (TV)" : "") : ev.type === "top10" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, "\u2019s top 10 ", ev.isTV ? "TV shows" : "movies", " changed") : ev.type === "milestone" ? /* @__PURE__ */ React.createElement(React.Fragment, null, "\u{1F389} ", name, " ranked their ", ev.count, ending2(ev.count), " ", label, "!") : ev.type === "joined" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " joined Movirank!") : ev.type === "review" && ev.movie ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " reviewed ", /* @__PURE__ */ React.createElement("strong", null, ev.movie.title), ev.isTV ? " (TV)" : "", Number.isInteger(ev.rank) ? /* @__PURE__ */ React.createElement("span", { className: "review-rank" }, " \xB7 ranked #", ev.rank) : null) : null;
+    const text = ev.type === "ranked" && ev.movie ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " ranked ", /* @__PURE__ */ React.createElement("strong", null, ev.movie.title), " at #", ev.rank, ev.isTV ? " (TV)" : "") : ev.type === "top10" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, "\u2019s top 10 ", ev.isTV ? "TV shows" : "movies", " changed") : ev.type === "milestone" ? /* @__PURE__ */ React.createElement(React.Fragment, null, "\u{1F389} ", name, " ranked their ", ev.count, ending2(ev.count), " ", label, "!") : ev.type === "joined" ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " joined Movirank!") : ev.type === "review" && ev.movie ? /* @__PURE__ */ React.createElement(React.Fragment, null, name, " reviewed ", /* @__PURE__ */ React.createElement("strong", null, ev.movie.title), ev.isTV ? " (TV)" : "", Number.isInteger(ev.rank) ? /* @__PURE__ */ React.createElement("span", { className: "review-rank" }, " \xB7 ranks it #", ev.rank) : null) : null;
     if (!text) return null;
     const aboutTitle = (ev.type === "ranked" || ev.type === "review") && ev.movie;
     const open = aboutTitle ? () => onMovieClick(ev.movie, !!ev.isTV) : () => ctx.onViewProfile(ev.uid);
@@ -5186,6 +5395,13 @@
       "TV Shows (",
       tvList.length,
       ")"
+    ), /* @__PURE__ */ React.createElement(
+      "button",
+      {
+        className: `profile-subtab ${profileTab === "diary" ? "active" : ""}`,
+        onClick: () => setProfileTab("diary")
+      },
+      "Diary"
     )), hasChanges && /* @__PURE__ */ React.createElement(
       "button",
       {
@@ -5195,7 +5411,10 @@
         disabled: saving
       },
       saving ? "Saving..." : "Save Changes"
-    ), /* @__PURE__ */ React.createElement("button", { className: "profile-back", onClick: onBack }, "\u2190 Back")), isAdmin ? /* @__PURE__ */ React.createElement(
+    ), /* @__PURE__ */ React.createElement("button", { className: "profile-back", onClick: onBack }, "\u2190 Back")), profileTab === "diary" ? /* @__PURE__ */ React.createElement(DiaryList, { ctx, uid, onMovieClick: (movie, tv) => {
+      onTabChange && onTabChange(tv ? "tv" : "movies");
+      onMovieClick(movie);
+    } }) : isAdmin ? /* @__PURE__ */ React.createElement(
       RankedList,
       {
         list: activeList,
@@ -5549,7 +5768,7 @@
       var cancelled = false;
       setLoading(true);
       var type = isTV ? "tv" : "movie";
-      var detailUrl = "https://api.themoviedb.org/3/" + type + "/" + id + "?api_key=" + TMDB_API_KEY + "&language=en-US&append_to_response=credits";
+      var detailUrl = "https://api.themoviedb.org/3/" + type + "/" + id + "?api_key=" + TMDB_API_KEY + "&language=en-US&append_to_response=credits,watch/providers";
       fetch(detailUrl).then(function(r) {
         if (!r.ok) throw new Error("TMDB " + r.status);
         return r.json();
@@ -5584,7 +5803,8 @@
           cast,
           tmdbRating: data.vote_average || null,
           runtime: data.runtime || data.episode_run_time && data.episode_run_time[0] || null,
-          seasons: data.number_of_seasons || null
+          seasons: data.number_of_seasons || null,
+          watch: watchOptions(data["watch/providers"] && data["watch/providers"].results, watchRegion(navigator.language))
         });
         setLoading(false);
       }).catch(function() {
@@ -5597,6 +5817,16 @@
       };
     }, [id, isTV]);
     return { detail, loading, failed };
+  }
+  function WhereToWatch({ options }) {
+    if (!options) return null;
+    var rows = [["Stream", options.stream], ["Free", options.free], ["Rent or buy", options.buy]];
+    return /* @__PURE__ */ React.createElement("section", { className: "watch", "aria-label": "Where to watch" }, /* @__PURE__ */ React.createElement("div", { className: "watch-heading" }, "Where to watch"), rows.map(function(r) {
+      if (!r[1].length) return null;
+      return /* @__PURE__ */ React.createElement("div", { className: "watch-row", key: r[0] }, /* @__PURE__ */ React.createElement("span", { className: "movie-detail-meta-label" }, r[0]), /* @__PURE__ */ React.createElement("div", { className: "watch-logos" }, r[1].slice(0, 12).map(function(p) {
+        return p.logo ? /* @__PURE__ */ React.createElement("img", { key: p.id, className: "watch-logo", src: "https://image.tmdb.org/t/p/w92" + p.logo, alt: p.name, title: p.name, loading: "lazy" }) : /* @__PURE__ */ React.createElement("span", { key: p.id, className: "watch-logo watch-logo-name" }, p.name);
+      })));
+    }), /* @__PURE__ */ React.createElement("div", { className: "watch-credit" }, options.link && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("a", { href: options.link, target: "_blank", rel: "noopener noreferrer" }, "Prices and links on TMDB"), " \xB7 "), "Streaming data from JustWatch"));
   }
   function TitlePage({ id, isTV, rankedList, watchlistIds, onRank, onWatchlist, onRerank, onShareCard, onToast, onHome, ctx }) {
     var catalogEntry = useMemo2(function() {
@@ -5634,7 +5864,7 @@
       movie.genre,
       detail && detail.runtime ? `${detail.runtime}m` : null,
       detail && detail.seasons ? `${detail.seasons} season${detail.seasons > 1 ? "s" : ""}` : null
-    ].filter(Boolean).join(" \xB7 ")), detail && detail.tmdbRating && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-rating" }, /* @__PURE__ */ React.createElement("span", { className: "tmdb-star" }, "\u2605"), " ", detail.tmdbRating.toFixed(1), "/10"), isRanked && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-rank" }, "Ranked ", /* @__PURE__ */ React.createElement("strong", null, "#", rankIndex + 1), " of ", rankedList.length, " \xB7 ", /* @__PURE__ */ React.createElement("span", { className: scoreClass(score) }, /* @__PURE__ */ React.createElement("strong", null, score.toFixed(1)))), nytRank && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-nyt" }, "#", nytRank, " on NYT\u2019s ", NYT_LIST_INFO[isTV ? "tv" : "movie"].name), tmdb.loading && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-loading" }, "Loading details..."), detail && detail.overview && /* @__PURE__ */ React.createElement("p", { className: "title-page-overview" }, detail.overview), detail && (detail.director || detail.cast.length > 0) && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta" }, detail.director && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta-row" }, /* @__PURE__ */ React.createElement("span", { className: "movie-detail-meta-label" }, isTV ? "Created by" : "Director"), detail.director), detail.cast.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta-row" }, /* @__PURE__ */ React.createElement("span", { className: "movie-detail-meta-label" }, "Cast"), detail.cast.join(", "))), /* @__PURE__ */ React.createElement("div", { className: "title-page-actions" }, isRanked ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "title-page-btn primary", onClick: function() {
+    ].filter(Boolean).join(" \xB7 ")), detail && detail.tmdbRating && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-rating" }, /* @__PURE__ */ React.createElement("span", { className: "tmdb-star" }, "\u2605"), " ", detail.tmdbRating.toFixed(1), "/10"), isRanked && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-rank" }, "Ranked ", /* @__PURE__ */ React.createElement("strong", null, "#", rankIndex + 1), " of ", rankedList.length, " \xB7 ", /* @__PURE__ */ React.createElement("span", { className: scoreClass(score) }, /* @__PURE__ */ React.createElement("strong", null, score.toFixed(1)))), nytRank && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-nyt" }, "#", nytRank, " on NYT\u2019s ", NYT_LIST_INFO[isTV ? "tv" : "movie"].name), tmdb.loading && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-loading" }, "Loading details..."), detail && detail.overview && /* @__PURE__ */ React.createElement("p", { className: "title-page-overview" }, detail.overview), detail && (detail.director || detail.cast.length > 0) && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta" }, detail.director && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta-row" }, /* @__PURE__ */ React.createElement("span", { className: "movie-detail-meta-label" }, isTV ? "Created by" : "Director"), detail.director), detail.cast.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta-row" }, /* @__PURE__ */ React.createElement("span", { className: "movie-detail-meta-label" }, "Cast"), detail.cast.join(", "))), detail && /* @__PURE__ */ React.createElement(WhereToWatch, { options: detail.watch }), /* @__PURE__ */ React.createElement("div", { className: "title-page-actions" }, isRanked ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", { className: "title-page-btn primary", onClick: function() {
       onShareCard(movie, isTV);
     } }, "Share card"), /* @__PURE__ */ React.createElement("button", { className: "title-page-btn", onClick: function() {
       onRerank(movie);
@@ -5644,7 +5874,7 @@
       onWatchlist(movie);
     } }, onWatchlistAlready ? "On your watchlist" : "Add to watchlist")), /* @__PURE__ */ React.createElement("button", { className: "title-page-btn", onClick: function() {
       copyTitleLink(id, isTV, onToast);
-    } }, "Copy link")))), ctx && /* @__PURE__ */ React.createElement(TitleReviews, { ctx, movie, isTV, myRank: isRanked ? rankIndex + 1 : null, timeAgo }));
+    } }, "Copy link")))), ctx && /* @__PURE__ */ React.createElement(TitleDiary, { ctx, movie, isTV, isRanked }), ctx && /* @__PURE__ */ React.createElement(TitleReviews, { ctx, movie, isTV, myRank: isRanked ? rankIndex + 1 : null, timeAgo }));
   }
   function MovieDetail({ movie, onClose, onRerank, onRemove, rankedList, isTV, onShareCard, onToast, ctx, writeReview }) {
     var tmdb = useTmdbDetail(movie ? movie.id : null, isTV);
@@ -5679,7 +5909,7 @@
       movie.genre,
       tmdbDetail && tmdbDetail.runtime ? `${tmdbDetail.runtime}m` : null,
       tmdbDetail && tmdbDetail.seasons ? `${tmdbDetail.seasons} season${tmdbDetail.seasons > 1 ? "s" : ""}` : null
-    ].filter(Boolean).join(" \xB7 ")), tmdbDetail && tmdbDetail.tmdbRating && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-rating" }, /* @__PURE__ */ React.createElement("span", { className: "tmdb-star" }, "\u2605"), " ", tmdbDetail.tmdbRating.toFixed(1), "/10"), isRanked && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-rank" }, "Ranked ", /* @__PURE__ */ React.createElement("strong", null, "#", rankIndex + 1), " of ", rankedList.length, " \xB7 ", /* @__PURE__ */ React.createElement("span", { className: scoreClass(score) }, /* @__PURE__ */ React.createElement("strong", null, score.toFixed(1)))), nytRankFor(movie.id, isTV) && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-nyt" }, "#", nytRankFor(movie.id, isTV), " on NYT\u2019s ", NYT_LIST_INFO[isTV ? "tv" : "movie"].name), detailLoading && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-loading" }, "Loading details..."), tmdbDetail && tmdbDetail.overview && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-overview" }, tmdbDetail.overview), tmdbDetail && (tmdbDetail.director || tmdbDetail.cast.length > 0) && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta" }, tmdbDetail.director && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta-row" }, /* @__PURE__ */ React.createElement("span", { className: "movie-detail-meta-label" }, isTV ? "Created by" : "Director"), tmdbDetail.director), tmdbDetail.cast.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta-row" }, /* @__PURE__ */ React.createElement("span", { className: "movie-detail-meta-label" }, "Cast"), tmdbDetail.cast.join(", ")))), !isCustomTitle(movie.id) && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-links" }, /* @__PURE__ */ React.createElement("a", { href: titlePath(movie.id, isTV) }, "Open page"), /* @__PURE__ */ React.createElement("button", { onClick: function() {
+    ].filter(Boolean).join(" \xB7 ")), tmdbDetail && tmdbDetail.tmdbRating && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-rating" }, /* @__PURE__ */ React.createElement("span", { className: "tmdb-star" }, "\u2605"), " ", tmdbDetail.tmdbRating.toFixed(1), "/10"), isRanked && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-rank" }, "Ranked ", /* @__PURE__ */ React.createElement("strong", null, "#", rankIndex + 1), " of ", rankedList.length, " \xB7 ", /* @__PURE__ */ React.createElement("span", { className: scoreClass(score) }, /* @__PURE__ */ React.createElement("strong", null, score.toFixed(1)))), nytRankFor(movie.id, isTV) && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-nyt" }, "#", nytRankFor(movie.id, isTV), " on NYT\u2019s ", NYT_LIST_INFO[isTV ? "tv" : "movie"].name), detailLoading && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-loading" }, "Loading details..."), tmdbDetail && tmdbDetail.overview && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-overview" }, tmdbDetail.overview), tmdbDetail && (tmdbDetail.director || tmdbDetail.cast.length > 0) && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta" }, tmdbDetail.director && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta-row" }, /* @__PURE__ */ React.createElement("span", { className: "movie-detail-meta-label" }, isTV ? "Created by" : "Director"), tmdbDetail.director), tmdbDetail.cast.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-meta-row" }, /* @__PURE__ */ React.createElement("span", { className: "movie-detail-meta-label" }, "Cast"), tmdbDetail.cast.join(", "))), tmdbDetail && /* @__PURE__ */ React.createElement(WhereToWatch, { options: tmdbDetail.watch })), !isCustomTitle(movie.id) && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-links" }, /* @__PURE__ */ React.createElement("a", { href: titlePath(movie.id, isTV) }, "Open page"), /* @__PURE__ */ React.createElement("button", { onClick: function() {
       copyTitleLink(movie.id, isTV, onToast);
     } }, "Copy link")), isRanked && onRerank && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-actions" }, onShareCard && /* @__PURE__ */ React.createElement("button", { className: "movie-detail-sharecard", onClick: function() {
       onShareCard(movie, isTV);
@@ -5690,7 +5920,7 @@
     } }, "Re-rank"), /* @__PURE__ */ React.createElement("button", { className: "movie-detail-remove", onClick: function() {
       onRemove(movie.id);
       onClose();
-    } }, "Remove")), ctx && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-reviews" }, /* @__PURE__ */ React.createElement(
+    } }, "Remove")), ctx && /* @__PURE__ */ React.createElement("div", { className: "movie-detail-reviews" }, /* @__PURE__ */ React.createElement(TitleDiary, { key: "d" + (isTV ? "t" : "m") + movie.id, ctx, movie, isTV, isRanked }), /* @__PURE__ */ React.createElement(
       TitleReviews,
       {
         key: (isTV ? "t" : "m") + movie.id,
@@ -5904,6 +6134,13 @@
       });
       if (!isPrivate && connections.requests.size) social.approveAll(user.uid, [...connections.requests.keys()]).catch((e) => console.error(e));
     }, [user, account.card, connections.ready, syncStatus, isPrivate]);
+    useEffect2(() => {
+      if (!user || !account.card || syncStatus !== "synced" || sync.pending()) return;
+      const timer = setTimeout(() => {
+        social.moveReviewRanks(user.uid, { movies: rankedList, tvShows: tvRankedList }).catch((e) => console.error("Review ranks not updated:", e));
+      }, 4e3);
+      return () => clearTimeout(timer);
+    }, [user, account.card, syncStatus, rankedList, tvRankedList]);
     const isTV = mode === "tv";
     const activeList = isTV ? tvRankedList : rankedList;
     const setActiveList = isTV ? setTvRankedList : setRankedList;

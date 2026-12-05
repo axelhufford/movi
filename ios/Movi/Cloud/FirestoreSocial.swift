@@ -59,6 +59,19 @@ import MoviCore
     func saveReview(_ me: String, _ title: Title, isTV: Bool, _ review: Review, isNew: Bool, isPrivate: Bool, name: String, photo: String?) async throws
     /// Deletes a review with its likes, which would otherwise come back on a new one.
     func deleteReview(_ post: String) async throws
+    /// This account's reviews, as far as keeping their ranks current goes.
+    func myReviews(_ me: String) async throws -> [MyReview]
+    /// Sets the rank on some of this account's reviews, without marking them edited.
+    func moveRanks(_ changes: [ReviewRank]) async throws
+
+    /// Someone's diary, newest day first.
+    func diary(of uid: String, limit: Int) async throws -> [DiaryEntry]
+    /// An id for a new watch, known before it's sent.
+    func newWatchID(_ me: String) -> String
+    /// Returns once the server has it; offline, Firestore sends it on reconnecting.
+    func logWatch(_ me: String, _ entry: DiaryEntry) async throws
+    func changeWatch(_ me: String, _ id: String, day: String, rewatch: Bool) async throws
+    func deleteWatch(_ me: String, _ id: String) async throws
 }
 
 /// Someone's like on one of this account's posts.
@@ -468,6 +481,59 @@ final class FirestoreSocial: SocialBackend {
     nonisolated func deleteReview(_ post: String) async throws {
         let likes = try await Self.db.collection("activity").document(post).collection("likes").getDocuments(source: .server).documents
         try await Self.send(likes.map { .delete(path: $0.reference.path) } + [.delete(path: "activity/\(post)")])
+    }
+
+    nonisolated func myReviews(_ me: String) async throws -> [MyReview] {
+        let found = try await Self.db.collection("activity").whereField("uid", isEqualTo: me).whereField("type", isEqualTo: "review")
+            .getDocuments(source: .server)
+        return found.documents.compactMap { document in
+            guard let post = (try? document.data(as: StoredPost.self))?.post(id: document.documentID),
+                  case .review(let title, let review) = post.event else { return nil }
+            return MyReview(id: post.id, title: title.id, isTV: post.isTV, rank: review.rank)
+        }
+    }
+
+    nonisolated func moveRanks(_ changes: [ReviewRank]) async throws {
+        for start in stride(from: 0, to: changes.count, by: 400) {
+            let batch = Self.db.batch()
+            for change in changes[start..<min(start + 400, changes.count)] {
+                batch.updateData(["rank": change.rank.map { $0 as Any } ?? NSNull()], forDocument: Self.db.collection("activity").document(change.id))
+            }
+            try await batch.commit()
+        }
+    }
+
+    // MARK: Diary
+
+    private nonisolated static func diary(_ uid: String) -> CollectionReference { db.collection("profiles").document(uid).collection("diary") }
+
+    nonisolated func diary(of uid: String, limit: Int) async throws -> [DiaryEntry] {
+        try await Self.diary(uid).order(by: "day", descending: true).limit(to: limit).getDocuments().documents.compactMap { document in
+            let data = document.data(with: .estimate)
+            let id: TitleID? = (data["titleId"] as? NSNumber).map { .tmdb($0.intValue) } ?? (data["titleId"] as? String).map { .custom($0) }
+            guard let id, let name = data["title"] as? String, let day = data["day"] as? String else { return nil }
+            return DiaryEntry(id: document.documentID, title: Title(id: id, title: name, year: data["year"] as? String ?? "", poster: data["poster"] as? String),
+                              isTV: data["isTV"] as? Bool ?? false, day: day, rewatch: data["rewatch"] as? Bool ?? false,
+                              at: (data["at"] as? Timestamp)?.dateValue() ?? .now)
+        }
+    }
+
+    nonisolated func newWatchID(_ me: String) -> String { Self.diary(me).document().documentID }
+
+    nonisolated func logWatch(_ me: String, _ entry: DiaryEntry) async throws {
+        try await Self.diary(me).document(entry.id).setData([
+            "titleId": Self.stored(entry.title.id), "isTV": entry.isTV, "title": entry.title.title,
+            "poster": entry.title.poster.map { $0 as Any } ?? NSNull(), "year": entry.title.year,
+            "day": entry.day, "rewatch": entry.rewatch, "at": FieldValue.serverTimestamp(),
+        ])
+    }
+
+    nonisolated func changeWatch(_ me: String, _ id: String, day: String, rewatch: Bool) async throws {
+        try await Self.diary(me).document(id).updateData(["day": day, "rewatch": rewatch])
+    }
+
+    nonisolated func deleteWatch(_ me: String, _ id: String) async throws {
+        try await Self.diary(me).document(id).delete()
     }
 
     nonisolated func owner(of username: String) async throws -> String? {

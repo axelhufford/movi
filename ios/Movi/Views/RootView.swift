@@ -99,6 +99,13 @@ struct RootView: View {
         .task(id: [store.status == .synced, store.library.isPrivate, social.state == .ready]) {
             if store.status == .synced, !store.isPending { await social.settlePrivacy(isPrivate: store.library.isPrivate) }
         }
+        // Reviews show where I rank their titles now: once the lists are saved, the
+        // ranks on my reviews follow them.
+        .task(id: ReviewPlaces(saved: store.status == .synced && !store.isPending && social.state == .ready,
+                               movies: store.ranked(.movies).map(\.id), tv: store.ranked(.tv).map(\.id))) {
+            guard store.status == .synced, social.state == .ready, (try? await Task.sleep(for: .seconds(4))) != nil else { return }
+            await social.keepReviewRanks(movies: store.ranked(.movies), tv: store.ranked(.tv))
+        }
         .sensoryFeedback(.success, trigger: ranker.said)
         .task(id: ranker.said) {
             guard ranker.notice != nil, (try? await Task.sleep(for: .seconds(ranker.shareable == nil ? 4 : 6))) != nil else { return }
@@ -108,6 +115,12 @@ struct RootView: View {
 }
 
 extension RootView {
+    /// What the ranks on my reviews depend on.
+    private struct ReviewPlaces: Hashable {
+        let saved: Bool
+        let movies, tv: [TitleID]
+    }
+
     /// What a link opens, over whatever was showing.
     enum Opened: Identifiable {
         case profile(String)
@@ -223,33 +236,64 @@ private struct NoticeBar: ViewModifier {
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom) {
             if let notice = ranker.notice {
-                HStack(spacing: 14) {
-                    Text(notice)
-                    if let item = ranker.shareable {
-                        Button("Share", systemImage: "square.and.arrow.up") {
-                            withAnimation { ranker.notice = nil }
-                            ranker.sharing = item
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(.white.opacity(0.22), in: .capsule)
+                let hasActions = ranker.shareable != nil || (social.state == .ready && (ranker.reviewable != nil || ranker.loggable != nil))
+                // One line when it all fits; otherwise the words above and the buttons below,
+                // so a long title never squeezes a button's label onto two lines.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) {
+                        Text(notice).fixedSize()
+                        if hasActions { actions }
                     }
-                    if let target = ranker.reviewable, social.state == .ready {
-                        Button("Review", systemImage: "text.bubble") {
-                            withAnimation { ranker.notice = nil }
-                            ranker.reviewing = target
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(.white.opacity(0.22), in: .capsule)
-                        .accessibilityLabel("Review \(target.title.title)")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(notice)
+                        if hasActions { actions }
                     }
                 }
                 .font(.subheadline.bold()).foregroundStyle(.white)
-                .padding(.leading, 18).padding(.trailing, ranker.shareable == nil ? 18 : 10).padding(.vertical, ranker.shareable == nil ? 12 : 8)
-                .background(Theme.of(ranker.kind).accent, in: .capsule)
+                .padding(.leading, 18).padding(.trailing, hasActions ? 10 : 18).padding(.vertical, hasActions ? 8 : 12)
+                .background(Theme.of(ranker.kind).accent, in: .rect(cornerRadius: 22))
                 .padding(.horizontal).padding(.bottom, 8)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+    }
+
+    /// What can be done next with the title just ranked.
+    private var actions: some View {
+        HStack(spacing: 10) {
+            if let item = ranker.shareable {
+                Button("Share", systemImage: "square.and.arrow.up") {
+                    withAnimation { ranker.notice = nil }
+                    ranker.sharing = item
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(.white.opacity(0.22), in: .capsule)
+            }
+            if let target = ranker.reviewable, social.state == .ready {
+                Button("Review", systemImage: "text.bubble") {
+                    withAnimation { ranker.notice = nil }
+                    ranker.reviewing = target
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(.white.opacity(0.22), in: .capsule)
+                .accessibilityLabel("Review \(target.title.title)")
+            }
+            if let target = ranker.loggable, social.state == .ready {
+                Button("Watched today", systemImage: "calendar.badge.plus") {
+                    let seen = seenBefore(social.diary ?? [], title: target.title.id, isTV: target.kind == .tv, wasRanked: false)
+                    withAnimation { ranker.notice = nil }
+                    Task {
+                        let said = await social.logWatch(target.title, isTV: target.kind == .tv, day: dayOf(.now), rewatch: seen)
+                        withAnimation { ranker.notice = said ?? "Added to your diary" }
+                    }
+                }
+                .labelStyle(.iconOnly)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(.white.opacity(0.22), in: .capsule)
+                .accessibilityLabel("Log \(target.title.title) as watched today")
+            }
+        }
+        .fixedSize()
     }
 }
 

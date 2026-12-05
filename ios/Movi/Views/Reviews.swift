@@ -211,7 +211,7 @@ struct TitleReviews: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Shows \(person?.displayName ?? post.displayName)'s rankings")
-                    if let rank = review.rank { Text("ranked it #\(rank)").font(.caption).foregroundStyle(theme.muted) }
+                    if let rank = review.rank { Text("\(isMine ? "rank" : "ranks") it #\(rank)").font(.caption).foregroundStyle(theme.muted) }
                     Spacer(minLength: 0)
                     Text(timeAgo(post.date) + (review.edited ? " · edited" : "")).font(.caption).foregroundStyle(theme.muted)
                     if isMine {

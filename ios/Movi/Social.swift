@@ -35,6 +35,8 @@ final class Social {
     /// When Activity was last opened, and before that: what came after is new.
     private(set) var activitySeenAt = Date.distantFuture
     private(set) var activityShownSince = Date.distantFuture
+    /// This account's diary, newest first. Nil until loaded.
+    private(set) var diary: [DiaryEntry]?
 
     /// Each person once, in the first list they fit.
     struct Suggestions: Equatable {
@@ -152,6 +154,7 @@ final class Social {
         settled = nil
         people = [:]
         posts = nil
+        diary = nil
         feedFailed = false
         rankings = nil
         suggestions = nil
@@ -546,6 +549,86 @@ final class Social {
         if failed != nil { return "Couldn't save the review. Check your connection and try again." }
         // The feed shows it on its next look.
         feedFor = nil
+        return nil
+    }
+
+    /// Moves the rank on this account's reviews to where their titles stand in its lists
+    /// now. Quietly tries again on the next change if it can't.
+    func keepReviewRanks(movies: [Title], tv: [Title]) async {
+        guard state == .ready, let uid, let backend, let mine = try? await backend.myReviews(uid) else { return }
+        let changes = reviewRankChanges(mine, movies: movies, tv: tv)
+        guard !changes.isEmpty, (try? await backend.moveRanks(changes)) != nil else { return }
+        // Reviews already loaded show the new ranks on their next look.
+        feedFor = nil
+    }
+
+    // MARK: Diary
+
+    /// Loads this account's diary again.
+    func loadDiary() async {
+        guard state == .ready, let uid, let backend else { return }
+        let mine = generation
+        guard let found = try? await backend.diary(of: uid, limit: 1000), mine == generation else { return }
+        diary = sortDiary(found)
+    }
+
+    /// Someone's diary, newest first. Throws when this account may not see it.
+    func diary(of uid: String) async throws -> [DiaryEntry] {
+        if uid == self.uid {
+            if diary == nil { await loadDiary() }
+            if let diary { return diary }
+        }
+        guard let backend else { return [] }
+        return sortDiary(try await backend.diary(of: uid, limit: 500))
+    }
+
+    /// Nil when it's in the diary. Shows at once; offline, it's sent on reconnecting.
+    func logWatch(_ title: Title, isTV: Bool, day: String, rewatch: Bool) async -> String? {
+        guard state == .ready, let uid, let backend else { return "Sign in to keep a diary." }
+        guard validDay(day, today: dayOf(.now)) else { return "Pick a day up to today." }
+        if diary == nil { await loadDiary() }
+        let mine = generation
+        let entry = DiaryEntry(id: backend.newWatchID(uid), title: Title(id: title.id, title: title.title, year: title.year, poster: title.poster),
+                               isTV: isTV, day: day, rewatch: rewatch, at: .now)
+        diary = sortDiary((diary ?? []) + [entry])
+        do {
+            try await backend.logWatch(uid, entry)
+        } catch {
+            if mine == generation { diary?.removeAll { $0.id == entry.id } }
+            return "Couldn't add it to your diary. Try again."
+        }
+        return nil
+    }
+
+    /// Moves a watch to another day, or says whether it was seen before. Nil when saved.
+    func changeWatch(_ entry: DiaryEntry, day: String, rewatch: Bool) async -> String? {
+        guard let uid, let backend else { return Self.failed }
+        guard validDay(day, today: dayOf(.now)) else { return "Pick a day up to today." }
+        let mine = generation, before = diary
+        var changed = entry
+        changed.day = day
+        changed.rewatch = rewatch
+        diary = diary.map { sortDiary($0.map { $0.id == entry.id ? changed : $0 }) }
+        do {
+            try await backend.changeWatch(uid, entry.id, day: day, rewatch: rewatch)
+        } catch {
+            if mine == generation { diary = before }
+            return "Couldn't change it. Try again."
+        }
+        return nil
+    }
+
+    /// Nil when it's gone.
+    func deleteWatch(_ entry: DiaryEntry) async -> String? {
+        guard let uid, let backend else { return Self.failed }
+        let mine = generation, before = diary
+        diary?.removeAll { $0.id == entry.id }
+        do {
+            try await backend.deleteWatch(uid, entry.id)
+        } catch {
+            if mine == generation { diary = before }
+            return "Couldn't take it out of your diary. Try again."
+        }
         return nil
     }
 

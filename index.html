@@ -843,6 +843,41 @@
     .movie-detail-meta-row {
       margin-bottom: 4px; line-height: 1.4;
     }
+    .watch {
+      margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--surface);
+      text-align: left; font-size: 0.75rem; color: var(--text-muted);
+    }
+    .watch-heading { color: var(--text); font-weight: 700; font-size: 0.9rem; margin-bottom: 8px; }
+    .watch-row { margin-bottom: 8px; }
+    .watch-logos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+    .watch-logo { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; }
+    .watch-logo-name {
+      display: inline-flex; align-items: center; justify-content: center; text-align: center;
+      font-size: 0.5rem; line-height: 1.1; background: var(--border); color: var(--text); padding: 2px;
+    }
+    .watch-credit a { color: var(--accent); }
+    .diary { margin-top: 18px; text-align: left; }
+    .movie-detail-reviews .diary { margin: 0 0 14px; }
+    .diary-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+    .diary-head .reviews-title { margin: 0; }
+    .diary-watch { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; font-size: 0.85rem; border-bottom: 1px solid var(--border); }
+    .diary-edit { background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; font-size: 0.8rem; }
+    .diary-empty { color: var(--text-muted); font-size: 0.85rem; text-align: center; padding: 8px 0; }
+    .watch-form { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; }
+    .watch-form-day { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; }
+    .watch-form-day .auth-input { width: auto; margin: 0; }
+    .diary-list { max-width: 640px; margin: 0 auto; padding: 0 12px 24px; }
+    .diary-month { font-size: 0.95rem; margin: 18px 0 6px; }
+    .diary-row {
+      display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 4px; text-align: left;
+      background: none; border: 0; border-bottom: 1px solid var(--border); color: var(--text); cursor: pointer; font: inherit;
+    }
+    .diary-row:hover { background: var(--surface); }
+    .diary-date { display: flex; flex-direction: column; align-items: center; width: 34px; line-height: 1.1; }
+    .diary-date strong { font-size: 1.1rem; }
+    .diary-date small, .diary-title small { color: var(--text-muted); font-size: 0.72rem; }
+    .diary-title { display: flex; flex-direction: column; gap: 2px; }
+    .diary-noposter { background: var(--surface2); display: inline-block; }
     .movie-detail-rating {
       display: inline-flex; align-items: center; gap: 4px;
       margin-top: 6px; font-size: 0.8rem;
@@ -1740,6 +1775,6 @@
   <script src="/nyt-lists.js?v=f06f95b2d8"></script>
   <script src="/firebase-config.js?v=265ac4fcf9"></script>
 
-  <script src="/app.js?v=a5e0b15efe"></script>
+  <script src="/app.js?v=ad894e555c"></script>
 </body>
 </html>

@@ -23,6 +23,7 @@ final class Account {
     private(set) var isUndecided = false
     let store: LibraryStore
     let social: Social
+    let push: Push
     /// Something to tell someone who has just been signed out by a deletion.
     var notice: String?
 
@@ -49,6 +50,7 @@ final class Account {
             backend = nil
             store = LibraryStore()
             social = Social(backend: nil)
+            push = Push(isAvailable: false)
             return
         }
         let backend = FirestoreBackend()
@@ -57,6 +59,7 @@ final class Account {
         let link = Link()
         store = LibraryStore(backend: backend) { link.account?.announce($0) }
         social = Social(backend: FirestoreSocial())
+        push = Push(isAvailable: true, canMessage: !FirebaseSetup.isEmulator)
         link.account = self
         _ = Auth.auth().addStateDidChangeListener { [weak self] _, user in
             MainActor.assumeIsolated { self?.changed(to: user) }
@@ -84,10 +87,12 @@ final class Account {
         backend?.identity = .init(displayName: user?.displayName ?? "Anonymous", photoURL: user?.photoURL?.absoluteString)
         guard let user else {
             social.signOut()
+            push.signedOut()
             return store.signOut()
         }
         store.signIn(user.uid)
         social.signIn(user.uid)
+        push.signedIn(user.uid)
         Task { await findCard() }
         Task { await finishDeletion(user.uid) }
     }
@@ -313,6 +318,7 @@ final class Account {
     func signOut() async {
         Task { await store.flush() }
         for _ in 0..<30 where store.isPending { try? await Task.sleep(for: .milliseconds(100)) }
+        await push.signingOut()
         guard (try? Auth.auth().signOut()) != nil else { return }
         GIDSignIn.sharedInstance.signOut()
         store.putAway()

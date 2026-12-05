@@ -9,7 +9,9 @@ import { createSession, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
 import { activityItems, likedWhat, unseen, visibleLikers } from "../src/core/likes.mjs";
-import { cleanReview, hasSlur, reviewId, reviewLength, reviewProblem, titleReviews } from "../src/core/reviews.mjs";
+import { cleanReview, hasSlur, reviewId, reviewLength, reviewProblem, reviewRankChanges, titleReviews } from "../src/core/reviews.mjs";
+import { watchOptions, watchRegion } from "../src/core/watch.mjs";
+import { diaryMonths, seenBefore, validDay, watchesOf } from "../src/core/diary.mjs";
 import { cardFields, cleanUsername, displayNameProblem, followBack, friendsOfFriends, hasBlockedWord, matchesSearch, nameKeys, newcomers, searchKey, similarFollows, similarTaste, suggestUsernames, usernameProblem } from "../src/core/people.mjs";
 
 const OUT = new URL("../shared/fixtures/", import.meta.url);
@@ -287,4 +289,47 @@ for (let n = 0; n < 40; n++) {
   });
   pageCases.push({ following, blocked, reviews, shown: titleReviews(reviews, "me", new Set(following), new Set(blocked)).map(r => r._id) });
 }
-write("reviews", [...reviewCases, ...reviewIds, ...pageCases]);
+const rankCases = [];
+for (let n = 0; n < 30; n++) {
+  const movies = shuffled(titles(1, 12)).slice(0, int(12)), tvShows = shuffled(titles(1, 12)).slice(0, int(12));
+  const mine = shuffled(titles(1, 12)).slice(0, int(8)).map(m => {
+    const isTV = rand() < 0.4;
+    const rank = [null, undefined, 1 + int(12), "3", 2.5][int(5)];
+    return { _id: "me_review_" + (isTV ? "t" : "m") + m.id, movieId: m.id, isTV, ...(rank === undefined ? {} : { rank }) };
+  });
+  rankCases.push({ mine, movies: ids(movies).map(id => ({ id })), tvShows: ids(tvShows).map(id => ({ id })), changes: reviewRankChanges(mine, movies, tvShows) });
+}
+write("reviews", [...reviewCases, ...reviewIds, ...pageCases, ...rankCases]);
+
+// Where to watch: hand-made answers from TMDB, odd ones included.
+const provider = (id, name, priority, logo = "/l" + id + ".png") => ({ provider_id: id, provider_name: name, display_priority: priority, logo_path: logo });
+const providerResults = {
+  US: { link: "https://www.themoviedb.org/movie/550-fight-club/watch?locale=US",
+    flatrate: [provider(8, "Netflix", 2), provider(337, "Disney Plus", 1), provider(8, "Netflix", 2)],
+    ads: [provider(300, "Pluto TV", 78), provider(73, "Tubi TV", 20)], free: [provider(73, "Tubi TV", 20), provider(207, "Roku", 30, null)],
+    rent: [provider(2, "Apple TV Store", 13), provider(10, "Amazon Video", 12), provider(8, "Netflix", 2)], buy: [provider(2, "Apple TV Store", 13), provider(3, "Google Play Movies", 13)] },
+  GB: { link: "http://insecure.example/watch", buy: [provider(2, "Apple TV Store", 5)] },
+  FR: { link: "https://www.themoviedb.org/x", flatrate: [] },
+  DE: { flatrate: [{ provider_id: "9", provider_name: "Bad" }, { provider_name: "No id" }, provider(9, "Amazon Prime Video", 4)], rent: "nope" },
+  CA: "nope",
+};
+const watchCases = ["US", "us", "GB", "FR", "DE", "CA", "JP", ""].map(region => ({ results: providerResults, region, expected: watchOptions(providerResults, region) }));
+watchCases.push({ results: null, region: "US", expected: watchOptions(null, "US") });
+const regionCases = ["en-US", "en-GB", "en", "fr_CA", "zh-Hant-TW", "", "es-419", "pt-br"].map(locale => ({ locale, region: watchRegion(locale) }));
+write("watch", [...watchCases, ...regionCases]);
+
+// The diary.
+const TODAY = "2026-12-05";
+const dayCases = ["2026-12-05", "2026-12-06", "2027-01-01", "2024-02-29", "2023-02-29", "1900-02-29", "2000-02-29", "1888-01-01", "1887-12-31",
+  "2026-13-01", "2026-00-10", "2026-04-31", "2026-4-1", "2026-04-01T00:00", "", "abcd-ef-gh", "0000-01-01"].map(day => ({ day, today: TODAY, valid: validDay(day, TODAY) }));
+const monthCases = [];
+for (let n = 0; n < 25; n++) {
+  const entries = Array.from({ length: n < 2 ? n : int(12) }, (_, i) => {
+    const titleId = [949, 348, "custom_x", 1399][int(4)];
+    return { _id: "e" + i, titleId, isTV: titleId === 1399 || rand() < 0.2, day: `202${5 + int(2)}-${String(10 + int(3)).padStart(2, "0")}-${String(1 + int(28)).padStart(2, "0")}`, at: 1000 + int(4) * 10 };
+  });
+  const asked = [949, 348, "custom_x", 1399, 77][int(5)], askedTV = rand() < 0.3, ranked = rand() < 0.3;
+  monthCases.push({ entries, months: diaryMonths(entries).map(m => ({ month: m.month, ids: m.entries.map(e => e._id) })),
+    asked, askedTV, ranked, seen: seenBefore(entries, asked, askedTV, ranked), watches: watchesOf(entries, asked, askedTV).map(e => e._id) });
+}
+write("diary", [...dayCases, ...monthCases]);
