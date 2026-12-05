@@ -36,9 +36,10 @@ enum FirebaseSetup {
         isEmulator = true
         let options = FirebaseOptions(googleAppID: "1:1234567890:ios:0123456789abcdef", gcmSenderID: "1234567890")
         options.projectID = "demo-movi"
-        // Made up, but shaped like a real key (39 characters, starting with A), or
-        // Firebase Installations, which Messaging brings in, stops the app at launch.
-        options.apiKey = "AIza-demo-key-for-the-local-emulator-01"
+        // Made up. Firebase Installations, which Messaging brings in, stops the app at launch
+        // unless it's 39 characters starting with A. Not "AIza…", which looks like a real
+        // Google key to GitHub's secret scanning.
+        options.apiKey = "A-made-up-key-for-the-practice-server-0"
         FirebaseApp.configure(options: options)
         Auth.auth().useEmulator(withHost: "127.0.0.1", port: 9099)
         let settings = FirestoreSettings()
