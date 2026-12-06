@@ -9,6 +9,7 @@ struct MoviApp: App {
     @State private var link: WidgetLink?
     @State private var webLink: WebLink?
     @State private var updates = UpdateCheck()
+    @State private var genres = GenreBook()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -19,6 +20,7 @@ struct MoviApp: App {
                 .environment(account.social)
                 .environment(account.push)
                 .environment(updates)
+                .environment(genres)
                 .task { await updates.check() }
                 // A tapped notification opens what it's about, as a link would.
                 .onChange(of: account.push.opened) { _, url in

@@ -26,6 +26,11 @@ nonisolated struct TMDB: TitleSource {
         try TitleInfo(await data(TMDBEndpoint.details(id, isTV: isTV).url(key: Self.key)), isTV: isTV)
     }
 
+    /// All of a title's genres, for sorting a list by genre.
+    func genres(_ id: Int, isTV: Bool) async throws -> [String] {
+        try Genres.parse(await data(TMDBEndpoint.genres(id, isTV: isTV).url(key: Self.key)), isTV: isTV)
+    }
+
     private func data(_ url: URL) async throws -> Data {
         #if DEBUG
         if ProcessInfo.processInfo.environment["MOVI_OFFLINE"] == "1" { throw URLError(.notConnectedToInternet) }
