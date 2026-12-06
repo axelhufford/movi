@@ -80,3 +80,32 @@ struct SubsetMoveTests {
         #expect(wholeListMove(from: [0], to: 3, shown: [0, 2]) == nil)
     }
 }
+
+/// The answers the website's src/core/genres.mjs gave (shared/fixtures/genres.json).
+@Test func genresMatchTheWebsite() throws {
+    struct Count: Decodable, Equatable { let name: String; let count: Int }
+    struct Moved: Decodable { let source: [Int]; let destination: Int; let ids: [TitleID] }
+    struct Move: Decodable { let source: [Int]; let destination: Int; let moved: Moved? }
+    struct Case: Decodable { let list: [Title]; let known: [String: [String]]; let counted: [Count]; let genre: String; let shown: [Int]; let moves: [Move] }
+    var moved = 0
+    for c in try fixture("genres", as: [Case].self) {
+        let known = { (id: TitleID) in c.known[id.description] }
+        #expect(Genres.counted(c.list, known: known).map { Count(name: $0.name, count: $0.count) } == c.counted)
+        #expect(c.list.indices.filter { Genres.of(c.list[$0], known: known(c.list[$0].id)).contains(c.genre) } == c.shown)
+        for m in c.moves {
+            let move = wholeListMove(from: IndexSet(m.source), to: m.destination, shown: c.shown)
+            #expect(move.map { Array($0.source) } == m.moved?.source)
+            #expect(move?.destination == m.moved?.destination)
+            if let move, let expected = m.moved {
+                // As LibraryStore.move applies it.
+                var list = c.list.map(\.id)
+                let moving = move.source.map { list[$0] }
+                for index in move.source.sorted(by: >) { list.remove(at: index) }
+                list.insert(contentsOf: moving, at: move.destination - move.source.filter { $0 < move.destination }.count)
+                #expect(list == expected.ids)
+                moved += 1
+            }
+        }
+    }
+    #expect(moved > 40)
+}

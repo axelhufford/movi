@@ -12,6 +12,7 @@ import { activityItems, likedWhat, unseen, visibleLikers } from "../src/core/lik
 import { cleanReview, hasSlur, reviewId, reviewLength, reviewProblem, reviewRankChanges, titleReviews } from "../src/core/reviews.mjs";
 import { watchOptions, watchRegion } from "../src/core/watch.mjs";
 import { diaryMonths, seenBefore, validDay, watchesOf } from "../src/core/diary.mjs";
+import { countGenres, moveRows, titleGenres, wholeListMove } from "../src/core/genres.mjs";
 import { cardFields, cleanUsername, displayNameProblem, followBack, friendsOfFriends, hasBlockedWord, matchesSearch, nameKeys, newcomers, searchKey, similarFollows, similarTaste, suggestUsernames, usernameProblem } from "../src/core/people.mjs";
 
 const OUT = new URL("../shared/fixtures/", import.meta.url);
@@ -333,3 +334,29 @@ for (let n = 0; n < 25; n++) {
     asked, askedTV, ranked, seen: seenBefore(entries, asked, askedTV, ranked), watches: watchesOf(entries, asked, askedTV).map(e => e._id) });
 }
 write("diary", [...dayCases, ...monthCases]);
+
+// Every genre of a title, and moving titles while one genre is shown.
+const ALL_GENRES = ["Action", "Adventure", "Animation", "Comedy", "Crime", "Drama", "Family", "Romance", "Sci-Fi"];
+const genreCases = [];
+for (let n = 0; n < 30; n++) {
+  const list = titles(1 + int(40), n < 2 ? n : 2 + int(14));
+  list.forEach((t, i) => { if (i % 7 === 3) t.genre = "Horror, Comedy ,"; });
+  const known = {};
+  for (const t of list) {
+    if (typeof t.id !== "number" || rand() < 0.25) continue;
+    known[t.id] = rand() < 0.1 ? [] : shuffled(ALL_GENRES).slice(0, 1 + int(4));
+  }
+  const look = id => known[id];
+  const counted = countGenres(list, look);
+  const genre = counted.length ? counted[int(Math.min(counted.length, 2))].name : "Drama"; // the bigger genres, for more to move
+  const shown = list.map((t, i) => titleGenres(t, look(t.id)).includes(genre) ? i : -1).filter(i => i >= 0);
+  const moves = Array.from({ length: shown.length ? 6 : 1 }, () => {
+    // Mostly real drags, with an odd one now and then.
+    const source = [rand() < 0.1 ? shown.length : int(Math.max(shown.length, 1))];
+    const destination = rand() < 0.1 ? shown.length + 1 : int(shown.length + 1);
+    const move = wholeListMove(source, destination, shown);
+    return { source, destination, moved: move && { source: move.source, destination: move.destination, ids: moveRows(list, move.source, move.destination).map(t => t.id) } };
+  });
+  genreCases.push({ list, known, counted, genre, shown, moves });
+}
+write("genres", genreCases);
