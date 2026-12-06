@@ -7,8 +7,11 @@ struct RankingView: View {
     @Environment(LibraryStore.self) private var store
     @Environment(Ranker.self) private var ranker
     @Environment(Social.self) private var social
+    @Environment(GenreBook.self) private var genreBook
     @State private var removing: Title?
     @State private var query = ""
+    /// Only titles of this genre, as the website's genre buttons do.
+    @State private var genre: String?
     @State private var opened: Extra?
 
     /// What the toolbar opens.
@@ -22,6 +25,7 @@ struct RankingView: View {
         NavigationStack {
             List {
                 ProblemLabel().listRowBackground(theme.surface)
+                if genres.count > 1 { genreButtons }
                 rankings
             }
             .listStyle(.plain)
@@ -40,11 +44,14 @@ struct RankingView: View {
                         Button("Stats", systemImage: "chart.bar") { opened = .stats }
                     }
                     // Moving titles needs the whole list in view.
-                    if !ranked.isEmpty && query.isEmpty { EditButton() }
+                    if !ranked.isEmpty && !isNarrowed { EditButton() }
                 }
             }
             .modifier(Searching(query: $query, isShown: ranked.count >= Self.enoughToSearch, kind: kind))
             .overlay { if ranked.isEmpty && store.loadError == nil { empty } }
+            // Movies and shows have different genres.
+            .onChange(of: kind) { genre = nil }
+            .task(id: [kind.rawValue] + ranked.map(\.id.description)) { await genreBook.fill(ranked, kind: kind) }
             .titlePages()
             .navigationDestination(item: $opened) { extra in
                 switch extra {
@@ -75,18 +82,72 @@ struct RankingView: View {
     /// Fewer than this fit on a screen or two, and a search bar would only crowd them.
     static let enoughToSearch = 12
 
-    /// Every title, or those a search finds, each with its place in the whole list.
+    /// The genres in the list, most titles first.
+    private var genres: [(name: String, count: Int)] {
+        Genres.counted(ranked) { genreBook.genres(of: $0, in: kind) }
+    }
+
+    private func isOf(_ genre: String, _ title: Title) -> Bool {
+        Genres.of(title, known: genreBook.genres(of: title.id, in: kind)).contains(genre)
+    }
+
+    /// When only some of the list is in view.
+    private var isNarrowed: Bool { !query.isEmpty || genre != nil }
+
+    /// Every title, or those of the genre and search chosen, each with its place in the whole list.
     private var shown: [(offset: Int, element: Title)] {
-        let all = Array(ranked.enumerated())
-        guard !query.isEmpty else { return all }
-        return all.filter { matchesSearch(query, displayName: $0.element.title, username: "") }
+        Array(ranked.enumerated()).filter { _, title in
+            (genre.map { isOf($0, title) } ?? true) && (query.isEmpty || matchesSearch(query, displayName: title.title, username: ""))
+        }
+    }
+
+    private var genreButtons: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    pill("All", isOn: genre == nil, label: "All \(kind.nouns)") { genre = nil }
+                    ForEach(genres, id: \.name) { name, count in
+                        pill(name, isOn: genre == name, label: "\(name), \(count) \(count == 1 ? kind.noun : kind.nouns)") {
+                            genre = genre == name ? nil : name
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            if let genre {
+                let count = ranked.count { isOf(genre, $0) }
+                Text("\(count) of \(ranked.count) \(kind.nouns) · \(genre)")
+                    .font(.footnote).foregroundStyle(theme.muted).padding(.horizontal, 16)
+            }
+        }
+        .padding(.vertical, 6)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(theme.background)
+        .listRowSeparator(.hidden)
+        .moveDisabled(true)
+    }
+
+    private func pill(_ name: String, isOn: Bool, label: String, action: @escaping () -> Void) -> some View {
+        Button { withAnimation(.snappy) { action() } } label: {
+            Text(name).font(.subheadline.weight(.semibold))
+                .foregroundStyle(isOn ? .white : theme.text)
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .background(isOn ? theme.accent : theme.accent.opacity(0.1), in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     @ViewBuilder private var rankings: some View {
-        if !query.isEmpty && shown.isEmpty {
-            Text("No \(kind.nouns) in your ranking match “\(query)”.")
-                .foregroundStyle(theme.muted).frame(maxWidth: .infinity)
-                .listRowBackground(theme.background).listRowSeparator(.hidden)
+        if isNarrowed && shown.isEmpty {
+            Group {
+                if query.isEmpty { Text("No \(genre ?? "") \(kind.nouns) in your ranking.") }
+                else { Text("No \(genre.map { "\($0) " } ?? "")\(kind.nouns) in your ranking match “\(query)”.") }
+            }
+            .foregroundStyle(theme.muted).frame(maxWidth: .infinity)
+            .listRowBackground(theme.background).listRowSeparator(.hidden)
         }
         ForEach(shown, id: \.element.id) { index, title in
             let value = score(index: index, total: ranked.count)
@@ -111,8 +172,8 @@ struct RankingView: View {
                 Button("Remove", systemImage: "trash") { removing = title }.tint(.red)
             }
         }
-        // Places in a search's results aren't places in the list.
-        .onMove(perform: query.isEmpty ? { store.move(from: $0, to: $1, in: kind) } : nil)
+        // Places among some titles aren't places in the list.
+        .onMove(perform: isNarrowed ? nil : { store.move(from: $0, to: $1, in: kind) })
     }
 }
 
