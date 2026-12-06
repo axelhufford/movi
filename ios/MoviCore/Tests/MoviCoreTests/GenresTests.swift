@@ -37,3 +37,46 @@ struct GenresTests {
             == "https://api.themoviedb.org/3/movie/11?api_key=k&language=en-US&page=1")
     }
 }
+
+struct SubsetMoveTests {
+    /// Moves as SwiftUI's lists and LibraryStore.move do.
+    private func moved(_ list: [String], _ source: IndexSet, _ destination: Int) -> [String] {
+        var list = list
+        let moving = source.map { list[$0] }
+        for index in source.sorted(by: >) { list.remove(at: index) }
+        list.insert(contentsOf: moving, at: destination - source.filter { $0 < destination }.count)
+        return list
+    }
+
+    /// Drags among the shown titles, then applies the move to the whole list.
+    private func drag(_ list: [String], showing shown: [Int], _ source: IndexSet, _ destination: Int) -> [String] {
+        guard let move = wholeListMove(from: source, to: destination, shown: shown) else { return list }
+        return moved(list, move.source, move.destination)
+    }
+
+    @Test func aDraggedTitleLandsNextToTheOneItWasDroppedBy() {
+        let list = ["A", "b", "C", "d", "E", "f"]
+        let comedies = [0, 2, 4] // A, C and E
+        // Up: E dropped in front of A goes just above A.
+        #expect(drag(list, showing: comedies, [2], 0) == ["E", "A", "b", "C", "d", "f"])
+        // Down: A dropped in front of E goes just above E.
+        #expect(drag(list, showing: comedies, [0], 2) == ["b", "C", "d", "A", "E", "f"])
+        // To the end: just below the last one shown, ahead of titles not shown.
+        #expect(drag(list, showing: comedies, [0], 3) == ["b", "C", "d", "E", "A", "f"])
+        // Among the shown titles, the order is what the drag showed.
+        for (source, destination) in [(0, 2), (0, 3), (2, 0), (1, 3), (1, 0)] {
+            let after = drag(list, showing: comedies, [source], destination)
+            #expect(after.filter { $0 == $0.uppercased() } == moved(["A", "C", "E"], [source], destination))
+            #expect(after.filter { $0 == $0.lowercased() } == ["b", "d", "f"])
+        }
+    }
+
+    @Test func dropsInPlaceChangeNothingAndOddOnesAreRefused() {
+        let list = ["A", "b", "C"]
+        #expect(drag(list, showing: [0, 2], [0], 0) == list)
+        #expect(drag(list, showing: [0, 2], [0], 1) == list)
+        #expect(wholeListMove(from: [0], to: 0, shown: []) == nil)
+        #expect(wholeListMove(from: [2], to: 0, shown: [0, 2]) == nil)
+        #expect(wholeListMove(from: [0], to: 3, shown: [0, 2]) == nil)
+    }
+}

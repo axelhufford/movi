@@ -43,8 +43,8 @@ struct RankingView: View {
                     } else if !ranked.isEmpty {
                         Button("Stats", systemImage: "chart.bar") { opened = .stats }
                     }
-                    // Moving titles needs the whole list in view.
-                    if !ranked.isEmpty && !isNarrowed { EditButton() }
+                    // Moving titles needs the whole list, or one genre of it, in view.
+                    if !ranked.isEmpty && query.isEmpty { EditButton() }
                 }
             }
             .modifier(Searching(query: $query, isShown: ranked.count >= Self.enoughToSearch, kind: kind))
@@ -99,6 +99,13 @@ struct RankingView: View {
         Array(ranked.enumerated()).filter { _, title in
             (genre.map { isOf($0, title) } ?? true) && (query.isEmpty || matchesSearch(query, displayName: title.title, username: ""))
         }
+    }
+
+    /// Within a genre, a title lands just above the one it's dropped in front of.
+    private func move(from source: IndexSet, to destination: Int) {
+        guard genre != nil else { return store.move(from: source, to: destination, in: kind) }
+        guard let whole = wholeListMove(from: source, to: destination, shown: shown.map(\.offset)) else { return }
+        store.move(from: whole.source, to: whole.destination, in: kind)
     }
 
     private var genreButtons: some View {
@@ -172,8 +179,7 @@ struct RankingView: View {
                 Button("Remove", systemImage: "trash") { removing = title }.tint(.red)
             }
         }
-        // Places among some titles aren't places in the list.
-        .onMove(perform: isNarrowed ? nil : { store.move(from: $0, to: $1, in: kind) })
+        .onMove(perform: query.isEmpty ? { move(from: $0, to: $1) } : nil)
     }
 }
 
