@@ -369,6 +369,32 @@
     return match ? match[1].toUpperCase() : "US";
   }
 
+  // src/core/genres.mjs
+  function titleGenres(title, known) {
+    if (Array.isArray(known) && known.length) return known;
+    return String(title && title.genre || "").split(",").map((s) => s.trim()).filter(Boolean);
+  }
+  function countGenres(list, known) {
+    const counts = /* @__PURE__ */ new Map();
+    for (const title of list) {
+      for (const name of new Set(titleGenres(title, known(title.id)))) counts.set(name, (counts.get(name) || 0) + 1);
+    }
+    return [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  }
+  function parseGenres(json, names) {
+    if (!json || typeof json !== "object" || typeof json.id !== "number") return null;
+    const seen2 = /* @__PURE__ */ new Set();
+    return (Array.isArray(json.genres) ? json.genres : []).filter((g) => g && typeof g.id === "number" && typeof g.name === "string").map((g) => names[g.id] || g.name).filter((name) => !seen2.has(name) && seen2.add(name));
+  }
+  function wholeListMove(source, destination, shown) {
+    if (!shown.length || !source.length || !source.every((i) => Number.isInteger(i) && i >= 0 && i < shown.length)) return null;
+    if (!Number.isInteger(destination) || destination < 0 || destination > shown.length) return null;
+    const sorted = [...new Set(source)].sort((a, b) => a - b);
+    const target = destination - sorted.filter((i) => i < destination).length;
+    if (sorted.every((i, n) => i === target + n)) return null;
+    return { source: sorted.map((i) => shown[i]), destination: destination < shown.length ? shown[destination] : shown[shown.length - 1] + 1 };
+  }
+
   // src/core/sync.mjs
   var LISTS2 = ["movies", "tvShows", "watchlist", "tvWatchlist"];
   var COUNTS = { movies: "movieCount", tvShows: "tvShowCount", watchlist: "watchlistCount", tvWatchlist: "tvWatchlistCount" };
@@ -4897,6 +4923,60 @@
       "\u{1F3B2} Can't Decide"
     ), /* @__PURE__ */ React.createElement("button", { className: "comparison-cancel", onClick: onCancel, style: { marginTop: 0 } }, "Cancel"))));
   }
+  var GENRE_BOOK_KEY = "movi-genres";
+  var genreBook = (function() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(GENRE_BOOK_KEY) || "{}");
+      return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    } catch (e) {
+      return {};
+    }
+  })();
+  var genreAsking = /* @__PURE__ */ new Set();
+  function genreKey(id, isTV) {
+    return (isTV ? "tv:" : "movie:") + id;
+  }
+  function useGenreBook(list, isTV) {
+    const [found, setFound] = useState2(0);
+    const [retry, setRetry] = useState2(0);
+    const ids = list.map((m) => m.id).join(",");
+    useEffect2(function() {
+      var missing = list.map((m) => m.id).filter((id) => /^\d+$/.test(String(id))).filter((id) => !genreBook[genreKey(id, isTV)] && !genreAsking.has(genreKey(id, isTV)));
+      if (!missing.length) return;
+      missing.forEach((id) => genreAsking.add(genreKey(id, isTV)));
+      var queue = missing.slice(), stopped = false, got = 0;
+      async function lookUp() {
+        while (queue.length && !stopped) {
+          var id = queue.shift();
+          try {
+            var r = await fetch(`https://api.themoviedb.org/3/${isTV ? "tv" : "movie"}/${id}?api_key=${TMDB_API_KEY}&language=en-US`);
+            var names = r.ok ? parseGenres(await r.json(), isTV ? TV_GENRE_MAP : GENRE_MAP) : null;
+            if (names) {
+              genreBook[genreKey(id, isTV)] = names;
+              got++;
+            }
+          } catch (e) {
+          }
+        }
+      }
+      Promise.all([1, 2, 3, 4, 5, 6].map(lookUp)).then(function() {
+        missing.forEach((id) => genreAsking.delete(genreKey(id, isTV)));
+        if (got) {
+          try {
+            localStorage.setItem(GENRE_BOOK_KEY, JSON.stringify(genreBook));
+          } catch (e) {
+          }
+          setFound((n) => n + got);
+        }
+        if (stopped && queue.length) setRetry((n) => n + 1);
+      });
+      return function() {
+        stopped = true;
+      };
+    }, [ids, isTV, retry]);
+    const known = useCallback2((id) => genreBook[genreKey(id, isTV)], [isTV]);
+    return [known, found];
+  }
   function RankedList({ list, onRemove, onClear, onShare, onShareCard, onMove, readOnly, user, onAddMovie, onBookmark, rankedIds, watchlistIds, itemLabel, onMovieClick, isPrivate, onTogglePrivate, onImport, onUndoImport }) {
     const [confirmClear, setConfirmClear] = useState2(false);
     const [confirmUndo, setConfirmUndo] = useState2(false);
@@ -4920,8 +5000,16 @@
       });
       return m;
     }, [list]);
-    const genres = useMemo2(() => [...new Set(list.map((m) => m.genre).filter(Boolean))].sort(), [list]);
-    const filteredList = genreFilter ? list.filter((m) => m.genre === genreFilter) : list;
+    const isTV = itemLabel === "TV show";
+    const [knownGenres, genresFound] = useGenreBook(list, isTV);
+    const genres = useMemo2(() => countGenres(list, knownGenres), [list, knownGenres, genresFound]);
+    const filteredList = useMemo2(
+      () => genreFilter ? list.filter((m) => titleGenres(m, knownGenres(m.id)).includes(genreFilter)) : list,
+      [list, genreFilter, knownGenres, genresFound]
+    );
+    useEffect2(() => {
+      setGenreFilter(null);
+    }, [isTV]);
     const displayList = !rankShowAll && filteredList.length > RANK_INITIAL_LIMIT ? filteredList.slice(0, RANK_INITIAL_LIMIT) : filteredList;
     const hasMoreRanked = filteredList.length > RANK_INITIAL_LIMIT && !rankShowAll;
     useEffect2(() => {
@@ -5025,19 +5113,10 @@
       if (isDraggingRef.current && startPosRef.current.index !== null && onMove) {
         var fromDisplay = startPosRef.current.index;
         var toDisplay = overIndex;
-        if (toDisplay !== null && toDisplay !== fromDisplay && toDisplay !== fromDisplay + 1) {
-          var draggedId = displayList[fromDisplay].id;
-          var beforeId = null;
-          if (toDisplay < displayList.length) {
-            var idx = toDisplay;
-            if (idx === fromDisplay) idx++;
-            if (idx < displayList.length) {
-              beforeId = displayList[idx].id;
-            }
-          } else if (displayList.length < filteredList.length) {
-            beforeId = filteredList[displayList.length].id;
-          }
-          onMove(draggedId, beforeId);
+        if (toDisplay !== null) {
+          var shown = filteredList.map((m) => indexMap.get(m.id));
+          var move = wholeListMove([fromDisplay], toDisplay, shown);
+          if (move) onMove(list[move.source[0]].id, move.destination < list.length ? list[move.destination].id : null);
         }
       }
       removeClone();
@@ -5061,7 +5140,7 @@
     if (total === 0 && readOnly) {
       return /* @__PURE__ */ React.createElement("div", { className: "ranked-section" }, /* @__PURE__ */ React.createElement("div", { className: "ranked-empty" }, /* @__PURE__ */ React.createElement("p", null, itemLabel === "TV show" ? "\u{1F4FA}" : "\u{1F3AC}"), /* @__PURE__ */ React.createElement("p", null, "No ", itemLabel || "movie", "s ranked yet.")));
     }
-    return /* @__PURE__ */ React.createElement("div", { className: "ranked-section" }, /* @__PURE__ */ React.createElement("div", { className: "ranked-header" }, /* @__PURE__ */ React.createElement("h2", null, readOnly ? "Rankings" : "Your Rankings", " (", genreFilter ? `${filteredList.length} of ${total} \xB7 ${genreFilter}` : total, ")"), !readOnly && /* @__PURE__ */ React.createElement("div", { className: "ranked-header-btns" }, user && onTogglePrivate && /* @__PURE__ */ React.createElement("button", { className: `private-toggle ${isPrivate ? "active" : ""}`, onClick: onTogglePrivate }, isPrivate ? "\u{1F512}" : "\u{1F513}"), user && onImport && /* @__PURE__ */ React.createElement("button", { className: "share-btn", onClick: onImport }, /* @__PURE__ */ React.createElement("span", null, "\u{1F4E5}"), " Import"), user && onUndoImport && localStorage.getItem("movi-import-backup") && Date.now() - parseInt(localStorage.getItem("movi-import-backup-time") || "0") < 864e5 && /* @__PURE__ */ React.createElement("button", { className: "share-btn", onClick: () => setConfirmUndo(true), style: { background: "var(--surface2)" } }, /* @__PURE__ */ React.createElement("span", null, "\u21A9"), " Undo Import"), user && onShare && /* @__PURE__ */ React.createElement("button", { className: "share-btn", onClick: onShare }, /* @__PURE__ */ React.createElement("span", null, "\u{1F517}"), " Share"), onShareCard && list.length > 0 && /* @__PURE__ */ React.createElement("button", { className: "share-btn", onClick: () => onShareCard(list[0]) }, /* @__PURE__ */ React.createElement("span", null, "\u{1F4E3}"), " Card"), /* @__PURE__ */ React.createElement("button", { className: "clear-btn", onClick: () => setConfirmClear(true) }, "Clear All"))), genres.length > 1 && /* @__PURE__ */ React.createElement("div", { className: "genre-pills" }, /* @__PURE__ */ React.createElement("button", { className: "genre-pill" + (!genreFilter ? " active" : ""), onClick: () => setGenreFilter(null) }, "All"), genres.map((g) => /* @__PURE__ */ React.createElement("button", { key: g, className: "genre-pill" + (genreFilter === g ? " active" : ""), onClick: () => setGenreFilter(genreFilter === g ? null : g) }, g))), /* @__PURE__ */ React.createElement("div", { className: "ranked-list" + (dragIndex !== null ? " is-dragging" : ""), ref: listRef }, displayList.map((movie, displayIdx) => {
+    return /* @__PURE__ */ React.createElement("div", { className: "ranked-section" }, /* @__PURE__ */ React.createElement("div", { className: "ranked-header" }, /* @__PURE__ */ React.createElement("h2", null, readOnly ? "Rankings" : "Your Rankings", " (", genreFilter ? `${filteredList.length} of ${total} \xB7 ${genreFilter}` : total, ")"), !readOnly && /* @__PURE__ */ React.createElement("div", { className: "ranked-header-btns" }, user && onTogglePrivate && /* @__PURE__ */ React.createElement("button", { className: `private-toggle ${isPrivate ? "active" : ""}`, onClick: onTogglePrivate }, isPrivate ? "\u{1F512}" : "\u{1F513}"), user && onImport && /* @__PURE__ */ React.createElement("button", { className: "share-btn", onClick: onImport }, /* @__PURE__ */ React.createElement("span", null, "\u{1F4E5}"), " Import"), user && onUndoImport && localStorage.getItem("movi-import-backup") && Date.now() - parseInt(localStorage.getItem("movi-import-backup-time") || "0") < 864e5 && /* @__PURE__ */ React.createElement("button", { className: "share-btn", onClick: () => setConfirmUndo(true), style: { background: "var(--surface2)" } }, /* @__PURE__ */ React.createElement("span", null, "\u21A9"), " Undo Import"), user && onShare && /* @__PURE__ */ React.createElement("button", { className: "share-btn", onClick: onShare }, /* @__PURE__ */ React.createElement("span", null, "\u{1F517}"), " Share"), onShareCard && list.length > 0 && /* @__PURE__ */ React.createElement("button", { className: "share-btn", onClick: () => onShareCard(list[0]) }, /* @__PURE__ */ React.createElement("span", null, "\u{1F4E3}"), " Card"), /* @__PURE__ */ React.createElement("button", { className: "clear-btn", onClick: () => setConfirmClear(true) }, "Clear All"))), genres.length > 1 && /* @__PURE__ */ React.createElement("div", { className: "genre-pills" }, /* @__PURE__ */ React.createElement("button", { className: "genre-pill" + (!genreFilter ? " active" : ""), onClick: () => setGenreFilter(null) }, "All"), genres.map(({ name: g }) => /* @__PURE__ */ React.createElement("button", { key: g, className: "genre-pill" + (genreFilter === g ? " active" : ""), onClick: () => setGenreFilter(genreFilter === g ? null : g) }, g))), /* @__PURE__ */ React.createElement("div", { className: "ranked-list" + (dragIndex !== null ? " is-dragging" : ""), ref: listRef }, displayList.map((movie, displayIdx) => {
       var i = indexMap.has(movie.id) ? indexMap.get(movie.id) : list.indexOf(movie);
       const score = getScore(i, total);
       var itemClass = "ranked-item";

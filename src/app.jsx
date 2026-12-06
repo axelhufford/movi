@@ -6,6 +6,7 @@
     import { mergeImported, parseLetterboxdRatings, ratingsFileName } from "./core/letterboxd.mjs";
     import { mergeLists } from "./core/merge.mjs";
     import { watchOptions, watchRegion } from "./core/watch.mjs";
+    import { countGenres, parseGenres, titleGenres, wholeListMove } from "./core/genres.mjs";
     import { createSync, rebaseList } from "./core/sync.mjs";
     import { createCloud } from "./cloud.mjs";
     import { createSocial } from "./social.mjs";
@@ -1591,6 +1592,58 @@
       );
     }
 
+    // ─── Every genre of each title ──────────────────────────────
+    // A profile keeps only a title's first genre. The rest are looked up at TMDB once
+    // and kept in this browser, so a list can be sorted by every genre, as in the app.
+    // Only titles are looked up; the profile itself never changes.
+    const GENRE_BOOK_KEY = "movi-genres";
+    const genreBook = (function() {
+      try {
+        var saved = JSON.parse(localStorage.getItem(GENRE_BOOK_KEY) || "{}");
+        return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+      } catch (e) { return {}; }
+    })();
+    const genreAsking = new Set(); // being looked up now, by any list
+    function genreKey(id, isTV) { return (isTV ? "tv:" : "movie:") + id; }
+
+    // A list's looked-up genres, and how many have arrived (to redraw when more do).
+    // Until a title's arrive, or if they can't, the genre it keeps stands in.
+    function useGenreBook(list, isTV) {
+      const [found, setFound] = useState(0);
+      const [retry, setRetry] = useState(0);
+      const ids = list.map(m => m.id).join(",");
+      useEffect(function() {
+        var missing = list.map(m => m.id).filter(id => /^\d+$/.test(String(id)))
+          .filter(id => !genreBook[genreKey(id, isTV)] && !genreAsking.has(genreKey(id, isTV)));
+        if (!missing.length) return;
+        missing.forEach(id => genreAsking.add(genreKey(id, isTV)));
+        var queue = missing.slice(), stopped = false, got = 0;
+        async function lookUp() {
+          while (queue.length && !stopped) {
+            var id = queue.shift();
+            try {
+              var r = await fetch(`https://api.themoviedb.org/3/${isTV ? "tv" : "movie"}/${id}?api_key=${TMDB_API_KEY}&language=en-US`);
+              var names = r.ok ? parseGenres(await r.json(), isTV ? TV_GENRE_MAP : GENRE_MAP) : null;
+              if (names) { genreBook[genreKey(id, isTV)] = names; got++; }
+            } catch (e) { /* tried again next time */ }
+          }
+        }
+        // A few at a time: TMDB allows far more, but a long list shouldn't crowd out posters.
+        Promise.all([1, 2, 3, 4, 5, 6].map(lookUp)).then(function() {
+          missing.forEach(id => genreAsking.delete(genreKey(id, isTV)));
+          if (got) {
+            try { localStorage.setItem(GENRE_BOOK_KEY, JSON.stringify(genreBook)); } catch (e) {}
+            setFound(n => n + got);
+          }
+          // Stopped for a newer list: whatever was left goes round again.
+          if (stopped && queue.length) setRetry(n => n + 1);
+        });
+        return function() { stopped = true; };
+      }, [ids, isTV, retry]);
+      const known = useCallback(id => genreBook[genreKey(id, isTV)], [isTV]);
+      return [known, found];
+    }
+
     // ─── Ranked List (with optional read-only mode) ─────────────
     function RankedList({ list, onRemove, onClear, onShare, onShareCard, onMove, readOnly, user, onAddMovie, onBookmark, rankedIds, watchlistIds, itemLabel, onMovieClick, isPrivate, onTogglePrivate, onImport, onUndoImport }) {
       const [confirmClear, setConfirmClear] = useState(false);
@@ -1609,8 +1662,14 @@
       const lastClientYRef = useRef(0);
       const total = list.length;
       const indexMap = useMemo(() => { var m = new Map(); list.forEach(function(movie, idx) { m.set(movie.id, idx); }); return m; }, [list]);
-      const genres = useMemo(() => [...new Set(list.map(m => m.genre).filter(Boolean))].sort(), [list]);
-      const filteredList = genreFilter ? list.filter(m => m.genre === genreFilter) : list;
+      const isTV = itemLabel === "TV show";
+      const [knownGenres, genresFound] = useGenreBook(list, isTV);
+      // Every genre in the list, most titles first.
+      const genres = useMemo(() => countGenres(list, knownGenres), [list, knownGenres, genresFound]);
+      const filteredList = useMemo(() => genreFilter ? list.filter(m => titleGenres(m, knownGenres(m.id)).includes(genreFilter)) : list,
+        [list, genreFilter, knownGenres, genresFound]);
+      // Movies and shows have different genres.
+      useEffect(() => { setGenreFilter(null); }, [isTV]);
       const displayList = (!rankShowAll && filteredList.length > RANK_INITIAL_LIMIT) ? filteredList.slice(0, RANK_INITIAL_LIMIT) : filteredList;
       const hasMoreRanked = filteredList.length > RANK_INITIAL_LIMIT && !rankShowAll;
 
@@ -1717,21 +1776,12 @@
         if (isDraggingRef.current && startPosRef.current.index !== null && onMove) {
           var fromDisplay = startPosRef.current.index;
           var toDisplay = overIndex;
-          if (toDisplay !== null && toDisplay !== fromDisplay && toDisplay !== fromDisplay + 1) {
-            var draggedId = displayList[fromDisplay].id;
-            var beforeId = null;
-            if (toDisplay < displayList.length) {
-              var idx = toDisplay;
-              if (idx === fromDisplay) idx++;
-              if (idx < displayList.length) {
-                beforeId = displayList[idx].id;
-              }
-            } else if (displayList.length < filteredList.length) {
-              // List is truncated ("Show all" collapsed): dropping below the last
-              // visible item should land right there, not at the end of the full list
-              beforeId = filteredList[displayList.length].id;
-            }
-            onMove(draggedId, beforeId);
+          if (toDisplay !== null) {
+            // Within a genre, or above "Show all", a title lands just above the one it's
+            // dropped in front of, or just below the last one shown, not at the very end.
+            var shown = filteredList.map(m => indexMap.get(m.id));
+            var move = wholeListMove([fromDisplay], toDisplay, shown);
+            if (move) onMove(list[move.source[0]].id, move.destination < list.length ? list[move.destination].id : null);
           }
         }
         removeClone();
@@ -1812,7 +1862,7 @@
           {genres.length > 1 && (
             <div className="genre-pills">
               <button className={"genre-pill" + (!genreFilter ? " active" : "")} onClick={() => setGenreFilter(null)}>All</button>
-              {genres.map(g => (
+              {genres.map(({ name: g }) => (
                 <button key={g} className={"genre-pill" + (genreFilter === g ? " active" : "")} onClick={() => setGenreFilter(genreFilter === g ? null : g)}>{g}</button>
               ))}
             </div>
