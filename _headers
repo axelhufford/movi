@@ -10,3 +10,7 @@ https://:version.:project.pages.dev/*
 # Artwork templates, not pages for visitors.
 /brand/*
   X-Robots-Tag: noindex
+
+# Self-hosted fonts. A changed font gets a new file name.
+/fonts/*.woff2
+  Cache-Control: public, max-age=2592000
