@@ -5,7 +5,12 @@
     import { computeStats } from "./core/stats.mjs";
     import { mergeImported, parseLetterboxdRatings, ratingsFileName } from "./core/letterboxd.mjs";
     import { mergeLists } from "./core/merge.mjs";
-    import { watchOptions, watchRegion } from "./core/watch.mjs";
+    import { countryName, watchOptions, watchRegion } from "./core/watch.mjs";
+    import { ENOUGH_TO_SUGGEST, createBrowse, favorites, mixed } from "./core/browse.mjs";
+    import { findTitles } from "./core/search.mjs";
+    import { firstName, rankingsLink, shareCaption } from "./core/share.mjs";
+    import { parseTitle, titleFacts } from "./core/title.mjs";
+    import { useDialog } from "./dialog.mjs";
     import { countGenres, parseGenres, titleGenres, wholeListMove } from "./core/genres.mjs";
     import { createSync, rebaseList } from "./core/sync.mjs";
     import { createCloud } from "./cloud.mjs";
@@ -14,7 +19,7 @@
     import { createEraser, rankingsCopy } from "./account.mjs";
     import { deleteAccount, finishDeletion } from "./core/deletion.mjs";
     import { accountProof, joinExisting } from "./core/joining.mjs";
-    import { AddAppleModal, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, DiaryList, FeedTab, InviteModal, ProfileHeader, TitleDiary, TitleReviews, UsernameModal, profileLink, useSocial } from "./social-ui.jsx";
+    import { AddAppleModal, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, DiaryList, FeedTab, InviteModal, ProfileHeader, TitleDiary, TitleReviews, UsernameModal, useSocial } from "./social-ui.jsx";
 
     const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -82,8 +87,6 @@
     const TMDB_API_KEY = (typeof TMDB_API_KEY_CONFIG !== "undefined" && TMDB_API_KEY_CONFIG)
       ? TMDB_API_KEY_CONFIG : "39a17d2f20e6ebc19af8eadbf015f5ab";
     const TMDB_SEARCH_URL = "https://api.themoviedb.org/3/search/movie";
-    // Rolling cutoff for "New Releases" — anything from the previous calendar year onward.
-    const NEW_RELEASE_YEAR = new Date().getFullYear() - 1;
 
     const GENRE_MAP = {28:"Action",12:"Adventure",16:"Animation",35:"Comedy",80:"Crime",99:"Documentary",18:"Drama",10751:"Family",14:"Fantasy",36:"History",27:"Horror",10402:"Music",9648:"Mystery",10749:"Romance",878:"Sci-Fi",10770:"TV Movie",53:"Thriller",10752:"War",37:"Western"};
     const TV_GENRE_MAP = {10759:"Action & Adventure",16:"Animation",35:"Comedy",80:"Crime",99:"Documentary",18:"Drama",10751:"Family",10762:"Kids",9648:"Mystery",10763:"News",10764:"Reality",10765:"Sci-Fi & Fantasy",10766:"Soap",10767:"Talk",10768:"War & Politics",37:"Western"};
@@ -92,13 +95,11 @@
     const MOVIE_DB = MOVIE_DATA
       .map(([id, title, year, genre, poster]) => ({ id, title, year: String(year), genre, poster }))
       .filter(m => { if (seen.has(m.id)) return false; seen.add(m.id); return true; });
-    const MOVIE_DB_IDS = new Set(MOVIE_DB.map(m => m.id));
 
     const tvSeen = new Set();
     const TV_DB = (typeof TV_DATA !== "undefined" ? TV_DATA : [])
       .map(([id, title, year, genre, poster]) => ({ id, title, year: String(year), genre, poster }))
       .filter(m => { if (tvSeen.has(m.id)) return false; tvSeen.add(m.id); return true; });
-    const TV_DB_IDS = new Set(TV_DB.map(m => m.id));
 
     // The New York Times' "100 Best" lists (nyt-lists.js), in NYT order. Entries
     // carry TMDB ids, so being ranked = "I've seen it" and being on the
@@ -118,38 +119,30 @@
       return (isTV ? NYT_TV_RANK : NYT_MOVIE_RANK).get(id) || null;
     }
 
-    const TMDB_TV_SEARCH_URL = "https://api.themoviedb.org/3/search/tv";
-
-    async function searchTMDBTV(query) {
-      try {
-        const resp = await fetch(`${TMDB_TV_SEARCH_URL}?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(query)}&include_adult=false&language=en-US&page=1`);
-        if (!resp.ok) return [];
-        const data = await resp.json();
-        return (data.results || []).map(s => {
-          const baseGenre = s.genre_ids && s.genre_ids.length ? (TV_GENRE_MAP[s.genre_ids[0]] || "Drama") : "Drama";
-          const rating = s.vote_average || null;
-          return { id: s.id, title: s.name, year: s.first_air_date ? s.first_air_date.slice(0, 4) : "", genre: baseGenre, poster: s.poster_path || null, rating };
-        });
-      } catch (e) {
-        console.error("TMDB TV search error:", e);
-        return [];
-      }
+    // An answer from TMDB. Throws when it can't be reached or refuses.
+    async function askTMDB(path, query) {
+      const params = new URLSearchParams({ api_key: TMDB_API_KEY, language: "en-US", ...query });
+      const resp = await fetch(`https://api.themoviedb.org/3/${path}?${params}`);
+      if (!resp.ok) throw Object.assign(new Error("TMDB " + resp.status), { status: resp.status });
+      return resp.json();
     }
 
-    async function searchTMDB(query) {
-      try {
-        const resp = await fetch(`${TMDB_SEARCH_URL}?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(query)}&include_adult=false&language=en-US&page=1`);
-        if (!resp.ok) return [];
-        const data = await resp.json();
-        return (data.results || []).map(m => {
-          const baseGenre = m.genre_ids && m.genre_ids.length ? (GENRE_MAP[m.genre_ids[0]] || "Drama") : "Drama";
-          const rating = m.vote_average || null;
-          return { id: m.id, title: m.title, year: m.release_date ? m.release_date.slice(0, 4) : "", genre: baseGenre, poster: m.poster_path || null, rating };
-        });
-      } catch (e) {
-        console.error("TMDB search error:", e);
-        return [];
-      }
+    // TMDB's titles with the fields a profile stores.
+    function titlesFrom(results, isTV) {
+      const genres = isTV ? TV_GENRE_MAP : GENRE_MAP;
+      return (results || []).filter(m => m && (isTV ? m.name : m.title)).map(m => ({
+        id: m.id,
+        title: isTV ? m.name : m.title,
+        year: ((isTV ? m.first_air_date : m.release_date) || "").slice(0, 4),
+        genre: (m.genre_ids && genres[m.genre_ids[0]]) || "Drama",
+        poster: m.poster_path || null,
+        rating: m.vote_average || null,
+      }));
+    }
+
+    async function searchTMDB(query, isTV) {
+      const data = await askTMDB(isTV ? "search/tv" : "search/movie", { query, include_adult: false, page: 1 });
+      return titlesFrom(data.results, isTV);
     }
 
     // ─── Title URLs ─────────────────────────────────────────────
@@ -186,7 +179,7 @@
       var url = window.location.origin + titlePath(id, isTV);
       if (!navigator.clipboard) { onToast("Link: " + url); return; }
       navigator.clipboard.writeText(url).then(function() {
-        onToast("Link copied to clipboard!");
+        onToast("Link copied");
       }).catch(function() {
         onToast("Link: " + url);
       });
@@ -212,7 +205,6 @@
     // Draws a shareable social image entirely with Canvas 2D. Deliberately
     // reads from literal constants rather than CSS variables so the export is
     // identical regardless of light/night theme / viewport / device pixel ratio.
-    const SHARE_SITE_URL = "https://movirank.com";
     const SHARE_TAGLINE = "Every movie ranked, one matchup at a time.";
     const SHARE_TAGLINE_TV = "Every show ranked, one matchup at a time.";
 
@@ -514,7 +506,7 @@
           document.fonts.load('700 56px "Fraunces"', glyphs + digits + "movirank.com"),
           document.fonts.load('600 36px "Fraunces"', "32"),
           document.fonts.load('italic 700 44px "Fraunces"', digits),
-          document.fonts.load('italic 500 28px "Fraunces"', glyphs + SHARE_TAGLINE + SHARE_TAGLINE_TV + "My first ranked show movie TV 's ranking · ranked" + digits),
+          document.fonts.load('italic 500 28px "Fraunces"', glyphs + SHARE_TAGLINE + SHARE_TAGLINE_TV + "My first ranked show movie TV ’s ranking · ranked" + digits),
           document.fonts.load('400 26px "Instrument Sans"', glyphs + digits + "·"),
           document.fonts.load('600 36px "Instrument Sans"', glyphs),
           document.fonts.load('700 26px "Instrument Sans"', "TOP BOTTOM OF MY LIST"),
@@ -569,8 +561,7 @@
       drawTracked(ctx, "Movirank", L.w / 2, L.wordmarkY, L.wordmarkTrack, "center");
 
       // byline
-      var who = (opts.displayName || "").trim();
-      var first = who ? who.split(/\s+/)[0] : "";
+      var first = firstName(opts.displayName);
       var byline;
       if (opts.total <= 1) byline = "My first ranked " + (opts.isTV ? "show" : "movie");
       else byline = (first ? first + "\u2019s " : "My ") + kind + " ranking \u00b7 " + opts.total + " ranked";
@@ -711,30 +702,6 @@
       ctx.restore();
 
       return canvas;
-    }
-
-    // A private profile link dead-ends on the lock screen, which is the worst
-    // possible landing for a follower, so fall back to the homepage.
-    function shareProfileLink(item, user, isPrivate) {
-      if (user && !isPrivate) {
-        return SHARE_SITE_URL + "/?u=" + user.uid + (item.isTV ? "&type=tv" : "");
-      }
-      return SHARE_SITE_URL;
-    }
-
-    function buildShareCaption(item, user, isPrivate) {
-      var kind = item.isTV ? "show" : "movie";
-      var name = user && user.displayName ? user.displayName.trim().split(/\s+/)[0] : "";
-      var who = name ? name + "'s" : "my";
-      var link = shareProfileLink(item, user, isPrivate);
-      var tags = item.isTV ? "#movirank #tvshows #ranking" : "#movirank #letterboxd #filmtwitter";
-      var year = item.movie.year ? " (" + item.movie.year + ")" : "";
-      var head = item.movie.title + year + " just landed at #" + item.rank + " of " + item.total +
-        " in " + who + " " + kind + " ranking — " + item.score.toFixed(1) + "/10.";
-      var body = head + "\n\nRank yours: " + link;
-      // X bills every URL at 23 chars regardless of length.
-      var billed = body.length - link.length + 23 + tags.length + 2;
-      return billed <= 280 ? body + "\n\n" + tags : body;
     }
 
     // ─── Letterboxd Import ──────────────────────────────────────
@@ -905,64 +872,30 @@
       }
     }
 
-    // ─── Recommendations ────────────────────────────────────────
-    function shuffle(arr) {
-      const a = [...arr];
-      for (let i = a.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [a[i], a[j]] = [a[j], a[i]];
-      }
-      return a;
-    }
-
+    // ─── Lists to choose from ───────────────────────────────────
     const POPULAR_MOVIE_IDS = [278,155,13,550,27205,603,680,329,597,98,862,8587,12,105,76341,157336,872585,361743,545611,496243,475557,346698,693134,533535,402431,299534,299536,24428,1726,118340,284054,293660,263115,324857,634649,414906,109445,277834,354912,301528,10681,585,38,37799,106646,562,949,807,274,769,500,115,578,694,348,679,62,85,10193,14160,9806,2062,244786,1124,77,6977,24,73,7345,210577,335984,78,37165,68718,16869,424,424694,332562,419430,530915,374720,313369];
     const POPULAR_TV_IDS = [1396,1399,66732,1418,60735,456,1402,1668,63174,71446,82856,76479,1100,95557,84958,2316,94997,93405,60574,62560,87108,85552,100088,114472,71712,44217,1405,63926,31917,67744,69478,32726,4614,1434,2190,1622,246,84773,1395,1104,2382,72879,61889,96677,2734,61175,4607,68507,75006,71789];
 
-    // TMDB genre IDs for discover endpoint
-    const TMDB_GENRE_IDS = { Horror: 27, Animation: 16, Comedy: 35, Romance: 10749, Drama: 18, Action: 28, "Sci-Fi": 878, Thriller: 53 };
-    const TMDB_TV_GENRE_IDS = { Drama: 18, Comedy: 35, "Sci-Fi & Fantasy": 10765, "Action & Adventure": 10759, Animation: 16, Crime: 80 };
-
-    // Fetch fresh unranked movies/shows from TMDB for a category
-    function parseTMDBResults(results, genreMap, isTV) {
-      return (results || []).map(function(m) {
-        return {
-          id: m.id,
-          title: isTV ? m.name : m.title,
-          year: ((isTV ? m.first_air_date : m.release_date) || "").slice(0, 4),
-          genre: m.genre_ids && m.genre_ids.length ? (genreMap[m.genre_ids[0]] || "Drama") : "Drama",
-          poster: m.poster_path || null,
-          rating: m.vote_average || null,
-        };
-      }).filter(function(m) { return m.poster && m.title; });
-    }
-
-    async function fetchTMDBCategory(endpoint, rankedIds, genreMap, isTV, limit) {
-      try {
-        // Fetch 2 pages for initial variety
-        const [r1, r2] = await Promise.all([
-          fetch(endpoint + "&page=1").then(r => r.json()),
-          fetch(endpoint + "&page=2").then(r => r.json()),
-        ]);
-        var totalPages = r1.total_pages || 1;
-        const all = parseTMDBResults([].concat(r1.results || [], r2.results || []), genreMap, isTV);
-        // Dedupe
-        const seen = new Set();
-        const unique = all.filter(m => { if (seen.has(m.id)) return false; seen.add(m.id); return true; });
-        // Unranked first, then ranked
-        const unranked = unique.filter(m => !rankedIds.has(m.id));
-        const ranked = unique.filter(m => rankedIds.has(m.id));
-        return { movies: [...unranked, ...ranked].slice(0, limit || 20), totalPages: totalPages, nextPage: 3 };
-      } catch (e) { return { movies: [], totalPages: 0, nextPage: 3 }; }
-    }
-
-    async function fetchTMDBPage(endpoint, page, genreMap, isTV, existingIds) {
-      try {
-        var r = await fetch(endpoint + "&page=" + page).then(function(r) { return r.json(); });
-        var items = parseTMDBResults(r.results, genreMap, isTV);
-        // Dedupe against existing
-        var fresh = items.filter(function(m) { return !existingIds.has(m.id); });
-        return { movies: fresh, totalPages: r.total_pages || 1 };
-      } catch (e) { return { movies: [], totalPages: 0 }; }
+    // Kept while the page is open, so going between tabs, or between movies and TV
+    // shows, brings the lists back at once.
+    const browseLists = {};
+    function browseFor(isTV) {
+      const key = isTV ? "tv" : "movie";
+      if (!browseLists[key]) {
+        const place = "movi-browse-" + key;
+        browseLists[key] = createBrowse({
+          isTV, year: new Date().getFullYear(),
+          catalog: isTV ? TV_DB : MOVIE_DB, popular: isTV ? POPULAR_TV_IDS : POPULAR_MOVIE_IDS,
+          // Titles without a poster are left out of these lists, but not out of a search.
+          fetchPage: (path, query, page) => askTMDB(path, { ...query, page })
+            .then(data => ({ movies: titlesFrom(data.results, isTV).filter(m => m.poster), totalPages: data.total_pages || 1 })),
+          saved: {
+            get() { try { return JSON.parse(sessionStorage.getItem(place)); } catch (e) { return null; } },
+            set(value) { try { sessionStorage.setItem(place, JSON.stringify(value)); } catch (e) { /* full, or not allowed */ } },
+          },
+        });
+      }
+      return browseLists[key];
     }
 
     // " · NYT #12" after a row's year/genre line when the title is on the list
@@ -972,7 +905,7 @@
       return (
         <>
           {" \u00b7 "}
-          <span className="nyt-tag" title={"#" + rank + " on NYT's " + NYT_LIST_INFO[isTV ? "tv" : "movie"].name}>NYT #{rank}</span>
+          <span className="nyt-tag" title={"#" + rank + " on NYT’s " + NYT_LIST_INFO[isTV ? "tv" : "movie"].name}>NYT #{rank}</span>
         </>
       );
     }
@@ -987,10 +920,10 @@
       return (
         <div className="nyt-progress">
           <div className="nyt-progress-text">
-            <span><strong>{seen}</strong> of {list.length} ranked{want > 0 ? " \u00b7 " + want + " on watchlist" : ""}</span>
+            <span><strong>{seen}</strong> of {list.length} ranked{want > 0 ? " \u00b7 " + want + " on your watchlist" : ""}</span>
             <a className="nyt-source" href={info.url} target="_blank" rel="noopener noreferrer">NYT list &#x2197;</a>
           </div>
-          <div className="nyt-progress-bar" role="progressbar" aria-label={"Ranked from NYT's " + info.name}
+          <div className="nyt-progress-bar" role="progressbar" aria-label={"Ranked from NYT’s " + info.name}
             aria-valuemin="0" aria-valuemax={list.length} aria-valuenow={seen}>
             <div className="nyt-progress-fill" style={{ width: (list.length ? seen / list.length * 100 : 0) + "%" }} />
           </div>
@@ -998,377 +931,108 @@
       );
     }
 
-    function Recommendations({ onSelect, onBookmark, rankedIds, watchlistIds, rankedList, localDb, mode }) {
-      const isTV = mode === "tv";
-      const [tmdbCats, setTmdbCats] = useState({});
-      const [expandedCat, setExpandedCat] = useState(null);
-      const rankedCountRef = useRef(0);
-      const endpointsRef = useRef({});
+    function Recommendations({ onSelect, onOpen, rankedIds, watchlistIds, rankedList, isTV }) {
+      const browse = browseFor(isTV);
+      React.useSyncExternalStore(browse.subscribe, () => browse.version);
+      const [expandedKey, setExpandedKey] = useState(null);
+      // How many cards each row shows: a few at first, more as it scrolls.
+      const ROW_STEP = 20;
+      const [rowLimits, setRowLimits] = useState({});
+      const limitOf = key => rowLimits[key] || ROW_STEP;
+      const gridRef = useRef(null);
 
-      // Fetch fresh TMDB data for all categories
+      useEffect(() => { browse.load(rankedList); }, [browse, favorites(rankedList).join()]);
+
+      // Ranking a title takes it out of the lists, but not out of NYT's, where it counts.
+      const nytList = isTV ? NYT_TV : NYT_MOVIES;
+      const nyt = nytList.length ? [{ key: "nyt", title: isTV ? "NYT’s 100 Best TV Shows" : "NYT’s 100 Best Movies", movies: nytList, nyt: true }] : [];
+      const rows = nyt.concat(browse.lists
+        .filter(list => list.key !== "forYou" || rankedList.length >= ENOUGH_TO_SUGGEST)
+        .map(list => {
+          const shelf = browse.shelves[list.key];
+          return { key: list.key, title: list.title, movies: shelf ? shelf.movies.filter(m => !rankedIds.has(m.id)) : null,
+            hasMore: !!shelf && !!shelf.nextPage, isLoading: browse.isGettingMore(list.key) };
+        })
+        .filter(row => !row.movies || row.movies.length || row.hasMore));
+      const expanded = expandedKey && rows.find(row => row.key === expandedKey && row.movies) || null;
+      const dialog = useDialog(!!expanded, () => setExpandedKey(null), expanded && expanded.title);
+      const loadMore = key => browse.loadMore(key, rankedIds);
+
+      // A tall window can show everything there is without scrolling, so nothing would ask
+      // for more.
+      const shown = expanded ? expanded.movies.length : 0;
       useEffect(() => {
-        if (!TMDB_API_KEY) return;
-        const base = "https://api.themoviedb.org/3";
-        const type = isTV ? "tv" : "movie";
-        const gMap = isTV ? TV_GENRE_MAP : GENRE_MAP;
-        const gIds = isTV ? TMDB_TV_GENRE_IDS : TMDB_GENRE_IDS;
+        const grid = gridRef.current;
+        if (expandedKey && grid && grid.scrollHeight <= grid.clientHeight + 300) loadMore(expandedKey);
+      }, [expandedKey, shown]);
 
-        const genre1 = isTV ? "Drama" : "Horror";
-        const genre2 = isTV ? "Comedy" : "Animation";
-
-        const endpoints = {
-          popular: `${base}/${type}/popular?api_key=${TMDB_API_KEY}&language=en-US`,
-          acclaimed: `${base}/${type}/top_rated?api_key=${TMDB_API_KEY}&language=en-US`,
-          newReleases: `${base}/discover/${type}?api_key=${TMDB_API_KEY}&language=en-US&sort_by=popularity.desc&${isTV ? "first_air_date.gte" : "primary_release_date.gte"}=${NEW_RELEASE_YEAR}-01-01`,
-          genre1: `${base}/discover/${type}?api_key=${TMDB_API_KEY}&language=en-US&sort_by=popularity.desc&with_genres=${gIds[genre1] || 18}`,
-          genre2: `${base}/discover/${type}?api_key=${TMDB_API_KEY}&language=en-US&sort_by=popularity.desc&with_genres=${gIds[genre2] || 16}`,
-          genre3: isTV
-            ? `${base}/discover/${type}?api_key=${TMDB_API_KEY}&language=en-US&sort_by=popularity.desc&with_genres=${gIds["Sci-Fi & Fantasy"] || 10765}`
-            : `${base}/discover/${type}?api_key=${TMDB_API_KEY}&language=en-US&sort_by=popularity.desc&with_genres=35`,
-          genre4: isTV
-            ? null
-            : `${base}/discover/${type}?api_key=${TMDB_API_KEY}&language=en-US&sort_by=popularity.desc&with_genres=10749`,
-          classics: `${base}/discover/${type}?api_key=${TMDB_API_KEY}&language=en-US&sort_by=vote_count.desc&${isTV ? "first_air_date.lte" : "primary_release_date.lte"}=${isTV ? "2005" : "1990"}-12-31`,
-        };
-
-        // Fetch "For You" using TMDB's similar movies/shows for your top picks
-        var forYouEndpoint = null;
-        let forYouPromise = Promise.resolve({ movies: [], totalPages: 0, nextPage: 3 });
-        if (rankedList && rankedList.length >= 3) {
-          // Pick up to 5 top-ranked movies with real TMDB IDs
-          var topPicks = rankedList.slice(0, 10).filter(function(m) {
-            return typeof m.id === "number" || (typeof m.id === "string" && m.id.indexOf("custom_") !== 0);
-          }).slice(0, 5);
-
-          if (topPicks.length > 0) {
-            // Fetch similar movies for each top pick in parallel
-            var similarPromises = topPicks.map(function(m) {
-              var url = base + "/" + type + "/" + m.id + "/similar?api_key=" + TMDB_API_KEY + "&language=en-US&page=1";
-              return fetch(url).then(function(r) { return r.json(); }).then(function(data) {
-                return parseTMDBResults(data.results || [], gMap, isTV);
-              }).catch(function() { return []; });
-            });
-
-            forYouPromise = Promise.all(similarPromises).then(function(results) {
-              // Merge all similar results, dedupe, prioritize unranked
-              var seen = new Set();
-              var all = [];
-              results.forEach(function(movies) {
-                movies.forEach(function(m) {
-                  if (!seen.has(m.id) && m.poster) {
-                    seen.add(m.id);
-                    all.push(m);
-                  }
-                });
-              });
-              var unranked = all.filter(function(m) { return !rankedIds.has(m.id); });
-              var ranked = all.filter(function(m) { return rankedIds.has(m.id); });
-              var movies = unranked.concat(ranked).slice(0, 40);
-              return { movies: movies, totalPages: 1, nextPage: 2 };
-            });
-          } else {
-            // Fallback to genre-based discover if no valid TMDB IDs
-            var topHalf = rankedList.slice(0, Math.ceil(rankedList.length / 2));
-            var genreCounts = {};
-            topHalf.forEach(function(m) { if (m.genre) genreCounts[m.genre] = (genreCounts[m.genre] || 0) + 1; });
-            var topGenre = Object.entries(genreCounts).sort(function(a, b) { return b[1] - a[1]; })[0];
-            if (topGenre) {
-              var topGenreId = gIds[topGenre[0]];
-              if (topGenreId) {
-                forYouEndpoint = base + "/discover/" + type + "?api_key=" + TMDB_API_KEY + "&language=en-US&sort_by=vote_average.desc&vote_count.gte=100&with_genres=" + topGenreId;
-                forYouPromise = fetchTMDBCategory(forYouEndpoint, rankedIds, gMap, isTV, 20);
-              }
-            }
-          }
-        }
-
-        // Store endpoints for pagination
-        endpointsRef.current = Object.assign({}, endpoints, { forYou: forYouEndpoint, _gMap: gMap, _isTV: isTV });
-
-        var emptyResult = { movies: [], totalPages: 0, nextPage: 3 };
-        Promise.all([
-          forYouPromise,
-          fetchTMDBCategory(endpoints.popular, rankedIds, gMap, isTV, 20),
-          fetchTMDBCategory(endpoints.acclaimed, rankedIds, gMap, isTV, 20),
-          fetchTMDBCategory(endpoints.newReleases, rankedIds, gMap, isTV, 20),
-          fetchTMDBCategory(endpoints.genre1, rankedIds, gMap, isTV, 15),
-          fetchTMDBCategory(endpoints.genre2, rankedIds, gMap, isTV, 15),
-          fetchTMDBCategory(endpoints.genre3, rankedIds, gMap, isTV, 15),
-          endpoints.genre4 ? fetchTMDBCategory(endpoints.genre4, rankedIds, gMap, isTV, 15) : Promise.resolve(emptyResult),
-          fetchTMDBCategory(endpoints.classics, rankedIds, gMap, isTV, 15),
-        ]).then(function(results) {
-          var keys = ["forYou", "popular", "acclaimed", "newReleases", "g1", "g2", "g3", "g4", "classics"];
-          var epKeys = ["forYou", "popular", "acclaimed", "newReleases", "genre1", "genre2", "genre3", "genre4", "classics"];
-          var state = {};
-          keys.forEach(function(k, i) {
-            var r = results[i];
-            state[k] = { movies: r.movies, totalPages: r.totalPages, nextPage: r.nextPage, loading: false, endpoint: endpointsRef.current[epKeys[i]] || null };
-          });
-          setTmdbCats(state);
-        });
-
-        rankedCountRef.current = rankedIds.size;
-      }, [isTV, rankedIds.size]);
-
-      // Close expanded view on Escape
-      useEffect(function() {
-        function handleKey(e) { if (e.key === "Escape") setExpandedCat(null); }
-        document.addEventListener("keydown", handleKey);
-        return function() { document.removeEventListener("keydown", handleKey); };
-      }, []);
-
-      // Load more movies for a category (with throttle)
-      var loadThrottleRef = useRef({});
-      function loadMoreMovies(catKey) {
-        var now = Date.now();
-        if (loadThrottleRef.current[catKey] && now - loadThrottleRef.current[catKey] < 800) return;
-        loadThrottleRef.current[catKey] = now;
-
-        var catData = tmdbCats[catKey];
-        if (!catData || !catData.endpoint || catData.loading) return;
-        if (catData.nextPage > catData.totalPages) return;
-        var ep = endpointsRef.current;
-        var gMap = ep._gMap;
-        var tvMode = ep._isTV;
-
-        // Capture what we need before async work
-        var endpoint = catData.endpoint;
-        var pageToFetch = catData.nextPage;
-
-        // Set loading
-        setTmdbCats(function(prev) {
-          var updated = Object.assign({}, prev);
-          updated[catKey] = Object.assign({}, updated[catKey], { loading: true });
-          return updated;
-        });
-
-        // Build existingIds from fresh state inside the updater callback
-        var existingIds = new Set((catData.movies || []).map(function(m) { return m.id; }));
-        fetchTMDBPage(endpoint, pageToFetch, gMap, tvMode, existingIds).then(function(result) {
-          setTmdbCats(function(prev) {
-            var old = prev[catKey];
-            if (!old) return prev;
-            // Dedupe against current state (not stale closure)
-            var currentIds = new Set(old.movies.map(function(m) { return m.id; }));
-            var fresh = result.movies.filter(function(m) { return !currentIds.has(m.id); });
-            var updated = Object.assign({}, prev);
-            updated[catKey] = Object.assign({}, old, {
-              movies: old.movies.concat(fresh),
-              nextPage: old.nextPage + 1,
-              totalPages: result.totalPages || old.totalPages,
-              loading: false,
-            });
-            return updated;
-          });
-        });
-      }
-
-      // Helper to get movies array from tmdbCats (handles new structure)
-      function getTmdbMovies(key) {
-        var d = tmdbCats[key];
-        if (!d) return [];
-        return d.movies || d;
-      }
-
-      const categories = useMemo(() => {
-        const db = localDb;
-        const genre1 = isTV ? "Drama" : "Horror";
-        const genre2 = isTV ? "Comedy" : "Animation";
-        const genre3Label = isTV ? "Sci-Fi & Fantasy" : "Comedy";
-        const genre4Label = isTV ? null : "Romance";
-        const forYouTitle = isTV ? "Shows You May Like" : "Movies You May Like";
-
-        // Helper: merge local DB results with TMDB results, preferring unranked
-        // localLimit caps how many local DB items to include (prevents dumping thousands)
-        function mergeResults(localItems, tmdbItems, localLimit) {
-          var maxLocal = localLimit || 10;
-          var localUnranked = localItems.filter(m => !rankedIds.has(m.id)).slice(0, maxLocal);
-          const merged = new Map();
-          localUnranked.forEach(m => merged.set(m.id, m));
-          (tmdbItems || []).filter(m => !rankedIds.has(m.id)).forEach(m => { if (!merged.has(m.id)) merged.set(m.id, m); });
-          // Fill with ranked only if very few results
-          if (merged.size < 5) {
-            localItems.filter(m => rankedIds.has(m.id)).slice(0, 5).forEach(m => { if (!merged.has(m.id)) merged.set(m.id, m); });
-            (tmdbItems || []).filter(m => rankedIds.has(m.id)).forEach(m => { if (!merged.has(m.id)) merged.set(m.id, m); });
-          }
-          return [...merged.values()];
-        }
-
-        const popularIds = isTV ? POPULAR_TV_IDS : POPULAR_MOVIE_IDS;
-        const popularIdSet = new Set(popularIds);
-
-        const cats = [];
-
-        // NYT 100 Best, in list order
-        const nytList = isTV ? NYT_TV : NYT_MOVIES;
-        if (nytList.length > 0) {
-          cats.push({ title: isTV ? "NYT\u2019s 100 Best TV Shows" : "NYT\u2019s 100 Best Movies", catKey: "nyt", movies: nytList, nyt: true });
-        }
-
-        // For You
-        const localForYou = rankedList && rankedList.length >= 3 ? (() => {
-          const topHalf = rankedList.slice(0, Math.ceil(rankedList.length / 2));
-          const genreCounts = {};
-          const decadeCounts = {};
-          topHalf.forEach(m => {
-            if (m.genre) genreCounts[m.genre] = (genreCounts[m.genre] || 0) + 1;
-            const decade = Math.floor(parseInt(m.year) / 10) * 10;
-            if (decade) decadeCounts[decade] = (decadeCounts[decade] || 0) + 1;
-          });
-          const topGenres = Object.entries(genreCounts).sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]);
-          const topDecades = Object.entries(decadeCounts).sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => Number(e[0]));
-          return db.filter(m => !rankedIds.has(m.id) && (topGenres.includes(m.genre) || topDecades.includes(Math.floor(parseInt(m.year) / 10) * 10)));
-        })() : [];
-        const forYou = mergeResults(localForYou, getTmdbMovies("forYou"));
-        if (forYou.length > 0) cats.push({ title: forYouTitle, catKey: "forYou", movies: forYou });
-
-        // Popular
-        cats.push({ title: "Popular", catKey: "popular", movies: mergeResults(db.filter(m => popularIdSet.has(m.id)), getTmdbMovies("popular")) });
-
-        // Critically Acclaimed
-        const localAcclaimed = db.filter(m => m.rating && m.rating >= 8.0);
-        const acclaimedMerged = mergeResults(localAcclaimed, getTmdbMovies("acclaimed"));
-        if (acclaimedMerged.length > 0) cats.push({ title: "Critically Acclaimed", catKey: "acclaimed", movies: acclaimedMerged });
-
-        // New Releases
-        cats.push({ title: "New Releases", catKey: "newReleases", movies: mergeResults(db.filter(m => parseInt(m.year) >= NEW_RELEASE_YEAR), getTmdbMovies("newReleases")) });
-
-        // Genre rows
-        cats.push({ title: genre1, catKey: "g1", movies: mergeResults(db.filter(m => m.genre === genre1), getTmdbMovies("g1")) });
-        cats.push({ title: genre2, catKey: "g2", movies: mergeResults(db.filter(m => m.genre === genre2), getTmdbMovies("g2")) });
-        cats.push({ title: genre3Label, catKey: "g3", movies: mergeResults(
-          isTV ? db.filter(m => m.genre === "Sci-Fi & Fantasy") : db.filter(m => m.genre === "Comedy"),
-          getTmdbMovies("g3")
-        ) });
-        if (genre4Label) {
-          cats.push({ title: genre4Label, catKey: "g4", movies: mergeResults(db.filter(m => m.genre === "Romance"), getTmdbMovies("g4")) });
-        }
-
-        // Classics
-        const classicYear = isTV ? 2005 : 1990;
-        cats.push({ title: "Classics", catKey: "classics", movies: mergeResults(db.filter(m => parseInt(m.year) <= classicYear), getTmdbMovies("classics")) });
-
-        return cats;
-      }, [localDb, isTV, tmdbCats, rankedIds.size, rankedList && rankedList.length >= 3 ? rankedList.slice(0, Math.ceil(rankedList.length / 2)).map(m => m.id).join(",") : ""]);
-
-      // Render a single movie card (shared between row and expanded grid)
-      function renderCard(m, cat) {
-        var isRanked = rankedIds.has(m.id);
-        var isWatchlisted = watchlistIds && watchlistIds.has(m.id);
-        var nytRank = cat && cat.nyt ? nytRankFor(m.id, isTV) : null;
+      function card(m, row) {
+        const isRanked = rankedIds.has(m.id), isWaiting = watchlistIds.has(m.id);
+        const nytRank = row.nyt ? nytRankFor(m.id, isTV) : null;
         return (
-          <div key={m.id} className={"rec-card" + (isRanked ? " ranked" : "")}
-            onClick={function() { if (!isRanked && !isWatchlisted) { setExpandedCat(null); onSelect(m); } }}>
-            {nytRank && <div className="rec-card-nyt-rank">{nytRank}</div>}
-            {isRanked && <div className="rec-card-badge">Ranked</div>}
-            {isWatchlisted && <div className="rec-card-badge" style={{background:"rgba(245,197,24,0.9)"}}>&#x2605;</div>}
+          <button key={m.id} type="button" className={"rec-card" + (isRanked ? " ranked" : "")}
+            aria-label={`${isRanked ? "" : "Rank "}${m.title}${m.year ? ", " + m.year : ""}${isRanked ? ", ranked" : isWaiting ? ", on your watchlist" : ""}`}
+            onClick={() => { setExpandedKey(null); if (isRanked) onOpen(m); else onSelect(m); }}>
+            {nytRank && <span className="rec-card-nyt-rank">{nytRank}</span>}
+            {isRanked && <span className="rec-card-badge">Ranked</span>}
+            {isWaiting && !isRanked && <span className="rec-card-badge">&#x2605;</span>}
             <Poster poster={m.poster} title={m.title}
               style={{ width: "100%", height: "auto", aspectRatio: "2/3", borderRadius: 8 }} />
-            <div className="rec-card-title">{m.title}</div>
-            <div className="rec-card-year">{m.year}</div>
-          </div>
+            <span className="rec-card-title">{m.title}</span>
+            <span className="rec-card-year">{m.year}</span>
+          </button>
         );
       }
 
-      // Track how many cards each row shows (start small, grow on scroll)
-      var ROW_INITIAL = 20;
-      var ROW_STEP = 20;
-      var [rowLimits, setRowLimits] = useState({});
-
-      function getRowLimit(catKey) {
-        return rowLimits[catKey] || ROW_INITIAL;
+      function scrolledRow(e, row) {
+        const el = e.currentTarget;
+        if (el.scrollLeft + el.clientWidth < el.scrollWidth - 300) return;
+        if (limitOf(row.key) < row.movies.length) setRowLimits(prev => ({ ...prev, [row.key]: limitOf(row.key) + ROW_STEP }));
+        else loadMore(row.key);
       }
-
-      function expandRowLimit(catKey) {
-        setRowLimits(function(prev) {
-          var cur = prev[catKey] || ROW_INITIAL;
-          var updated = Object.assign({}, prev);
-          updated[catKey] = cur + ROW_STEP;
-          return updated;
-        });
-      }
-
-      // Handle horizontal scroll to load more
-      function handleRowScroll(e, catKey) {
-        var el = e.target;
-        if (el.scrollLeft + el.clientWidth >= el.scrollWidth - 300) {
-          // First expand the rendered window
-          var limit = getRowLimit(catKey);
-          var catData = tmdbCats[catKey];
-          var totalAvailable = 0;
-          for (var ci = 0; ci < categories.length; ci++) {
-            if (categories[ci].catKey === catKey) { totalAvailable = categories[ci].movies.length; break; }
-          }
-          if (limit < totalAvailable) {
-            expandRowLimit(catKey);
-          } else {
-            // Already showing all available, fetch more from TMDB
-            loadMoreMovies(catKey);
-          }
-        }
-      }
-
-      // Handle expanded grid scroll to load more
-      function handleGridScroll(e, catKey) {
-        var el = e.target;
-        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 300) {
-          loadMoreMovies(catKey);
-        }
-      }
-
-      // Get fresh category from categories array (avoids stale expandedCat reference)
-      var freshExpandedCat = expandedCat ? categories.find(function(c) { return c.catKey === expandedCat.catKey; }) || expandedCat : null;
-
-      // Get all movies for expanded view (merged fresh category + all TMDB pages)
-      function getExpandedMovies() {
-        if (!freshExpandedCat) return [];
-        var tmdbData = tmdbCats[freshExpandedCat.catKey];
-        var tmdbMovies = tmdbData ? (tmdbData.movies || []) : [];
-        var seen = new Set(freshExpandedCat.movies.map(function(m) { return m.id; }));
-        var extra = tmdbMovies.filter(function(m) { return !seen.has(m.id); });
-        return freshExpandedCat.movies.concat(extra);
-      }
-
-      var expandedTmdbData = freshExpandedCat ? tmdbCats[freshExpandedCat.catKey] : null;
-      var isLoadingExpanded = expandedTmdbData && expandedTmdbData.loading;
-      var hasMoreExpanded = expandedTmdbData && expandedTmdbData.nextPage <= expandedTmdbData.totalPages;
 
       return (
         <div className="recs-section">
-          {categories.map(function(cat) {
-            var catLoading = tmdbCats[cat.catKey] && tmdbCats[cat.catKey].loading;
-            var limit = getRowLimit(cat.catKey);
-            var visibleMovies = cat.movies.slice(0, limit);
-            return (
-              <div key={cat.title} className="recs-category">
-                <div className="recs-category-title" onClick={function() { setExpandedCat(cat); loadMoreMovies(cat.catKey); }}>
-                  {cat.title} <span className="expand-hint">See all &rsaquo;</span>
-                </div>
-                {cat.nyt && <NytProgress list={cat.movies} rankedIds={rankedIds} watchlistIds={watchlistIds} isTV={isTV} />}
-                <div className="recs-row" onScroll={function(e) { handleRowScroll(e, cat.catKey); }}>
-                  {visibleMovies.map(function(m) { return renderCard(m, cat); })}
-                  {catLoading && <div className="recs-row-loader"><div className="recs-spinner"></div></div>}
-                </div>
+          {browse.offline && (
+            <p className="recs-offline" role="status">
+              Couldn’t reach TMDB, so these are titles saved on Movirank. <button type="button" onClick={() => browse.load(rankedList, true)}>Try again</button>
+            </p>
+          )}
+          {rows.map(row => (
+            <section key={row.key} className="recs-category" aria-label={row.title}>
+              <h2 className="recs-category-heading">
+                <button type="button" className="recs-category-title" disabled={!row.movies} onClick={() => { setExpandedKey(row.key); }}>
+                  {row.title} <span className="expand-hint">See all &rsaquo;</span>
+                </button>
+              </h2>
+              {row.nyt && <NytProgress list={row.movies} rankedIds={rankedIds} watchlistIds={watchlistIds} isTV={isTV} />}
+              <div className="recs-row" aria-busy={!row.movies} onScroll={row.movies ? e => scrolledRow(e, row) : undefined}>
+                {row.movies ? row.movies.slice(0, limitOf(row.key)).map(m => card(m, row))
+                  : Array.from({ length: 8 }, (_, i) => <div key={i} className="rec-card rec-card-loading" aria-hidden="true"><div className="poster-placeholder" /></div>)}
+                {row.isLoading && <div className="recs-row-loader"><div className="recs-spinner"></div></div>}
               </div>
-            );
-          })}
+            </section>
+          ))}
 
-          {freshExpandedCat && (
-            <div className="expanded-cat-overlay" onClick={function() { setExpandedCat(null); }}>
-              <div className="expanded-cat-modal" onClick={function(e) { e.stopPropagation(); }}>
+          {expanded && (
+            <div className="expanded-cat-overlay" {...dialog.backdrop}>
+              <div className="expanded-cat-modal" {...dialog.box}>
                 <div className="expanded-cat-header">
-                  <h2>{freshExpandedCat.title}</h2>
-                  <button className="expanded-cat-close" onClick={function() { setExpandedCat(null); }}>&times;</button>
+                  <h2>{expanded.title}</h2>
+                  <button type="button" className="expanded-cat-close" aria-label="Close" onClick={() => setExpandedKey(null)}>&times;</button>
                 </div>
-                {freshExpandedCat.nyt && (
+                {expanded.nyt && (
                   <div className="expanded-cat-sub">
-                    <NytProgress list={freshExpandedCat.movies} rankedIds={rankedIds} watchlistIds={watchlistIds} isTV={isTV} />
+                    <NytProgress list={expanded.movies} rankedIds={rankedIds} watchlistIds={watchlistIds} isTV={isTV} />
                   </div>
                 )}
-                <div className="expanded-cat-grid" onScroll={function(e) { handleGridScroll(e, freshExpandedCat.catKey); }}>
-                  {getExpandedMovies().map(function(m) { return renderCard(m, freshExpandedCat); })}
-                  {isLoadingExpanded && <div className="expanded-cat-loader"><div className="recs-spinner"></div></div>}
-                  {!isLoadingExpanded && !hasMoreExpanded && <div className="expanded-cat-end">That's all!</div>}
+                <div className="expanded-cat-grid" ref={gridRef} onScroll={e => {
+                  const el = e.currentTarget;
+                  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 300) loadMore(expanded.key);
+                }}>
+                  {expanded.movies.map(m => card(m, expanded))}
+                  {expanded.isLoading && <div className="expanded-cat-loader"><div className="recs-spinner"></div></div>}
+                  {!expanded.isLoading && !expanded.hasMore && <div className="expanded-cat-end">That’s all.</div>}
                 </div>
               </div>
             </div>
@@ -1378,47 +1042,35 @@
     }
 
     // ─── Search Bar ─────────────────────────────────────────────
-    function SearchBar({ onSelect, onBookmark, onRerank, rankedIds, watchlistIds, localDb, searchFn, placeholder, customLabel, dupeLabel }) {
+    // The titles Movirank carries at once, then any others TMDB has. Finds a title to
+    // rank, or, with `forWatchlist`, one to add to the watchlist.
+    function SearchBar({ onSelect, onBookmark, onRerank, rankedIds, watchlistIds, isTV, forWatchlist }) {
       const [query, setQuery] = useState("");
       const [open, setOpen] = useState(false);
-      const [tmdbResults, setTmdbResults] = useState([]);
-      const [searching, setSearching] = useState(false);
+      // TMDB's answer, and what was asked.
+      const [online, setOnline] = useState({ query: "", titles: [], failed: false });
       const containerRef = useRef(null);
-      const debounceRef = useRef(null);
+      const noun = isTV ? "TV show" : "movie";
+      const text = query.trim();
+      const isLong = [...text].length >= 2;
 
-      // Local results (instant)
-      const localResults = useMemo(() => {
-        if (!query.trim()) return [];
-        const q = query.toLowerCase();
-        return (localDb || MOVIE_DB).filter(m =>
-          m.title.toLowerCase().includes(q) || m.year.includes(q) || m.genre.toLowerCase().includes(q)
-        ).slice(0, 10);
-      }, [query, localDb]);
+      const own = useMemo(() => findTitles(text, isTV ? TV_DB : MOVIE_DB), [text, isTV]);
 
-      // TMDB live search (debounced)
-      const activeFn = searchFn || searchTMDB;
+      // Waits for a pause in typing. An answer to an earlier search is dropped.
       useEffect(() => {
-        if (!TMDB_API_KEY || !query.trim() || query.trim().length < 2) {
-          setTmdbResults([]); setSearching(false); return;
-        }
-        setSearching(true);
-        clearTimeout(debounceRef.current);
-        debounceRef.current = setTimeout(async () => {
-          const results = await activeFn(query.trim());
-          setTmdbResults(results);
-          setSearching(false);
+        if (!isLong) return;
+        let live = true;
+        const timer = setTimeout(() => {
+          searchTMDB(text, isTV).then(titles => ({ titles, failed: false }), e => {
+            console.error("TMDB search error:", e);
+            return { titles: [], failed: true };
+          }).then(answer => { if (live) setOnline({ query: text, ...answer }); });
         }, 350);
-        return () => clearTimeout(debounceRef.current);
-      }, [query, activeFn]);
+        return () => { live = false; clearTimeout(timer); };
+      }, [text, isTV]);
 
-      // Merge: local first, then TMDB results not already in local
-      const results = useMemo(() => {
-        const localIds = new Set(localResults.map(m => m.id));
-        const extra = tmdbResults.filter(m => !localIds.has(m.id));
-        return [...localResults, ...extra].slice(0, 15);
-      }, [localResults, tmdbResults]);
-
-      useEffect(() => { setOpen(results.length > 0 || query.trim().length > 0); }, [results, query]);
+      const answered = isLong && online.query === text;
+      const results = useMemo(() => mixed([own.concat(answered ? online.titles : [])]), [own, answered, online]);
 
       useEffect(() => {
         function handleClick(e) {
@@ -1428,57 +1080,55 @@
         return () => document.removeEventListener("mousedown", handleClick);
       }, []);
 
-      function handleSelect(movie) {
-        if (rankedIds.has(movie.id)) {
-          if (onRerank) { setQuery(""); setOpen(false); onRerank(movie); }
-          return;
-        }
-        setQuery(""); setOpen(false); onSelect(movie);
-      }
-
-      function handleAddCustom() {
-        const title = query.trim();
-        if (!title) return;
+      function choose(movie) {
         setQuery(""); setOpen(false);
-        onSelect({ id: "custom_" + Date.now(), title, year: "", genre: "", poster: null });
+        if (!forWatchlist && rankedIds.has(movie.id)) onRerank(movie);
+        else onSelect(movie);
       }
 
+      const label = forWatchlist ? `Search for a ${noun} to add` : `Search for a ${noun} to rank`;
       return (
-        <div className="search-section" ref={containerRef}>
-          <input className="search-input" type="text" placeholder={placeholder || "Search for a movie to rank..."}
-            value={query} onChange={e => setQuery(e.target.value)}
-            onFocus={() => query.trim() && setOpen(true)} />
-          {open && (
+        <div className="search-section" ref={containerRef}
+          onKeyDown={e => { if (e.key === "Escape") setOpen(false); }}
+          onBlur={e => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
+          <input className="search-input" type="text" placeholder={label} aria-label={label} autoComplete="off"
+            value={query} onChange={e => { setQuery(e.target.value); setOpen(true); }}
+            onFocus={() => setOpen(true)} />
+          {open && text && (
             <div className="search-results">
               {results.map(m => {
-                const isDupe = rankedIds.has(m.id);
+                const isRanked = rankedIds.has(m.id), isWaiting = watchlistIds.has(m.id);
+                const isDone = forWatchlist && (isRanked || isWaiting);
+                const state = forWatchlist ? (isRanked ? "Ranked" : isWaiting ? "Added" : null) : isRanked ? "Re-rank" : null;
                 return (
-                  <div key={m.id} className="search-item" style={isDupe && !onRerank ? { opacity: 0.5 } : {}}
-                    onClick={() => handleSelect(m)}>
-                    <Poster poster={m.poster} title={m.title} className="search-item-poster" />
-                    <div className="search-item-info">
-                      <div className="search-item-title">{m.title}</div>
-                      <div className="search-item-year">{m.year} &middot; {m.genre}</div>
-                    </div>
-                    {isDupe && onRerank && <span className="search-item-dupe" style={{color:"var(--accent)", cursor:"pointer"}}>Re-rank ↻</span>}
-                    {isDupe && !onRerank && <span className="search-item-dupe">{dupeLabel || "Already ranked"}</span>}
-                    {onBookmark && !isDupe && (
-                      <button className={`bookmark-btn ${watchlistIds && watchlistIds.has(m.id) ? "bookmarked" : ""}`}
-                        disabled={watchlistIds && watchlistIds.has(m.id)}
-                        onClick={(e) => { e.stopPropagation(); onBookmark(m); }}
-                        title={watchlistIds && watchlistIds.has(m.id) ? "On watchlist" : "Add to watchlist"}>
-                        {watchlistIds && watchlistIds.has(m.id) ? "\u2605" : "\u2606"}
+                  <div key={m.id} className={"search-item" + (isDone ? " done" : "")}>
+                    <button type="button" className="search-item-pick" disabled={isDone} onClick={() => choose(m)}>
+                      <Poster poster={m.poster} title={m.title} className="search-item-poster" />
+                      <span className="search-item-info">
+                        <span className="search-item-title">{m.title}</span>
+                        <span className="search-item-year">{[m.year, m.genre].filter(Boolean).join(" · ")}</span>
+                      </span>
+                      {state && <span className={"search-item-dupe" + (isDone ? "" : " rerank")}>{state}</span>}
+                    </button>
+                    {onBookmark && !isRanked && (
+                      <button type="button" className={`bookmark-btn ${isWaiting ? "bookmarked" : ""}`} disabled={isWaiting}
+                        onClick={() => onBookmark(m)} title={isWaiting ? "On your watchlist" : "Add to watchlist"}
+                        aria-label={isWaiting ? `${m.title} is on your watchlist` : `Add ${m.title} to watchlist`}>
+                        {isWaiting ? "\u2605" : "\u2606"}
                       </button>
                     )}
                   </div>
                 );
               })}
-              {searching && <div style={{textAlign:"center",padding:"10px",color:"var(--text-muted)",fontSize:"0.85rem"}}>Searching TMDB...</div>}
-              {query.trim() && (
-                <div className="search-add-custom" onClick={handleAddCustom}>
-                  <div className="search-add-icon">+</div>
-                  <div>Add "{query.trim()}" as custom {customLabel || "movie"}</div>
-                </div>
+              {isLong && !answered && <div className="search-note" role="status">Searching TMDB…</div>}
+              {answered && online.failed && <div className="search-note" role="status">Couldn’t search TMDB. Check your connection and try again.</div>}
+              {answered && !online.failed && !results.length && <div className="search-note" role="status">Nothing called “{text}” on TMDB.</div>}
+              {/* For what TMDB doesn't have, so not until it has answered. */}
+              {(answered || !isLong) && (
+                <button type="button" className="search-add-custom" onClick={() => choose({ id: "custom_" + Date.now(), title: text, year: "", genre: "", poster: null })}>
+                  <span className="search-add-icon">+</span>
+                  <span>Add “{text}” as your own {noun}</span>
+                </button>
               )}
             </div>
           )}
@@ -2459,13 +2109,12 @@
       );
     }
 
-    // ─── Stats & Insights ──────────────────────────────────────
+    // ─── Stats ─────────────────────────────────────────────────
     function StatsView({ rankedList, watchlist, isTV }) {
-      const itemLabel = isTV ? "shows" : "movies";
       const total = rankedList.length;
 
       if (total === 0) {
-        return <div className="stats-empty">Rank some {itemLabel} to see your stats!</div>;
+        return <div className="stats-empty">Rank some {isTV ? "TV shows" : "movies"} to see your stats.</div>;
       }
 
       const nytSeen = rankedList.filter(m => nytRankFor(m.id, isTV)).length;
@@ -2474,43 +2123,35 @@
       const maxGenre = genreSorted[0] ? genreSorted[0][1] : 1;
       const maxDecade = decadeSorted.length ? Math.max(...decadeSorted.map(d => d[1])) : 1;
 
-      // Bar colors for genres
-      const barColors = [
-        "#e94560", "#00b4d8", "#ffd166", "#06d6a0", "#ef476f",
-        "#118ab2", "#fca311", "#8338ec", "#ff6b6b", "#48bfe3"
-      ];
-
       return (
         <div className="stats-content">
           <div className="stats-cards">
             <div className="stats-card">
               <div className="stats-card-number">{total}</div>
-              <div className="stats-card-label">{itemLabel} ranked</div>
+              <div className="stats-card-label">{isTV ? "TV show" : "movie"}{total === 1 ? "" : "s"} ranked</div>
             </div>
             <div className="stats-card">
               <div className="stats-card-number">{wlCount}</div>
-              <div className="stats-card-label">on watchlist</div>
+              <div className="stats-card-label">on your watchlist</div>
             </div>
             <div className="stats-card">
-              <div className="stats-card-number">{topGenre}</div>
+              <div className="stats-card-number stats-card-word">{topGenre}</div>
               <div className="stats-card-label">top genre</div>
             </div>
             <div className="stats-card">
               <div className="stats-card-number">{genreSorted.length}</div>
-              <div className="stats-card-label">genres</div>
+              <div className="stats-card-label">{genreSorted.length === 1 ? "genre" : "genres"}</div>
             </div>
           </div>
 
-          <h4 className="stats-section-title">Genre Breakdown</h4>
+          <h4 className="stats-section-title">Genres</h4>
           <div className="stats-bar-chart">
-            {genreSorted.slice(0, 10).map(([genre, count], i) => (
+            {genreSorted.slice(0, 10).map(([genre, count]) => (
               <div className="stats-bar-row" key={genre}>
                 <div className="stats-bar-label">{genre}</div>
                 <div className="stats-bar-track">
                   <div className="stats-bar-fill" style={{
-                    width: Math.round((count / maxGenre) * 100) + "%",
-                    background: barColors[i % barColors.length],
-                    opacity: 0.85
+                    width: Math.round((count / maxGenre) * 100) + "%"
                   }} />
                 </div>
                 <div className="stats-bar-count">{count}</div>
@@ -2518,7 +2159,7 @@
             ))}
           </div>
 
-          <h4 className="stats-section-title">By Decade</h4>
+          <h4 className="stats-section-title">By decade</h4>
           <div className="stats-bar-chart">
             {decadeSorted.map(([decade, count]) => (
               <div className="stats-bar-row" key={decade}>
@@ -2539,7 +2180,7 @@
               <div className="stats-insights">
                 {insights.map((ins, i) => (
                   <div className="stats-insight" key={i}>
-                    <span className="stats-insight-icon">{ins.icon}</span>
+                    <span className="stats-insight-icon" aria-hidden="true">{ins.icon}</span>
                     <span>{ins.text}</span>
                   </div>
                 ))}
@@ -2571,7 +2212,7 @@
     // share sheet / clipboard / download. Pre-rendering on open is required,
     // not an optimisation: navigator.share on iOS must be reached from the
     // click handler without an intervening await.
-    function ShareCard({ item, user, isPrivate, onClose, onToast, onMakePublic }) {
+    function ShareCard({ item, user, card, isPrivate, onClose, onToast, onMakePublic }) {
       var [format, setFormat] = useState(function() {
         try { return localStorage.getItem("movi-share-format") === "story" ? "story" : "feed"; }
         catch (e) { return "feed"; }
@@ -2586,11 +2227,9 @@
       var canCopyImage = typeof ClipboardItem !== "undefined" &&
         typeof navigator !== "undefined" && !!navigator.clipboard && !!navigator.clipboard.write;
 
-      useEffect(function() {
-        function onKey(e) { if (e.key === "Escape") onClose(); }
-        if (item) document.addEventListener("keydown", onKey);
-        return function() { document.removeEventListener("keydown", onKey); };
-      }, [item, onClose]);
+      // The name set in Movirank. None rather than an email address.
+      var name = card ? card.displayName : null;
+      var dialog = useDialog(!!item, onClose, "Share your ranking");
 
       useEffect(function() {
         try { localStorage.setItem("movi-share-format", format); } catch (e) {}
@@ -2605,16 +2244,16 @@
         renderShareCard({
           movie: item.movie, rank: item.rank, total: item.total, score: item.score,
           isTV: item.isTV, above: item.above, below: item.below,
-          displayName: user ? user.displayName : null, format: format,
+          displayName: name, format: format,
         }).then(function(canvas) {
           if (cancelled) return;
           canvasRef.current = canvas;
           // A tainted canvas throws here, which the catch below turns into a
-          // visible message rather than a modal stuck on "Building...".
+          // visible message rather than a modal stuck on "Building…".
           return new Promise(function(res) { canvas.toBlob(res, "image/jpeg", 0.92); });
         }).then(function(blob) {
           if (cancelled) return;
-          if (!blob) { setError("Couldn't build the card. Check your connection and try again."); setBusy(false); return; }
+          if (!blob) { setError("Couldn’t build the card. Check your connection and try again."); setBusy(false); return; }
           blobRef.current = blob;
           url = URL.createObjectURL(blob);
           setPreviewUrl(url);
@@ -2622,18 +2261,19 @@
         }).catch(function(e) {
           if (cancelled) return;
           console.error("Share card render failed:", e);
-          setError("Couldn't build the card. Check your connection and try again.");
+          setError("Couldn’t build the card. Check your connection and try again.");
           setBusy(false);
         });
         return function() {
           cancelled = true;
           if (url) URL.revokeObjectURL(url);
         };
-      }, [item, format, user]);
+      }, [item, format, name]);
 
       if (!item) return null;
 
-      var caption = buildShareCaption(item, user, isPrivate);
+      var link = rankingsLink({ username: card && card.username, uid: user && user.uid, isPrivate: isPrivate, isTV: item.isTV });
+      var caption = shareCaption(item, name, link);
       var fileName = "movirank-" + String(item.movie.title || "card").toLowerCase()
         .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) + "-" + item.rank + ".jpg";
 
@@ -2663,8 +2303,8 @@
       function copyCaption() {
         if (!navigator.clipboard) { onToast("Caption: " + caption); return; }
         navigator.clipboard.writeText(caption)
-          .then(function() { onToast("Caption copied!"); })
-          .catch(function() { onToast("Couldn't copy the caption."); });
+          .then(function() { onToast("Caption copied"); })
+          .catch(function() { onToast("Couldn’t copy the caption. Select it below and copy it by hand."); });
       }
 
       function copyCaptionSilently() {
@@ -2675,7 +2315,7 @@
         if (shareFile()) return;
         downloadImage();
         copyCaptionSilently();
-        onToast("Image saved & caption copied — post it from Instagram on your phone.", 5000);
+        onToast("Image saved and caption copied. Post it from Instagram on your phone.", 5000);
       }
 
       function handleX() {
@@ -2687,7 +2327,7 @@
         downloadImage();
         copyCaptionSilently();
         window.open("https://x.com/intent/post?text=" + encodeURIComponent(caption), "_blank", "noopener");
-        onToast("Image saved — attach it in the X composer.", 5000);
+        onToast("Image saved. Add it to your post on X.", 5000);
       }
 
       function handleCopyImage() {
@@ -2696,36 +2336,36 @@
         // treats the write as detached from the user gesture.
         var png = new Promise(function(res) { canvasRef.current.toBlob(res, "image/png"); });
         navigator.clipboard.write([new ClipboardItem({ "image/png": png })])
-          .then(function() { onToast("Image copied to clipboard!"); })
-          .catch(function() { onToast("Couldn't copy the image — try Download."); });
+          .then(function() { onToast("Image copied"); })
+          .catch(function() { onToast("Couldn’t copy the image. Save it instead."); });
       }
 
       return (
-        <div className="sharecard-overlay" onClick={onClose}>
-          <div className="sharecard-modal" onClick={function(e) { e.stopPropagation(); }}>
+        <div className="sharecard-overlay" {...dialog.backdrop}>
+          <div className="sharecard-modal" {...dialog.box}>
             <button className="sharecard-close" onClick={onClose} aria-label="Close">&times;</button>
             <h3 className="sharecard-title">Share your ranking</h3>
 
             <div className="sharecard-formats">
-              <button className={"sharecard-pill" + (format === "feed" ? " active" : "")}
+              <button className={"sharecard-pill" + (format === "feed" ? " active" : "")} aria-pressed={format === "feed"}
                 onClick={function() { setFormat("feed"); }}>Feed 4:5</button>
-              <button className={"sharecard-pill" + (format === "story" ? " active" : "")}
+              <button className={"sharecard-pill" + (format === "story" ? " active" : "")} aria-pressed={format === "story"}
                 onClick={function() { setFormat("story"); }}>Story 9:16</button>
             </div>
 
             <div className={"sharecard-preview" + (format === "story" ? " story" : "")}>
               {error ? (
-                <div className="sharecard-status">{error}</div>
+                <div className="sharecard-status" role="alert">{error}</div>
               ) : previewUrl ? (
-                <img src={previewUrl} alt={item.movie.title + " ranked #" + item.rank} />
+                <img src={previewUrl} alt={"Card: " + item.movie.title + ", number " + item.rank + " of " + item.total + ", score " + item.score.toFixed(1)} />
               ) : (
-                <div className="sharecard-status">Building your card&hellip;</div>
+                <div className="sharecard-status">Building your card…</div>
               )}
             </div>
 
             {user && isPrivate && (
               <div className="sharecard-note">
-                Your rankings are private, so the caption links to the homepage instead of your list.
+                Your account is private, so the caption links to movirank.com instead of your list.
                 {onMakePublic && (
                   <button className="sharecard-note-btn" onClick={onMakePublic}>Make public</button>
                 )}
@@ -2733,7 +2373,7 @@
             )}
             {!user && (
               <div className="sharecard-note">
-                Sign in to link followers straight to your own ranked list.
+                Sign in to link people straight to your own list.
               </div>
             )}
 
@@ -2741,25 +2381,25 @@
               {canShareFiles && (
                 <button className="sharecard-btn primary" disabled={busy || !previewUrl}
                   onClick={function() { if (!shareFile()) handleInstagram(); }}>
-                  <span>&#x2934;</span> Share
+                  <span aria-hidden="true">&#x2934;</span> Share
                 </button>
               )}
               <button className="sharecard-btn ig" disabled={busy || !previewUrl} onClick={handleInstagram}>
-                <span>&#x1F4F7;</span> {canShareFiles ? "Instagram" : "Save for Instagram"}
+                <span aria-hidden="true">&#x1F4F7;</span> {canShareFiles ? "Instagram" : "Save for Instagram"}
               </button>
               <button className="sharecard-btn" disabled={busy || !previewUrl} onClick={handleX}>
-                <span>&#x1D54F;</span> Post on X
+                <span aria-hidden="true">&#x1D54F;</span> Post on X
               </button>
               <button className="sharecard-btn" disabled={busy || !previewUrl} onClick={downloadImage}>
-                <span>&#x2B07;</span> Download
+                <span aria-hidden="true">&#x2B07;</span> Save image
               </button>
               {canCopyImage && (
                 <button className="sharecard-btn" disabled={busy || !previewUrl} onClick={handleCopyImage}>
-                  <span>&#x1F5BC;</span> Copy image
+                  <span aria-hidden="true">&#x1F5BC;</span> Copy image
                 </button>
               )}
               <button className="sharecard-btn" onClick={copyCaption}>
-                <span>&#x1F4CB;</span> Copy caption
+                <span aria-hidden="true">&#x1F4CB;</span> Copy caption
               </button>
             </div>
 
@@ -2770,75 +2410,44 @@
     }
 
     // Loads a title's TMDB record: credits and overview, plus the basics a title
-    // page needs when the title isn't in the local catalog.
+    // page needs when the title isn't in the local catalog. `missing` means TMDB has no
+    // such title; `failed` that it couldn't be asked.
     function useTmdbDetail(id, isTV) {
-      var [detail, setDetail] = useState(null);
-      var [loading, setLoading] = useState(id != null);
-      var [failed, setFailed] = useState(false);
+      const [state, setState] = useState({ detail: null, loading: id != null, failed: false, missing: false });
+      const [again, setAgain] = useState(0);
 
       useEffect(function() {
-        setDetail(null);
-        setFailed(false);
         // Only fetch for real TMDB IDs (not custom entries)
-        if (id == null || !TMDB_API_KEY || isCustomTitle(id)) { setLoading(false); return; }
-
-        var cancelled = false;
-        setLoading(true);
-        var type = isTV ? "tv" : "movie";
-        var detailUrl = "https://api.themoviedb.org/3/" + type + "/" + id + "?api_key=" + TMDB_API_KEY + "&language=en-US&append_to_response=credits,watch/providers";
-
-        fetch(detailUrl).then(function(r) {
-          if (!r.ok) throw new Error("TMDB " + r.status);
-          return r.json();
-        }).then(function(data) {
-          if (cancelled) return; // a newer title was opened; drop this stale response
-          var director = "";
-          var cast = [];
-          if (data.credits) {
-            // For movies, director is in crew. For TV, use "created_by" or first crew with "Director"
-            var crew = data.credits.crew || [];
-            var dirEntry = crew.find(function(c) { return c.job === "Director"; });
-            if (dirEntry) {
-              director = dirEntry.name;
-            } else if (data.created_by && data.created_by.length > 0) {
-              director = data.created_by.map(function(c) { return c.name; }).join(", ");
-            }
-            cast = (data.credits.cast || []).slice(0, 5).map(function(c) { return c.name; });
-          }
-          var firstGenre = data.genres && data.genres[0];
-          setDetail({
-            title: (isTV ? data.name : data.title) || "",
-            year: ((isTV ? data.first_air_date : data.release_date) || "").slice(0, 4),
-            genre: firstGenre ? ((isTV ? TV_GENRE_MAP : GENRE_MAP)[firstGenre.id] || firstGenre.name) : "",
-            poster: data.poster_path || null,
-            overview: data.overview || "",
-            director: director,
-            cast: cast,
-            tmdbRating: data.vote_average || null,
-            runtime: data.runtime || (data.episode_run_time && data.episode_run_time[0]) || null,
-            seasons: data.number_of_seasons || null,
-            watch: watchOptions(data["watch/providers"] && data["watch/providers"].results, watchRegion(navigator.language)),
-          });
-          setLoading(false);
-        }).catch(function() {
-          if (cancelled) return;
-          setFailed(true);
-          setLoading(false);
+        const canAsk = id != null && !!TMDB_API_KEY && !isCustomTitle(id);
+        setState({ detail: null, loading: canAsk, failed: false, missing: false });
+        if (!canAsk) return;
+        let live = true; // until another title is opened
+        askTMDB(`${isTV ? "tv" : "movie"}/${id}`, { append_to_response: "credits,watch/providers" }).then(data => {
+          const region = watchRegion(navigator.language);
+          const detail = {
+            ...parseTitle(data, { isTV, genres: isTV ? TV_GENRE_MAP : GENRE_MAP }),
+            region, watch: watchOptions(data["watch/providers"] && data["watch/providers"].results, region),
+          };
+          if (live) setState({ detail, loading: false, failed: false, missing: false });
+        }).catch(e => {
+          if (live) setState({ detail: null, loading: false, failed: e.status !== 404, missing: e.status === 404 });
         });
-        return function() { cancelled = true; };
-      }, [id, isTV]);
+        return function() { live = false; };
+      }, [id, isTV, again]);
 
-      return { detail: detail, loading: loading, failed: failed };
+      return { ...state, retry: () => setAgain(n => n + 1) };
     }
 
     // Which services have a title in this country. TMDB gets the list from
     // JustWatch, whose terms ask for the credit underneath.
-    function WhereToWatch({ options }) {
+    function WhereToWatch({ options, region }) {
       if (!options) return null;
+      var country = countryName(region);
+      var heading = country ? "Where to watch in " + country : "Where to watch";
       var rows = [["Stream", options.stream], ["Free", options.free], ["Rent or buy", options.buy]];
       return (
-        <section className="watch" aria-label="Where to watch">
-          <div className="watch-heading">Where to watch</div>
+        <section className="watch" aria-label={heading}>
+          <h3 className="watch-heading">{heading}</h3>
           {rows.map(function(r) {
             if (!r[1].length) return null;
             return (
@@ -2862,6 +2471,77 @@
       );
     }
 
+    // A title as a list would keep it. A post or a diary entry has only its name and
+    // poster, so the rest comes from TMDB or the local catalog; null until it's known.
+    function wholeTitle(movie, detail, isTV) {
+      if (movie.genre || isCustomTitle(movie.id)) return movie;
+      if (detail) return { id: movie.id, title: detail.title || movie.title, year: detail.year, genre: detail.genre, poster: detail.poster || movie.poster || null, rating: detail.rating };
+      return (isTV ? TV_DB : MOVIE_DB).find(m => m.id === movie.id) || null;
+    }
+
+    // What the title's page and its details window both say about it.
+    function TitleStanding({ id, isTV, detail, rankIndex, total }) {
+      var score = rankIndex >= 0 ? getScore(rankIndex, total) : null;
+      var nytRank = nytRankFor(id, isTV);
+      return (
+        <>
+          {detail && detail.rating && (
+            <div className="movie-detail-rating">
+              <span className="tmdb-star" aria-hidden="true">&#x2605;</span> {detail.rating.toFixed(1)}/10 on TMDB
+            </div>
+          )}
+          {score !== null && (
+            <div className="movie-detail-rank">
+              <strong>#{rankIndex + 1}</strong> of {total} in your ranking
+              {" · "}
+              <span className={scoreClass(score)}><strong>{score.toFixed(1)}</strong></span>
+            </div>
+          )}
+          {nytRank && (
+            <div className="movie-detail-nyt">
+              #{nytRank} on NYT’s {NYT_LIST_INFO[isTV ? "tv" : "movie"].name}
+            </div>
+          )}
+        </>
+      );
+    }
+
+    function TitleAbout({ tmdb, isTV, overviewClass }) {
+      var detail = tmdb.detail;
+      if (tmdb.loading) return <div className="movie-detail-loading" role="status">Loading details…</div>;
+      if (tmdb.failed) {
+        return (
+          <div className="movie-detail-loading" role="status">
+            Couldn’t load the description. Check your connection and try again.
+            <div><button type="button" className="title-page-btn" onClick={tmdb.retry}>Try again</button></div>
+          </div>
+        );
+      }
+      if (!detail) return null;
+      return (
+        <>
+          {detail.overview && <p className={overviewClass}>{detail.overview}</p>}
+          {(detail.makers.length > 0 || detail.cast.length > 0) && (
+            <div className="movie-detail-meta">
+              {detail.makers.length > 0 && (
+                <div className="movie-detail-meta-row">
+                  <span className="movie-detail-meta-label">{isTV ? "Created by" : detail.makers.length > 1 ? "Directors" : "Director"}</span>
+                  {detail.makers.join(", ")}
+                </div>
+              )}
+              {detail.cast.length > 0 && (
+                <div className="movie-detail-meta-row">
+                  <span className="movie-detail-meta-label">Cast</span>
+                  {detail.cast.join(", ")}
+                </div>
+              )}
+            </div>
+          )}
+          <WhereToWatch options={detail.watch} region={detail.region} />
+        </>
+      );
+    }
+
     // A movie or show's own shareable page.
     function TitlePage({ id, isTV, rankedList, watchlistIds, onRank, onWatchlist, onRerank, onShareCard, onToast, onHome, ctx }) {
       var catalogEntry = useMemo(function() {
@@ -2873,9 +2553,7 @@
       var rankIndex = rankedList.findIndex(function(m) { return m.id === id; });
       var isRanked = rankIndex >= 0;
       var movie = isRanked ? rankedList[rankIndex] : catalogEntry;
-      if (!movie && detail && detail.title) {
-        movie = { id: id, title: detail.title, year: detail.year, genre: detail.genre, poster: detail.poster, rating: detail.tmdbRating };
-      }
+      if (!movie && detail && detail.title) movie = wholeTitle({ id: id }, detail, isTV);
 
       var pageTitle = movie ? movie.title + (movie.year ? " (" + movie.year + ")" : "") + " · Movirank" : null;
       useEffect(function() {
@@ -2889,67 +2567,25 @@
         return (
           <main className="title-page">
             <button className="title-page-back" onClick={onHome}>&larr; Back to Movirank</button>
-            <div className="title-page-status">
-              {tmdb.loading ? "Loading…" : "We couldn’t find that title."}
+            <div className="title-page-status" role="status">
+              {tmdb.loading ? "Loading…" : tmdb.failed ? "Couldn’t load this title. Check your connection and try again." : "We couldn’t find that title."}
+              {tmdb.failed && <p><button className="title-page-btn" onClick={tmdb.retry}>Try again</button></p>}
             </div>
           </main>
         );
       }
 
-      var score = isRanked ? getScore(rankIndex, rankedList.length) : null;
-      var nytRank = nytRankFor(id, isTV);
       var onWatchlistAlready = watchlistIds.has(id);
       return (
         <main className="title-page">
           <button className="title-page-back" onClick={onHome}>&larr; Back to Movirank</button>
           <article className="title-page-card">
-            <Poster poster={movie.poster} title={movie.title} size="xl" className="title-page-poster" />
+            <Poster poster={movie.poster || (detail && detail.poster)} title={movie.title} size="xl" className="title-page-poster" />
             <div className="title-page-info">
               <h1 className="title-page-title">{movie.title}</h1>
-              <div className="title-page-facts">
-                {[
-                  movie.year,
-                  movie.genre,
-                  detail && detail.runtime ? `${detail.runtime}m` : null,
-                  detail && detail.seasons ? `${detail.seasons} season${detail.seasons > 1 ? "s" : ""}` : null,
-                ].filter(Boolean).join(" · ")}
-              </div>
-              {detail && detail.tmdbRating && (
-                <div className="movie-detail-rating">
-                  <span className="tmdb-star">&#x2605;</span> {detail.tmdbRating.toFixed(1)}/10
-                </div>
-              )}
-              {isRanked && (
-                <div className="movie-detail-rank">
-                  Ranked <strong>#{rankIndex + 1}</strong> of {rankedList.length}
-                  {" · "}
-                  <span className={scoreClass(score)}><strong>{score.toFixed(1)}</strong></span>
-                </div>
-              )}
-              {nytRank && (
-                <div className="movie-detail-nyt">
-                  #{nytRank} on NYT&rsquo;s {NYT_LIST_INFO[isTV ? "tv" : "movie"].name}
-                </div>
-              )}
-              {tmdb.loading && <div className="movie-detail-loading">Loading details...</div>}
-              {detail && detail.overview && <p className="title-page-overview">{detail.overview}</p>}
-              {detail && (detail.director || detail.cast.length > 0) && (
-                <div className="movie-detail-meta">
-                  {detail.director && (
-                    <div className="movie-detail-meta-row">
-                      <span className="movie-detail-meta-label">{isTV ? "Created by" : "Director"}</span>
-                      {detail.director}
-                    </div>
-                  )}
-                  {detail.cast.length > 0 && (
-                    <div className="movie-detail-meta-row">
-                      <span className="movie-detail-meta-label">Cast</span>
-                      {detail.cast.join(", ")}
-                    </div>
-                  )}
-                </div>
-              )}
-              {detail && <WhereToWatch options={detail.watch} />}
+              <div className="title-page-facts">{titleFacts(movie, detail)}</div>
+              <TitleStanding id={id} isTV={isTV} detail={detail} rankIndex={rankIndex} total={rankedList.length} />
+              <TitleAbout tmdb={tmdb} isTV={isTV} overviewClass="title-page-overview" />
               <div className="title-page-actions">
                 {isRanked ? (
                   <>
@@ -2974,78 +2610,37 @@
       );
     }
 
-    function MovieDetail({ movie, onClose, onRerank, onRemove, rankedList, isTV, onShareCard, onToast, ctx, writeReview }) {
-      var tmdb = useTmdbDetail(movie ? movie.id : null, isTV);
-      var tmdbDetail = tmdb.detail;
-      var detailLoading = tmdb.loading;
+    function MovieDetail({ movie: opened, onClose, onRank, onWatchlist, onRerank, onRemove, rankedList, watchlistIds, isTV, onShareCard, onToast, ctx, writeReview }) {
+      var tmdb = useTmdbDetail(opened ? opened.id : null, isTV);
+      // The review box, once something is typed in it.
+      var draft = useRef(null);
+      function close() {
+        var box = draft.current;
+        if (box && box.isConnected && box.value.trim() && !window.confirm("Discard your review?")) return;
+        draft.current = null;
+        onClose();
+      }
+      var dialog = useDialog(!!opened, close, opened ? opened.title : "");
 
-      // Close on Escape
-      useEffect(function() {
-        if (!movie) return;
-        function handleKey(e) { if (e.key === "Escape") onClose(); }
-        document.addEventListener("keydown", handleKey);
-        return function() { document.removeEventListener("keydown", handleKey); };
-      }, [movie && movie.id]);
-
-      if (!movie) return null;
-      var rankIndex = rankedList ? rankedList.findIndex(function(m) { return m.id === movie.id; }) : -1;
+      if (!opened) return null;
+      var detail = tmdb.detail;
+      var rankIndex = rankedList.findIndex(function(m) { return m.id === opened.id; });
       var isRanked = rankIndex >= 0;
-      var score = isRanked ? getScore(rankIndex, rankedList.length) : null;
+      var whole = isRanked ? rankedList[rankIndex] : wholeTitle(opened, detail, isTV);
+      var movie = whole || opened;
+      var poster = movie.poster || (detail && detail.poster);
+      var onWatchlistAlready = watchlistIds.has(movie.id);
       return (
-        <div className="movie-detail-overlay" onClick={onClose}>
-          <div className="movie-detail-box" onClick={e => e.stopPropagation()}>
-            <button className="movie-detail-close" onClick={onClose}>&#x2715;</button>
-            <Poster poster={movie.poster} title={movie.title}
-              className={movie.poster ? "" : "poster-placeholder"}
-              style={{width:"100%",aspectRatio:"2/3",objectFit:"cover",display:"block",borderRadius:0}} />
+        <div className="movie-detail-overlay" {...dialog.backdrop}>
+          <div className="movie-detail-box" {...dialog.box}
+            onInput={e => { if (e.target.closest(".review-editor") && e.target.tagName === "TEXTAREA") draft.current = e.target; }}>
+            <button className="movie-detail-close" aria-label="Close" onClick={close}>&#x2715;</button>
+            <Poster poster={poster} title={movie.title} className="movie-detail-poster" />
             <div className="movie-detail-info">
-              <div className="movie-detail-title">{movie.title}</div>
-              <div className="movie-detail-year">
-                {[
-                  movie.year,
-                  movie.genre,
-                  tmdbDetail && tmdbDetail.runtime ? `${tmdbDetail.runtime}m` : null,
-                  tmdbDetail && tmdbDetail.seasons ? `${tmdbDetail.seasons} season${tmdbDetail.seasons > 1 ? "s" : ""}` : null,
-                ].filter(Boolean).join(" \u00b7 ")}
-              </div>
-              {tmdbDetail && tmdbDetail.tmdbRating && (
-                <div className="movie-detail-rating">
-                  <span className="tmdb-star">&#x2605;</span> {tmdbDetail.tmdbRating.toFixed(1)}/10
-                </div>
-              )}
-              {isRanked && (
-                <div className="movie-detail-rank">
-                  Ranked <strong>#{rankIndex + 1}</strong> of {rankedList.length}
-                  {" \u00b7 "}
-                  <span className={scoreClass(score)}><strong>{score.toFixed(1)}</strong></span>
-                </div>
-              )}
-              {nytRankFor(movie.id, isTV) && (
-                <div className="movie-detail-nyt">
-                  #{nytRankFor(movie.id, isTV)} on NYT&rsquo;s {NYT_LIST_INFO[isTV ? "tv" : "movie"].name}
-                </div>
-              )}
-              {detailLoading && <div className="movie-detail-loading">Loading details...</div>}
-              {tmdbDetail && tmdbDetail.overview && (
-                <div className="movie-detail-overview">{tmdbDetail.overview}</div>
-              )}
-              {tmdbDetail && (tmdbDetail.director || tmdbDetail.cast.length > 0) && (
-                <div className="movie-detail-meta">
-                  {tmdbDetail.director && (
-                    <div className="movie-detail-meta-row">
-                      <span className="movie-detail-meta-label">{isTV ? "Created by" : "Director"}</span>
-                      {tmdbDetail.director}
-                    </div>
-                  )}
-                  {tmdbDetail.cast.length > 0 && (
-                    <div className="movie-detail-meta-row">
-                      <span className="movie-detail-meta-label">Cast</span>
-                      {tmdbDetail.cast.join(", ")}
-                    </div>
-                  )}
-                </div>
-              )}
-              {tmdbDetail && <WhereToWatch options={tmdbDetail.watch} />}
+              <h2 className="movie-detail-title">{movie.title}</h2>
+              <div className="movie-detail-year">{titleFacts(movie, detail)}</div>
+              <TitleStanding id={movie.id} isTV={isTV} detail={detail} rankIndex={rankIndex} total={rankedList.length} />
+              <TitleAbout tmdb={tmdb} isTV={isTV} overviewClass="movie-detail-overview" />
             </div>
             {!isCustomTitle(movie.id) && (
               <div className="movie-detail-links">
@@ -3053,18 +2648,27 @@
                 <button onClick={function() { copyTitleLink(movie.id, isTV, onToast); }}>Copy link</button>
               </div>
             )}
-            {isRanked && onRerank && (
+            {isRanked ? (
               <div className="movie-detail-actions">
-                {onShareCard && (
-                  <button className="movie-detail-sharecard" onClick={function() { onShareCard(movie, isTV); onClose(); }}>
-                    Share card
-                  </button>
-                )}
+                <button className="movie-detail-sharecard" onClick={function() { onShareCard(movie, isTV); onClose(); }}>
+                  Share card
+                </button>
                 <button className="movie-detail-rerank" onClick={function() { onRerank(movie); onClose(); }}>
                   Re-rank
                 </button>
-                <button className="movie-detail-remove" onClick={function() { onRemove(movie.id); onClose(); }}>
+                <button className="movie-detail-remove" onClick={function() {
+                  if (!window.confirm("Remove " + movie.title + "? It leaves your ranking. You can rank it again later.")) return;
+                  onRemove(movie.id);
+                  onClose();
+                }}>
                   Remove
+                </button>
+              </div>
+            ) : (
+              <div className="movie-detail-actions">
+                <button className="movie-detail-rerank" disabled={!whole} onClick={function() { onRank(whole); onClose(); }}>Rank it</button>
+                <button className="movie-detail-sharecard" disabled={!whole || onWatchlistAlready} onClick={function() { onWatchlist(whole); }}>
+                  {onWatchlistAlready ? "On your watchlist" : "Add to watchlist"}
                 </button>
               </div>
             )}
@@ -3077,6 +2681,39 @@
             )}
           </div>
         </div>
+      );
+    }
+
+    // The logo, which leads home, and a line about what's here.
+    function SiteHeader({ isTV, onHome, isHeading, children }) {
+      const Wordmark = isHeading ? "h1" : "div";
+      const frame = (n, active) => (
+        <span className={"logo-frame" + (active ? " active" : "")}>
+          <span className="sprocket sprocket-top"></span><span className="frame-num">{n}</span><span className="sprocket sprocket-bot"></span>
+        </span>
+      );
+      return (
+        <div className="header">
+          <button type="button" className="logo-strip" onClick={onHome} aria-label="Movirank home">{frame(3)}{frame(1, true)}{frame(2)}</button>
+          <Wordmark className="logo-wordmark">Movirank</Wordmark>
+          <div className="logo-tv-sub">Television</div>
+          <p>{children}</p>
+          <AppStoreBadge />
+        </div>
+      );
+    }
+
+    function Footer() {
+      return (
+        <footer className="site-footer">
+          <div>a website by Axel Hufford &middot; <a href="https://axelhufford.com" target="_blank" rel="noopener noreferrer">axelhufford.com</a></div>
+          <a className="site-footer-tmdb" href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">
+            <img src="https://www.themoviedb.org/assets/v4/logos/v2/blue_square_1-5bdc75aaebeb75dc7ae79426ddd9be3b2be1e342510f8202baf6bffa71d7f5c4.svg" alt="TMDB" />
+            Data provided by TMDB
+          </a>
+          <div><a href="/how-it-works">How it works</a> &middot; <a href="/iphone">iPhone app</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/support">Support</a></div>
+          <small>This product uses the TMDB API but is not endorsed or certified by TMDB.</small>
+        </footer>
       );
     }
 
@@ -3276,7 +2913,8 @@
         return () => clearTimeout(timer);
       }, [user, account.card, syncStatus, rankedList, tvRankedList]);
 
-      const isTV = mode === "tv";
+      // A title's page is about its own kind, whichever was last looked at.
+      const isTV = titleRoute && !viewingUid ? titleRoute.isTV : mode === "tv";
       const activeList = isTV ? tvRankedList : rankedList;
       const setActiveList = isTV ? setTvRankedList : setRankedList;
       const activeSession = isTV ? tvSession : session;
@@ -3301,7 +2939,7 @@
 
       function toggleNightMode() {
         const next = !nightMode;
-        localStorage.setItem("movi-theme", next ? "dark" : "light");
+        try { localStorage.setItem("movi-theme", next ? "dark" : "light"); } catch (e) { /* not kept */ }
         setNightMode(next);
       }
 
@@ -3574,7 +3212,7 @@
       function openShareCardFor(movie, useTV) {
         const list = useTV ? tvRankedList : rankedList;
         const idx = list.findIndex(m => m.id === movie.id);
-        if (idx === -1) { showToast("Rank it first to make a share card!"); return; }
+        if (idx === -1) { showToast("Rank it first to make a share card."); return; }
         const total = list.length;
         setShareCard({
           movie: list[idx], rank: idx + 1, total, score: getScore(idx, total), isTV: useTV,
@@ -3903,16 +3541,14 @@
 
       function handleShare() {
         if (!user) {
-          showToast("Sign in to share your rankings!");
+          showToast("Sign in to share your ranking.");
           return;
         }
-        let url = account.card ? profileLink(account.card) : SHARE_SITE_URL + "/?u=" + user.uid;
-        if (isTV) url += (account.card ? "?" : "&") + "type=tv";
-        navigator.clipboard.writeText(url).then(() => {
-          showToast("Share link copied to clipboard!");
-        }).catch(() => {
-          showToast("Share URL: " + url);
-        });
+        // Followers can open a private list, so this link always leads to it.
+        const url = rankingsLink({ username: account.card && account.card.username, uid: user.uid, isTV });
+        const failed = () => showToast("Your link: " + url, 8000);
+        if (!navigator.clipboard) { failed(); return; }
+        navigator.clipboard.writeText(url).then(() => showToast("Link copied"), failed);
       }
 
       function handleAddToWatchlistFromComparison() {
@@ -3931,23 +3567,24 @@
         const targetRankedIds = useTV ? tvRankedIds : rankedIds;
 
         if (targetWlIds.has(movie.id)) {
-          showToast(`"${movie.title}" is already on your watchlist!`);
+          showToast(`${movie.title} is already on your watchlist.`);
           return;
         }
         if (targetRankedIds.has(movie.id)) {
-          showToast(`"${movie.title}" is already ranked!`);
+          showToast(`${movie.title} is already ranked.`);
           return;
         }
         if (forceType && forceType !== mode) {
           setMode(forceType);
         }
         targetSetWl(prev => [...prev, movie]);
-        showToast(`"${movie.title}" added to watchlist!`);
+        showToast(`${movie.title} added to your watchlist.`);
       }
 
-      function handleRemoveFromWatchlist(id) {
-        recordRemoved(isTV ? "tvWatchlist" : "watchlist", [id]);
-        setActiveWatchlist(prev => prev.filter(m => m.id !== id));
+      function handleRemoveFromWatchlist(movie) {
+        recordRemoved(isTV ? "tvWatchlist" : "watchlist", [movie.id]);
+        setActiveWatchlist(prev => prev.filter(m => m.id !== movie.id));
+        showToast(`${movie.title} removed from your watchlist.`);
       }
 
       // A movie that just got ranked should no longer sit on the watchlist
@@ -3955,12 +3592,6 @@
         const setWl = useTV ? setTvWatchlist : setWatchlist;
         if ((useTV ? tvWatchlistIds : watchlistIds).has(id)) recordRemoved(useTV ? "tvWatchlist" : "watchlist", [id]);
         setWl(prev => prev.filter(m => m.id !== id));
-      }
-
-      function handleWatchedIt(movie) {
-        // Keep it on the watchlist until ranking actually completes,
-        // so cancelling the comparison doesn't lose the item.
-        handleSelectMovie(movie);
       }
 
       function handleSelectMovie(movie, forceType) {
@@ -4122,6 +3753,11 @@
       }
 
       function handleViewProfile(uid) {
+        // A name in a title's details leads out of them.
+        setDetailMovie(null);
+        setReviewFor(null);
+        // Your own name leads to your own ranking.
+        if (user && uid === user.uid) { handleGoHome(); return; }
         setViewingUid(uid);
         setTab("community");
       }
@@ -4136,6 +3772,8 @@
 
       function handleGoHome() {
         setViewingUid(null);
+        // Home shows the kind of title that was being looked at.
+        if (titleRoute) setMode(isTV ? "tv" : "movies");
         setTitleRoute(null);
         setTab("rank");
         const url = new URL(window.location);
@@ -4194,17 +3832,7 @@
           return (
             <div className={`app-theme ${isTV ? "tv-mode" : ""} ${nightMode ? "night-mode" : ""}`}>
               <ThemeToggle nightMode={nightMode} onToggle={toggleNightMode} />
-              <div className="header">
-                <div className="logo-strip" onClick={handleGoHome}>
-                  <div className="logo-frame"><span className="sprocket sprocket-top"></span><span className="frame-num">3</span><span className="sprocket sprocket-bot"></span></div>
-                  <div className="logo-frame active"><span className="sprocket sprocket-top"></span><span className="frame-num">1</span><span className="sprocket sprocket-bot"></span></div>
-                  <div className="logo-frame"><span className="sprocket sprocket-top"></span><span className="frame-num">2</span><span className="sprocket sprocket-bot"></span></div>
-                </div>
-                <div className="logo-wordmark">Movirank</div>
-                <div className="logo-tv-sub">Television</div>
-                <p>{isTV ? "TV show" : "Movie"} rankings</p>
-                <AppStoreBadge />
-              </div>
+              <SiteHeader isTV={isTV} onHome={handleGoHome}>{isTV ? "TV show" : "Movie"} rankings</SiteHeader>
               <AuthBar user={user} card={account.card} onAccount={() => setShowAccount(true)} syncStatus={syncStatus} onRestore={() => setShowBackups(true)} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
                 authMode={authMode} setAuthMode={setAuthMode}
                 authEmail={authEmail} setAuthEmail={setAuthEmail}
@@ -4226,10 +3854,11 @@
                 onSkip={handleCantDecide}
                 itemLabel={isTV ? "TV show" : "movie"} />
               <MovieDetail movie={detailMovie} onClose={() => { setDetailMovie(null); setReviewFor(null); }}
-                onRerank={handleRerank} onRemove={handleRemove} rankedList={activeList} isTV={isTV}
+                onRank={handleSelectMovie} onWatchlist={handleAddToWatchlist}
+                onRerank={handleRerank} onRemove={handleRemove} rankedList={activeList} watchlistIds={activeWatchlistIds} isTV={isTV}
                 onShareCard={openShareCardFor} onToast={showToast}
             ctx={ctx} writeReview={!!detailMovie && reviewFor === detailMovie.id} />
-              <ShareCard item={shareCard} user={user} isPrivate={isPrivate}
+              <ShareCard item={shareCard} user={user} card={account.card} isPrivate={isPrivate}
                 onClose={() => setShareCard(null)} onToast={showToast}
                 onMakePublic={isPrivate ? handleTogglePrivate : null} />
               <Toast message={toast}
@@ -4238,13 +3867,7 @@
                 secondLabel={justRanked && account.uid ? "Review" : null}
                 onSecond={() => reviewJustRanked(justRanked)} />
               <AppStoreLink />
-              <footer style={{textAlign:"center",padding:"16px 0 20px",opacity:0.5}}>
-                <div style={{color:"var(--text-muted)",fontSize:"12px",marginBottom:"8px"}}>a website by Axel Hufford &middot; <a href="https://axelhufford.com" target="_blank" rel="noopener noreferrer" style={{color:"var(--text-muted)"}}>axelhufford.com</a></div>
-                <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer" style={{display:"inline-flex",alignItems:"center",gap:"8px",color:"var(--text-muted)",textDecoration:"none",fontSize:"12px"}}>
-                  <img src="https://www.themoviedb.org/assets/v4/logos/v2/blue_square_1-5bdc75aaebeb75dc7ae79426ddd9be3b2be1e342510f8202baf6bffa71d7f5c4.svg" alt="TMDB" style={{height:"16px"}} />
-                  Data provided by TMDB
-                </a>
-              </footer>
+              <Footer />
             </div>
           );
         }
@@ -4253,25 +3876,15 @@
       return (
         <div className={`app-theme ${isTV ? "tv-mode" : ""} ${nightMode ? "night-mode" : ""}`}>
           <ThemeToggle nightMode={nightMode} onToggle={toggleNightMode} />
-          <div className="header">
-            <div className="logo-strip" onClick={handleGoHome}>
-                  <div className="logo-frame"><span className="sprocket sprocket-top"></span><span className="frame-num">3</span><span className="sprocket sprocket-bot"></span></div>
-                  <div className="logo-frame active"><span className="sprocket sprocket-top"></span><span className="frame-num">1</span><span className="sprocket sprocket-bot"></span></div>
-                  <div className="logo-frame"><span className="sprocket sprocket-top"></span><span className="frame-num">2</span><span className="sprocket sprocket-bot"></span></div>
-                </div>
-                {/* A title page has its own heading, the title. */}
-                {titleRoute ? <div className="logo-wordmark">Movirank</div> : <h1 className="logo-wordmark">Movirank</h1>}
-                <div className="logo-tv-sub">Television</div>
-            <p>Every {isTV ? "TV show" : "movie"} ranked, one matchup at a time.</p>
-            <AppStoreBadge />
-          </div>
+          {/* A title page has its own heading, the title. */}
+          <SiteHeader isTV={isTV} onHome={handleGoHome} isHeading={!titleRoute}>Every {isTV ? "TV show" : "movie"} ranked, one matchup at a time.</SiteHeader>
 
           {!titleRoute && (
             <div className="mode-toggle">
-              <button className={`mode-btn ${!isTV ? "active" : ""}`} onClick={() => setMode("movies")}>
+              <button className={`mode-btn ${!isTV ? "active" : ""}`} aria-pressed={!isTV} onClick={() => setMode("movies")}>
                 Movies
               </button>
-              <button className={`mode-btn ${isTV ? "active" : ""}`} onClick={() => setMode("tv")}>
+              <button className={`mode-btn ${isTV ? "active" : ""}`} aria-pressed={isTV} onClick={() => setMode("tv")}>
                 TV Shows
               </button>
             </div>
@@ -4295,14 +3908,14 @@
 
           {!titleRoute && <>
           <div className="nav-tabs">
-            <button className={`nav-tab ${tab === "rank" ? "active" : ""}`} onClick={() => setTab("rank")}>
-              My Rankings
+            <button className={`nav-tab ${tab === "rank" ? "active" : ""}`} aria-current={tab === "rank" ? "page" : undefined} onClick={() => setTab("rank")}>
+              My Ranking
             </button>
-            <button className={`nav-tab ${tab === "watchlist" ? "active" : ""}`} onClick={() => setTab("watchlist")}>
+            <button className={`nav-tab ${tab === "watchlist" ? "active" : ""}`} aria-current={tab === "watchlist" ? "page" : undefined} onClick={() => setTab("watchlist")}>
               Watchlist {activeWatchlist.length > 0 ? `(${activeWatchlist.length})` : ""}
             </button>
             {FIREBASE_READY && (
-              <button className={`nav-tab ${tab === "community" ? "active" : ""}`} onClick={openFeed}>
+              <button className={`nav-tab ${tab === "community" ? "active" : ""}`} aria-current={tab === "community" ? "page" : undefined} onClick={openFeed}>
                 Feed{feedCount > 0 && <span className="nav-count" aria-label={`${feedCount} new`}>{feedCount}</span>}
               </button>
             )}
@@ -4310,16 +3923,10 @@
 
           {tab === "rank" && (
             <>
-              <SearchBar onSelect={handleSelectMovie} onBookmark={handleAddToWatchlist}
-                onRerank={handleRerank}
-                rankedIds={activeIds} watchlistIds={activeWatchlistIds}
-                localDb={isTV ? TV_DB : MOVIE_DB}
-                searchFn={isTV ? searchTMDBTV : searchTMDB}
-                placeholder={isTV ? "Search for a TV show to rank..." : "Search for a movie to rank..."}
-                customLabel={isTV ? "TV show" : "movie"} />
-              <Recommendations onSelect={handleSelectMovie} onBookmark={handleAddToWatchlist}
-                rankedIds={activeIds} watchlistIds={activeWatchlistIds} rankedList={activeList}
-                localDb={isTV ? TV_DB : MOVIE_DB} mode={mode} />
+              <SearchBar key={"search" + isTV} isTV={isTV} onSelect={handleSelectMovie} onBookmark={handleAddToWatchlist}
+                onRerank={handleRerank} rankedIds={activeIds} watchlistIds={activeWatchlistIds} />
+              <Recommendations key={"lists" + isTV} isTV={isTV} onSelect={handleSelectMovie} onOpen={setDetailMovie}
+                rankedIds={activeIds} watchlistIds={activeWatchlistIds} rankedList={activeList} />
               <RankedList list={activeList} onRemove={handleRemove} onClear={handleClear}
                 onMove={handleMove} onShare={handleShare} user={user}
                 onShareCard={(m) => openShareCardFor(m, isTV)}
@@ -4330,11 +3937,13 @@
                 itemLabel={isTV ? "TV show" : "movie"} />
               {activeList.length > 0 && (
                 <div className={`stats-accordion ${statsOpen ? "open" : ""}`}>
-                  <div className="stats-accordion-header" onClick={() => setStatsOpen(o => !o)}>
-                    <h3>📊 Stats & Insights</h3>
-                    <span className="stats-chevron">▼</span>
-                  </div>
-                  <div className="stats-body">
+                  <h3>
+                    <button type="button" className="stats-accordion-header" aria-expanded={statsOpen} aria-controls="stats" onClick={() => setStatsOpen(o => !o)}>
+                      Stats
+                      <span className="stats-chevron" aria-hidden="true">▼</span>
+                    </button>
+                  </h3>
+                  <div className="stats-body" id="stats">
                     <StatsView rankedList={activeList} watchlist={activeWatchlist} isTV={isTV} />
                   </div>
                 </div>
@@ -4344,39 +3953,37 @@
 
           {tab === "watchlist" && (
             <div className="watchlist-section">
-              <SearchBar onSelect={handleAddToWatchlist} rankedIds={activeWatchlistIds}
-                localDb={isTV ? TV_DB : MOVIE_DB}
-                searchFn={isTV ? searchTMDBTV : searchTMDB}
-                placeholder={isTV ? "Search for a TV show to add to watchlist..." : "Search for a movie to add to watchlist..."}
-                customLabel={isTV ? "TV show" : "movie"}
-                dupeLabel="Already on watchlist" />
+              <SearchBar key={"add" + isTV} isTV={isTV} forWatchlist onSelect={handleAddToWatchlist}
+                rankedIds={activeIds} watchlistIds={activeWatchlistIds} />
               {activeWatchlist.length === 0 ? (
                 <div className="watchlist-empty">
                   <p>&#x1F4D6;</p>
-                  <p>No {isTV ? "TV shows" : "movies"} on your watchlist yet.</p>
-                  <p style={{fontSize:"0.85rem",marginTop:8}}>Search above to add some!</p>
+                  <p>Nothing on your watchlist</p>
+                  <p style={{fontSize:"0.85rem",marginTop:8}}>Search above for a {isTV ? "TV show" : "movie"} you want to see.</p>
                 </div>
               ) : (
                 <>
-                  <h2 style={{marginBottom:16}}>Watchlist ({activeWatchlist.length})</h2>
+                  <div className="ranked-header"><h2>Watchlist ({activeWatchlist.length})</h2></div>
+                  <p className="watchlist-intro">{isTV ? "TV shows" : "Movies"} you want to see. Once you’ve seen one, rank it.</p>
                   <div className="watchlist-list">
-                    {activeWatchlist.map(movie => (
+                    {/* Newest first, so a title just added is in view. Stored oldest first, as in the app. */}
+                    {[...activeWatchlist].reverse().map(movie => (
                       <div key={movie.id} className="watchlist-item">
-                        <Poster poster={movie.poster} title={movie.title}
-                          className={movie.poster ? "ranked-poster" : "ranked-poster-ph poster-placeholder"} />
-                        <div className="ranked-item-info">
-                          <div className="ranked-item-title">{movie.title}</div>
-                          <div className="ranked-item-year">
-                            {movie.year}{movie.genre ? ` \u00b7 ${movie.genre}` : ""}
-                            <NytTag id={movie.id} isTV={isTV} />
-                          </div>
-                        </div>
-                        <button className="watchlist-watched-btn" onClick={() => handleWatchedIt(movie)}
-                          title="Watched it — rank it now!">
-                          &#x2714; Watched
+                        <button type="button" className="watchlist-open" onClick={() => setDetailMovie(movie)}>
+                          <Poster poster={movie.poster} title={movie.title}
+                            className={movie.poster ? "ranked-poster" : "ranked-poster-ph poster-placeholder"} />
+                          <span className="ranked-item-info">
+                            <span className="ranked-item-title">{movie.title}</span>
+                            <span className="ranked-item-year">
+                              {[movie.year, movie.genre].filter(Boolean).join(" · ")}
+                              <NytTag id={movie.id} isTV={isTV} />
+                            </span>
+                          </span>
                         </button>
-                        <button className="watchlist-remove-btn" onClick={() => handleRemoveFromWatchlist(movie.id)}
-                          title="Remove from watchlist">&#x2715;</button>
+                        {/* It stays here until ranking is finished, so cancelling doesn't lose it. */}
+                        <button className="watchlist-rank-btn" aria-label={`Rank ${movie.title}`} onClick={() => handleSelectMovie(movie)}>Rank it</button>
+                        <button className="watchlist-remove-btn" onClick={() => handleRemoveFromWatchlist(movie)}
+                          title="Remove from watchlist" aria-label={`Remove ${movie.title} from your watchlist`}>&#x2715;</button>
                       </div>
                     ))}
                   </div>
@@ -4400,10 +4007,11 @@
             onSkip={handleCantDecide}
             itemLabel={isTV ? "TV show" : "movie"} />
           <MovieDetail movie={detailMovie} onClose={() => { setDetailMovie(null); setReviewFor(null); }}
-            onRerank={handleRerank} onRemove={handleRemove} rankedList={activeList} isTV={isTV}
+            onRank={handleSelectMovie} onWatchlist={handleAddToWatchlist}
+            onRerank={handleRerank} onRemove={handleRemove} rankedList={activeList} watchlistIds={activeWatchlistIds} isTV={isTV}
             onShareCard={openShareCardFor} onToast={showToast}
             ctx={ctx} writeReview={!!detailMovie && reviewFor === detailMovie.id} />
-          <ShareCard item={shareCard} user={user} isPrivate={isPrivate}
+          <ShareCard item={shareCard} user={user} card={account.card} isPrivate={isPrivate}
             onClose={() => setShareCard(null)} onToast={showToast}
             onMakePublic={isPrivate ? handleTogglePrivate : null} />
           {newcomerModal}{socialModals}
@@ -4424,15 +4032,7 @@
             secondLabel={justRanked && account.uid ? "Review" : null}
             onSecond={() => reviewJustRanked(justRanked)} />
           <AppStoreLink />
-              <footer style={{textAlign:"center",padding:"16px 0 20px",opacity:0.5}}>
-            <div style={{color:"var(--text-muted)",fontSize:"12px",marginBottom:"8px"}}>a website by Axel Hufford &middot; <a href="https://axelhufford.com" target="_blank" rel="noopener noreferrer" style={{color:"var(--text-muted)"}}>axelhufford.com</a></div>
-            <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer" style={{display:"inline-flex",alignItems:"center",gap:"8px",color:"var(--text-muted)",textDecoration:"none",fontSize:"12px"}}>
-              <img src="https://www.themoviedb.org/assets/v4/logos/v2/blue_square_1-5bdc75aaebeb75dc7ae79426ddd9be3b2be1e342510f8202baf6bffa71d7f5c4.svg" alt="TMDB" style={{height:"16px"}} />
-              Data provided by TMDB
-            </a>
-            <div style={{fontSize:"12px",marginTop:"8px"}}><a href="/how-it-works" style={{color:"var(--text-muted)"}}>How it works</a> &middot; <a href="/iphone" style={{color:"var(--text-muted)"}}>iPhone app</a> &middot; <a href="/privacy" style={{color:"var(--text-muted)"}}>Privacy</a> &middot; <a href="/support" style={{color:"var(--text-muted)"}}>Support</a></div>
-            <div style={{color:"var(--text-muted)",fontSize:"11px",marginTop:"8px"}}>This product uses the TMDB API but is not endorsed or certified by TMDB.</div>
-          </footer>
+          <Footer />
         </div>
       );
     }
