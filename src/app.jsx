@@ -3480,11 +3480,10 @@
         Object.entries(LIST_KEYS).forEach(([name, key]) => {
           const stored = browserStore.get(key), theirs = parseList(stored) || [];
           // What was here before went into an account, so only changes made since then count:
-          // a title nobody has taken in, or one of those taken off here.
+          // a title nobody has taken in, one ranked here again, or one taken off here.
           const known = new Set((brought[name] || []).map(String));
-          const taken = list => list.filter(m => known.has(String(m.id)));
-          const before = taken(parseList(storedTexts.current[name]) || []);
-          now[name] = joinTabs(mergeLists(null, before, taken(mine[name])), mine[name], theirs);
+          const before = (parseList(storedTexts.current[name]) || []).filter(m => known.has(String(m.id)));
+          now[name] = joinTabs(before, mine[name], theirs);
           off[name] = idsNotIn(before, mine[name]);
           loose[name] = false;
           storedTexts.current[name] = stored;
