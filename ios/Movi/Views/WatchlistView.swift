@@ -19,7 +19,7 @@ struct WatchlistView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if query.isEmpty { list } else { SearchResults(query: query, model: model, purpose: .watchlist) }
+                if query.isEmpty { list } else { SearchResults(query: query, model: model, purpose: .watchlist) { query = "" } }
             }
             .navigationTitle("Watchlist")
             .mainToolbar()
@@ -34,7 +34,7 @@ struct WatchlistView: View {
         List {
             ProblemLabel().listRowBackground(theme.surface)
             if !titles.isEmpty {
-                Text("\(kind.rawValue) you want to see. Once you've seen one, rank it.")
+                Text("\(kind.rawValue) you want to see. Once you’ve seen one, rank it.")
                     .font(.footnote).foregroundStyle(theme.muted)
                     .listRowBackground(theme.background).listRowSeparator(.hidden)
             }
@@ -46,12 +46,12 @@ struct WatchlistView: View {
                     HStack(spacing: 12) {
                         // An action, not "Watched": that reads as having seen it.
                         Button { ranker.start(title) } label: { Text("Rank it").foregroundStyle(.white) }
-                            .buttonStyle(.borderedProminent).font(.subheadline.bold())
+                            .prominent(theme).font(.subheadline.bold())
                             .accessibilityLabel("Rank \(title.title)")
                         Menu {
-                            Button("Remove from Watchlist", systemImage: "bookmark.slash", role: .destructive) { remove(title) }
+                            Button("Remove from watchlist", systemImage: "bookmark.slash", role: .destructive) { remove(title) }
                         } label: {
-                            Image(systemName: "ellipsis").foregroundStyle(theme.muted).frame(width: 28, height: 44).contentShape(.rect)
+                            Image(systemName: "ellipsis").foregroundStyle(theme.muted).frame(width: 28, height: 44).tapArea(8, 0)
                         }
                         .accessibilityLabel("More for \(title.title)")
                     }
@@ -75,7 +75,7 @@ struct WatchlistView: View {
         } description: {
             Text("Tap the bookmark on a \(kind.noun) you want to see.")
         } actions: {
-            Button("Find a \(kind.noun)", action: browse).buttonStyle(.borderedProminent)
+            Button(action: browse) { Text("Find a \(kind.noun)").foregroundStyle(.white) }.prominent(theme)
         }
     }
 }
