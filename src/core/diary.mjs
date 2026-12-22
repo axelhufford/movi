@@ -36,10 +36,10 @@ export function diaryMonths(entries) {
   return months;
 }
 
-// Whether logging a watch of this title should start out marked as a rewatch:
-// it's already in the diary, or was ranked before this day.
-export function seenBefore(entries, titleId, isTV, wasRanked) {
-  return !!wasRanked || entries.some(e => String(e.titleId) === String(titleId) && !!e.isTV === !!isTV);
+// Whether logging a watch of this title should start out marked as a rewatch: only when
+// it's already in the diary. Being ranked says nothing, since lists don't keep when.
+export function seenBefore(entries, titleId, isTV) {
+  return entries.some(e => String(e.titleId) === String(titleId) && !!e.isTV === !!isTV);
 }
 
 // The watches of one title, newest first.
