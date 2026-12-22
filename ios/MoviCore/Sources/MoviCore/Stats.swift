@@ -22,12 +22,14 @@ public struct Stats: Equatable, Sendable {
             && a.decades.map(\.name) == b.decades.map(\.name) && a.decades.map(\.count) == b.decades.map(\.count)
     }
 
-    /// `nytSeen` is the website's alone: how many are on NYT's 100 best.
-    public init(_ ranked: [Title], isTV: Bool, watchlist: Int, nytSeen: Int = 0) {
+    /// Every genre of a title counts, as with the genre buttons above a list. `known` gives
+    /// the ones looked up for a title; without them, those its list keeps. `nytSeen` is the
+    /// website's alone: how many are on NYT's 100 best.
+    public init(_ ranked: [Title], isTV: Bool, watchlist: Int, nytSeen: Int = 0, known: (TitleID) -> [String]? = { _ in nil }) {
         func label(_ count: Int) -> String { (isTV ? "TV show" : "movie") + (count == 1 ? "" : "s") }
         total = ranked.count
         self.watchlist = watchlist
-        genres = counted(ranked.flatMap { ($0.genre.isEmpty ? "Unknown" : $0.genre).split(separator: ",", omittingEmptySubsequences: false).map { genreName(trimmed(String($0))) } })
+        genres = counted(ranked.flatMap { countedGenres($0, known: known($0.id)) })
         decades = counted(ranked.compactMap(decade)).sorted { (leadingNumber($0.name) ?? 0) > (leadingNumber($1.name) ?? 0) }
         topGenre = genres.first?.name ?? "N/A"
 
@@ -51,6 +53,12 @@ public struct Stats: Equatable, Sendable {
         }
         self.insights = insights
     }
+}
+
+private func countedGenres(_ title: Title, known: [String]?) -> [String] {
+    var seen = Set<String>()
+    let names = Genres.of(title, known: known).map(genreName).filter { seen.insert($0).inserted }
+    return names.isEmpty ? ["Unknown"] : names
 }
 
 /// Lists from before the bundled titles agreed on a name can hold the longer one.

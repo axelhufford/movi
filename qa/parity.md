@@ -41,7 +41,7 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Search couldn’t reach TMDB | “Couldn’t search TMDB. Check your connection and try again.” | The same, with a Try again button | same | The website tries again as you type. |
 | Adding a title TMDB lacks | Offered once TMDB has answered or failed | Offered once TMDB has answered | different on purpose | The app doesn’t offer it when TMDB is out of reach, so a real title isn’t added by hand. |
 | Its words | Add “x” as your own movie | Add “x” as your own movie | same |  |
-| Suggestion lists | Movies (or Shows) You May Like, Popular, Critically Acclaimed, New Releases, genres, Classics | The same | same | Both show TMDB’s lists, and each keeps a few of its own for when TMDB can’t be reached. |
+| Suggestion lists | Movies (or Shows) You May Like, Popular, Highest Rated, New Releases, genres, Classics | The same | same | Both show TMDB’s lists, and each keeps a few of its own for when TMDB can’t be reached. |
 | Titles without a poster in those lists | Left out | The same | same | Search and the import do find them. |
 | Ranked titles in those lists | Hidden | Hidden | same |  |
 | Tapping a poster in a list | Starts ranking | Opens the title’s page; Rank and a bookmark are on the poster | different on purpose | The website’s cards have no room of their own for buttons. Adding one would be a new feature. |

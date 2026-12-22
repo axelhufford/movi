@@ -19,7 +19,7 @@ export function browseLists(isTV, year) {
   return [
     { key: "forYou", title: isTV ? "Shows You May Like" : "Movies You May Like" },
     { key: "popular", title: "Popular", path: type + "/popular", query: {} },
-    { key: "acclaimed", title: "Critically Acclaimed", path: type + "/top_rated", query: {} },
+    { key: "acclaimed", title: "Highest Rated", path: type + "/top_rated", query: {} },
     { key: "newReleases", title: "New Releases", path: "discover/" + type, query: { sort_by: "popularity.desc", [date + ".gte"]: since + "-01-01" }, since },
     ...genres.map(([title, id]) => ({ key: "genre" + id, title, path: "discover/" + type, query: { sort_by: "popularity.desc", with_genres: id }, genre: title })),
     { key: "classics", title: "Classics", path: "discover/" + type, query: { sort_by: "vote_count.desc", [date + ".lte"]: through + "-12-31" }, through },

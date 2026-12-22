@@ -196,12 +196,15 @@ write("suggestions", suggestions);
 // Stats: genres, decades and insights for lists of every shape.
 const STAT_GENRES = ["Action", "Comedy, Drama", "Drama", "", "Horror,Thriller", "Animation, Family, Comedy", "Documentary", "Sci-Fi", "Western", "Drama, "];
 const STAT_YEARS = ["1931", "1968", "1975", "1989", "1994", "1999", "2000", "2008", "2014", "2019", "2023", "2026", "", "2019–2021", " 1977", "n/a"];
+// What was looked up for some of the titles. No random numbers, so later fixtures stay as they are.
+const STAT_KNOWN = [["Drama", "Romance"], ["Science Fiction", "Sci-Fi", "Action"], [], ["Comedy"], ["Horror", "Thriller", "Mystery"]];
 const stats = [];
 for (let n = 0; n < 120; n++) {
   const count = n < 12 ? n : int(n % 10 === 0 ? 300 : 60);
   const list = Array.from({ length: count }, (_, i) => ({ id: i + 1, year: STAT_YEARS[int(STAT_YEARS.length)], genre: STAT_GENRES[int(n % 7 === 0 ? 3 : STAT_GENRES.length)] }));
   const options = { isTV: n % 2 === 1, watchlist: int(40), nytSeen: n % 5 === 0 ? int(count + 1) : 0 };
-  stats.push({ list, options, stats: computeStats(list, options) });
+  const known = n % 3 === 0 ? Object.fromEntries(list.filter((_, i) => i % 2 === 0).map((m, i) => [m.id, STAT_KNOWN[(i * 7 + n) % STAT_KNOWN.length]])) : {};
+  stats.push({ list, options, known, stats: computeStats(list, { ...options, known: id => known[id] }) });
 }
 write("stats", stats);
 

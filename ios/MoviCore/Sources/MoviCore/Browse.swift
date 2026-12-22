@@ -21,7 +21,7 @@ public struct BrowseList: Hashable, Identifiable, Sendable {
             : [("Horror", 27), ("Animation", 16), ("Comedy", 35), ("Romance", 10749)]
         let sources: [(String, Source)] = [
             (isTV ? "Shows You May Like" : "Movies You May Like", .forYou),
-            ("Popular", .popular), ("Critically Acclaimed", .acclaimed), ("New Releases", .newReleases(since: year - 1)),
+            ("Popular", .popular), ("Highest Rated", .acclaimed), ("New Releases", .newReleases(since: year - 1)),
         ] + genres.map { ($0.0, .genre(id: $0.1)) } + [("Classics", .classics(through: isTV ? 2005 : 1990))]
         return sources.map { BrowseList(name: $0.0, source: $0.1, isTV: isTV) }
     }

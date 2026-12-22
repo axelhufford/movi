@@ -6,12 +6,13 @@ import SwiftUI
 struct StatsView: View {
     let kind: MediaKind
     @Environment(LibraryStore.self) private var store
+    @Environment(GenreBook.self) private var genreBook
     @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric(relativeTo: .subheadline) private var nameWidth = 110.0
 
     var body: some View {
         let theme = Theme.of(kind)
-        let stats = Stats(store.ranked(kind), isTV: kind == .tv, watchlist: store.watchlist(kind).count)
+        let stats = Stats(store.ranked(kind), isTV: kind == .tv, watchlist: store.watchlist(kind).count) { genreBook.genres(of: $0, in: kind) }
         ScrollView {
             if stats.total == 0 {
                 ContentUnavailableView("No stats yet", systemImage: "chart.bar", description: Text("Rank some \(kind.nouns) to see your stats."))
@@ -39,6 +40,7 @@ struct StatsView: View {
         }
         .background { theme.background.ignoresSafeArea(.all) }
         .foregroundStyle(theme.text)
+        .task { await genreBook.fill(store.ranked(kind), kind: kind) }
         .navigationTitle("Stats")
         .navigationBarTitleDisplayMode(.inline)
     }

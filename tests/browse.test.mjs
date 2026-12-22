@@ -21,9 +21,9 @@ const make = (tmdb, more) => createBrowse({ isTV: false, year: 2026, catalog: []
 
 test("the lists are the app's, in its order", () => {
   assert.deepEqual(browseLists(false, 2026).map(l => l.title),
-    ["Movies You May Like", "Popular", "Critically Acclaimed", "New Releases", "Horror", "Animation", "Comedy", "Romance", "Classics"]);
+    ["Movies You May Like", "Popular", "Highest Rated", "New Releases", "Horror", "Animation", "Comedy", "Romance", "Classics"]);
   assert.deepEqual(browseLists(true, 2026).map(l => l.title),
-    ["Shows You May Like", "Popular", "Critically Acclaimed", "New Releases", "Drama", "Comedy", "Animation", "Sci-Fi & Fantasy", "Classics"]);
+    ["Shows You May Like", "Popular", "Highest Rated", "New Releases", "Drama", "Comedy", "Animation", "Sci-Fi & Fantasy", "Classics"]);
   assert.deepEqual(browseLists(true, 2026)[3].query, { sort_by: "popularity.desc", "first_air_date.gte": "2025-01-01" });
 });
 

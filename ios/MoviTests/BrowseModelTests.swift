@@ -81,16 +81,16 @@ struct BrowseModelTests {
         await model.load(ranked: [])
         #expect(model.isOffline)
         #expect((model.titles(in: list(model, "Popular"), without: [])?.count ?? 0) > 20)
-        #expect(model.titles(in: list(model, "Critically Acclaimed"), without: [])?.isEmpty == true)
+        #expect(model.titles(in: list(model, "Highest Rated"), without: [])?.isEmpty == true)
         await source.go(down: false)
         await model.load(ranked: [])
         #expect(!model.isOffline)
-        #expect(model.titles(in: list(model, "Critically Acclaimed"), without: [])?.isEmpty == false)
+        #expect(model.titles(in: list(model, "Highest Rated"), without: [])?.isEmpty == false)
         // Losing the connection later keeps what is showing.
         await source.go(down: true)
         await model.load(ranked: [], force: true)
         #expect(model.isOffline)
-        #expect(model.titles(in: list(model, "Critically Acclaimed"), without: [])?.isEmpty == false)
+        #expect(model.titles(in: list(model, "Highest Rated"), without: [])?.isEmpty == false)
     }
 
     @Test func scrollingToTheEndGetsMore() async {

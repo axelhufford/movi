@@ -6,6 +6,7 @@ import { createSession, positionIn, recordChoice } from "../src/core/ranking.mjs
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
 import { computeStats } from "../src/core/stats.mjs";
+import { countGenres } from "../src/core/genres.mjs";
 import { mergeImported, parseLetterboxdRatings, ratingsFileName } from "../src/core/letterboxd.mjs";
 
 const fixture = name => JSON.parse(readFileSync(new URL(`../shared/fixtures/${name}.json`, import.meta.url)));
@@ -148,7 +149,18 @@ test("merging again changes nothing", () => {
 test("stats match the fixtures", () => {
   const stats = fixture("stats");
   assert.ok(stats.length >= 100);
-  for (const c of stats) assert.deepEqual(computeStats(c.list, c.options), c.stats);
+  for (const c of stats) assert.deepEqual(computeStats(c.list, { ...c.options, known: id => c.known[id] }), c.stats);
+});
+
+test("stats count every genre a title has, as the genre buttons do", () => {
+  const list = [{ id: 1, genre: "Action" }, { id: 2, genre: "Drama" }, { id: 3, genre: "" }, { id: 4, genre: "Science Fiction" }];
+  const known = { 1: ["Action", "Comedy"], 2: ["Drama", "Comedy"], 4: ["Sci-Fi", "Action"] };
+  const s = computeStats(list, { known: id => known[id] });
+  assert.deepEqual(s.genres, [["Action", 2], ["Comedy", 2], ["Drama", 1], ["Unknown", 1], ["Sci-Fi", 1]]);
+  for (const { name, count } of countGenres(list, id => known[id])) assert.equal(new Map(s.genres).get(name), count, name);
+  assert.equal(s.total, 4);
+  // Looked up and found to have none: the one its list keeps still counts.
+  assert.deepEqual(computeStats([{ id: 1, genre: "War" }], { known: () => [] }).genres, [["War", 1]]);
 });
 
 test("stats read years and genres as the website always has", () => {

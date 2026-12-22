@@ -78,6 +78,22 @@ struct GenreBookTests {
         #expect(GenreBook(file: file) { _, _ in [] }.genres(of: 499, in: .movies) == ["Drama"])
     }
 
+    @Test func whatALeftScreenHadntAskedForIsLookedUpByTheNext() async {
+        let tmdb = FakeTMDB(), titles = (100..<140).map { Title(id: .tmdb($0)) }
+        let genres = GenreBook(file: file) { id, isTV in
+            try await Task.sleep(for: .milliseconds(20))
+            return try tmdb.lookUp(id, isTV)
+        }
+        let ranking = Task { await genres.fill(titles, kind: .movies) }
+        while tmdb.asked.withLock({ $0.isEmpty }) { try? await Task.sleep(for: .milliseconds(2)) }
+        let stats = Task { await genres.fill(titles, kind: .movies) }
+        await Task.yield()
+        ranking.cancel()
+        await ranking.value
+        await stats.value
+        #expect(titles.allSatisfy { genres.genres(of: $0.id, in: .movies) == ["Drama"] })
+    }
+
     @Test func leavingEarlyKeepsWhatWasFound() async {
         let tmdb = FakeTMDB(), titles = (100..<140).map { Title(id: .tmdb($0)) }
         let genres = GenreBook(file: file) { id, isTV in

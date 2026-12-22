@@ -32,6 +32,12 @@ final class GenreBook {
     /// Looks up the titles not known yet, a few at a time. A failed one is tried
     /// again next time; until then its stored genre stands in.
     func fill(_ titles: [Title], kind: MediaKind) async {
+        // Another screen's lookup may hold some of these. When that screen goes, the rest
+        // of its titles are left for this one.
+        while !Task.isCancelled, titles.contains(where: { known[Self.key($0.id, kind)] == nil && asking.contains(Self.key($0.id, kind)) }) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard !Task.isCancelled else { return }
         let missing = titles.compactMap { title -> Int? in
             guard case .tmdb(let number) = title.id else { return nil }
             let key = Self.key(title.id, kind)
