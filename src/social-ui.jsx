@@ -72,7 +72,7 @@ export function Avatar({ person, size = 40, className = "person-avatar", letterC
   const [failed, setFailed] = useState(null);
   const style = size ? { width: size, height: size } : null;
   return photo && failed !== photo
-    ? <img src={photo} alt="" className={className} style={style} referrerPolicy="no-referrer" onError={() => setFailed(photo)} />
+    ? <img loading="lazy" src={photo} alt="" className={className} style={style} referrerPolicy="no-referrer" onError={() => setFailed(photo)} />
     : <div className={letterClass} style={size ? { ...style, fontSize: size * 0.42 } : null} aria-hidden="true">{firstLetter(person && person.displayName)}</div>;
 }
 
@@ -836,7 +836,7 @@ export function DiaryList({ ctx, uid, onMovieClick }) {
             return (
               <button key={e._id} className="diary-row" onClick={() => onMovieClick(movie, !!e.isTV)}>
                 <span className="diary-date"><strong>{date.getDate()}</strong><small>{date.toLocaleDateString(undefined, { weekday: "short" })}</small></span>
-                {e.poster ? <img src={"https://image.tmdb.org/t/p/w92" + e.poster} alt="" className="activity-poster" /> : <span className="activity-poster diary-noposter" />}
+                {e.poster ? <img loading="lazy" src={"https://image.tmdb.org/t/p/w92" + e.poster} alt="" className="activity-poster" /> : <span className="activity-poster diary-noposter" />}
                 <span className="diary-title"><strong>{e.title}</strong><small>{[e.year, e.isTV ? "TV" : "", e.rewatch ? "Rewatch" : ""].filter(Boolean).join(" · ")}</small></span>
               </button>
             );
@@ -880,7 +880,7 @@ function FeedPost({ ev, person, ctx, onMovieClick, timeAgo, likes }) {
     <div className="activity-item clickable" role="button" tabIndex={0} onClick={open} onKeyDown={e => { if (e.key === "Enter" && e.target === e.currentTarget) open(); }}>
       <button className="feed-avatar" aria-label={`See ${who}’s profile`} onClick={e => { e.stopPropagation(); ctx.onViewProfile(ev.uid); }}><Avatar person={person || ev} size={34} /></button>
       <div className="activity-text">{text}{ev.type === "review" && <ReviewText review={ev} mine={ev.uid === ctx.uid} />}</div>
-      {aboutTitle && ev.movie.poster && <img src={"https://image.tmdb.org/t/p/w92" + ev.movie.poster} alt="" className="activity-poster" />}
+      {aboutTitle && ev.movie.poster && <img loading="lazy" src={"https://image.tmdb.org/t/p/w92" + ev.movie.poster} alt="" className="activity-poster" />}
       <div className="activity-time">{timeAgo(ev.timestamp)}</div>
       {likes ? <Likes ev={ev} ctx={ctx} {...likes} /> : <div className="like-group" />}
     </div>
@@ -1015,7 +1015,7 @@ function Activity({ ctx, activity, onMovieClick, timeAgo }) {
             onKeyDown={e => { if (e.key === "Enter" && e.target === e.currentTarget) open(); }}>
             <button className="feed-avatar" aria-label={`See ${person.displayName}’s profile`} onClick={e => { e.stopPropagation(); ctx.onViewProfile(i.uid); }}><Avatar person={person} size={34} /></button>
             <div className="activity-text">{i.kind === "like" ? <><strong>{person.displayName}</strong> liked {likedWhat(post)}</> : <><strong>{person.displayName}</strong> started following you</>}</div>
-            {aboutTitle && post.movie.poster && <img src={"https://image.tmdb.org/t/p/w92" + post.movie.poster} alt="" className="activity-poster" />}
+            {aboutTitle && post.movie.poster && <img loading="lazy" src={"https://image.tmdb.org/t/p/w92" + post.movie.poster} alt="" className="activity-poster" />}
             {i.kind === "follow" && <FollowButton person={person} ctx={ctx} small />}
             <div className="activity-time">{timeAgo(i.at)}</div>
           </div>
@@ -1134,7 +1134,7 @@ function Following({ ctx, myMovies, myTv, watchlistCounts, me, tools, onFind }) 
   const sorted = [...shown].sort((a, b) => (score(b) ?? -1) - (score(a) ?? -1) || byName(a, b));
   return (
     <>
-      {extra && <tools.TrophyShelf title="Awards among people you follow" trophies={extra.trophies} uid={ctx.uid} onViewProfile={ctx.onViewProfile} />}
+      {extra && <tools.TrophyShelf title="Awards among the people you follow" trophies={extra.trophies} uid={ctx.uid} onViewProfile={ctx.onViewProfile} />}
       <div className="person-list">{sorted.map(p => <PersonRow key={p.uid} person={p} ctx={ctx} score={score(p)} badge={extra && extra.badges.get(p.uid)} />)}</div>
     </>
   );

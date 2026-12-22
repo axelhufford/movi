@@ -602,7 +602,7 @@
       // byline
       var first = firstName(opts.displayName);
       var byline;
-      if (opts.total <= 1) byline = "My first ranked " + (opts.isTV ? "show" : "movie");
+      if (opts.total <= 1) byline = "My first ranked " + (opts.isTV ? "TV show" : "movie");
       else byline = (first ? first + "\u2019s " : "My ") + kind + " ranking \u00b7 " + opts.total + " ranked";
       ctx.font = "italic 500 " + L.bylineSize + "px " + SERIF;
       ctx.fillStyle = theme.muted;
