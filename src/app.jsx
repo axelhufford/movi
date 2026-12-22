@@ -47,6 +47,10 @@
     function storedOwner() {
       try { return JSON.parse(browserStore.get("movi-sync")).owner; } catch { return undefined; }
     }
+    // The titles known here when an account signed in, those already taken off included.
+    function broughtIn() {
+      try { return JSON.parse(browserStore.get("movi-sync")).brought || {}; } catch { return {}; }
+    }
     // Whether they were cleared because their account was deleted here.
     function wasCleared() {
       try { return !!JSON.parse(browserStore.get("movi-sync")).cleared; } catch { return false; }
@@ -1243,11 +1247,14 @@
       const choice = useRef(onChoice);
       choice.current = onChoice;
       function settle() { clearTimeout(settling.current); settling.current = null; }
+      // The second tap of a double tap on what opened this lands on whatever is under it.
+      const openedAt = useRef(Date.now());
+      const isMeant = () => Date.now() - openedAt.current > 500;
       useEffect(() => settle, [step, newMovie.id]);
       const box = usePopup(() => { settle(); onCancel(); });
 
       function choose(preferNew) {
-        if (settling.current) return;
+        if (settling.current || !isMeant()) return;
         setPicked({ step, preferNew });
         // The next poster, while this choice is on show.
         const next = recordChoice(session, preferNew);
@@ -1284,7 +1291,7 @@
             </div>
             <div className="comparison-others">
               {onWatchlist && (
-                <button className="comparison-cancel" onClick={() => { settle(); onWatchlist(); }} style={{borderColor:"var(--gold)",color:"var(--gold)"}}>
+                <button className="comparison-cancel" onClick={() => { if (!isMeant()) return; settle(); onWatchlist(); }} style={{borderColor:"var(--gold)",color:"var(--gold)"}}>
                   <span aria-hidden="true">&#x2606; </span>Add to watchlist
                 </button>
               )}
@@ -2084,7 +2091,7 @@
             <button className="profile-back" onClick={onBack}>&#x2190; Back</button>
           </div>
           {profileTab === "diary" ? (
-            <DiaryList ctx={ctx} uid={uid} onMovieClick={(movie, tv) => { onTabChange(tv ? "tv" : "movies"); onMovieClick(movie); }} />
+            <DiaryList ctx={ctx} uid={uid} onMovieClick={(movie, tv) => { onTabChange(tv ? "tv" : "movies"); onMovieClick(movie, tv); }} />
           ) : editable ? (
             <RankedList list={activeList} readOnly={false}
               onRemove={handleAdminRemove} onMove={handleAdminMove}
@@ -2092,14 +2099,14 @@
               onAddMovie={(movie) => onAddMovie(movie, profileTab === "tv" ? "tv" : "movies")}
               onBookmark={(movie) => onBookmark(movie, profileTab === "tv" ? "tv" : "movies")}
               rankedIds={activeIds} watchlistIds={activeWlIds}
-              onMovieClick={onMovieClick}
+              onMovieClick={movie => onMovieClick(movie, profileTab === "tv")}
               itemLabel={profileTab === "tv" ? "TV show" : "movie"} />
           ) : (
             <RankedList list={activeList} readOnly={true}
               onAddMovie={(movie) => onAddMovie(movie, profileTab === "tv" ? "tv" : "movies")}
               onBookmark={(movie) => onBookmark(movie, profileTab === "tv" ? "tv" : "movies")}
               rankedIds={activeIds} watchlistIds={activeWlIds}
-              onMovieClick={onMovieClick}
+              onMovieClick={movie => onMovieClick(movie, profileTab === "tv")}
               itemLabel={profileTab === "tv" ? "TV show" : "movie"} />
           )}
         </div>
@@ -3077,7 +3084,7 @@
       const activeList = isTV ? tvRankedList : rankedList;
       const setActiveList = isTV ? setTvRankedList : setRankedList;
       const activeSession = tvSession || session; // whatever page is behind it
-      const openDetails = movie => setDetails({ movie, isTV });
+      const openDetails = (movie, tv = isTV) => setDetails({ movie, isTV: tv });
       const rankedIds = new Set(rankedList.map(m => m.id));
       const tvRankedIds = new Set(tvRankedList.map(m => m.id));
       const activeIds = isTV ? tvRankedIds : rankedIds;
@@ -3181,7 +3188,9 @@
       const moved = useRef(null);
       moved.current = e => {
         const state = e.state || {}, route = readTitleRoute();
-        const samePage = !titleRoute || (!!route && titleRoute.id === route.id && titleRoute.isTV === route.isTV);
+        // A title's page stays as it was behind a profile, as when the profile was opened from it.
+        const profile = state.profile || new URLSearchParams(window.location.search).get("u") || readUserRoute();
+        const samePage = !titleRoute || (profile ? !user || profile !== user.uid : !!route && titleRoute.id === route.id && titleRoute.isTV === route.isTV);
         if ((details && !mayLeaveReview(".movie-detail-box")) || (!samePage && !mayLeaveReview(".title-page"))) {
           // They'd rather keep writing. The browser has already moved, so put this page back on top.
           window.history.pushState(here.current.state, "", here.current.url);
@@ -3264,13 +3273,14 @@
           if (firebaseUser) {
             setAuthMode(null);
             setAskedToSignIn(null);
-            const held = heldElsewhere(uid);
+            const held = heldElsewhere(uid), brought = held && broughtIn();
             sync.signIn(uid);
-            if (held) joinLists(held);
+            if (held) joinLists(held, brought);
             recorded.current = storedOwner() === uid;
             finishDeleting(firebaseUser);
           } else {
             sync.signOut();
+            setTimeout(settleLists, 3000); // not while another tab may be putting them away
             backfilledFor.current = null;
             // Not signed in — backfill from localStorage
             const library = sync.library();
@@ -3352,10 +3362,10 @@
         const key = LIST_KEYS[name], before = storedTexts.current[name], stored = browserStore.get(key);
         let text = JSON.stringify(list);
         if (text === (before ?? "[]") && !looseTexts.current[name]) return;
+        // This browser's lists are another account's now, or nobody's, and this tab is about to hear of it.
+        const owner = storedOwner(), mine = lastUid.current || (looseTexts.current[name] && sync ? sync._state().saved.owner : undefined);
+        if (mine !== undefined && owner !== undefined && owner !== mine && recorded.current) return;
         if (lastUid.current) {
-          // Another account has this browser's lists now, and this tab is about to hear of it.
-          const owner = storedOwner();
-          if (owner && owner !== lastUid.current && recorded.current) return;
           looseTexts.current[name] = true;
         } else {
           const theirs = stored !== before && parseList(stored);
@@ -3376,6 +3386,12 @@
           showToast("Couldn’t save your latest change. Check that this browser has free space.", 6000);
         }
       }
+      // Lists that stay after an account has gone are kept as they are when signed out:
+      // read before they are saved, so that tabs can tell what is taken off from here on.
+      function settleLists() {
+        if (!sync || lastUid.current) return;
+        Object.keys(LIST_KEYS).forEach(name => { if (looseTexts.current[name]) saveList(name, listsNow.current[name]); });
+      }
       useEffect(() => { saveList("movies", rankedList); }, [rankedList]);
       useEffect(() => { saveList("tvShows", tvRankedList); }, [tvRankedList]);
       useEffect(() => { saveList("watchlist", watchlist); }, [watchlist]);
@@ -3388,16 +3404,20 @@
       function changeLists(next, stands) {
         const now = {};
         Object.entries(LIST_KEYS).forEach(([name, key]) => {
-          let text = stands ? browserStore.get(key) : JSON.stringify(next[name]);
-          if (!stands) browserStore.set(markKey(key), markOf(text));
-          if (!stands && !browserStore.set(key, text)) {
+          // This tab's own save for the account can land just after another tab emptied the
+          // storage. Nobody else stored that, so it goes too.
+          const late = stands && looseTexts.current[name] && browserStore.get(key) === storedTexts.current[name];
+          const keeps = stands && !late;
+          let text = keeps ? browserStore.get(key) : JSON.stringify(next[name]);
+          if (!keeps) browserStore.set(markKey(key), markOf(text));
+          if (!keeps && !browserStore.set(key, text)) {
             // No room. None is safer than the lists of whoever was here before.
             browserStore.remove(key);
             text = null;
           }
           storedTexts.current[name] = text;
           looseTexts.current[name] = false;
-          now[name] = stands ? parseList(text) || [] : next[name];
+          now[name] = keeps ? parseList(text) || [] : next[name];
           setList[name](now[name]);
         });
         listsNow.current = now; // another tab's news can come before this is drawn
@@ -3420,9 +3440,14 @@
         if (storedOwner() !== uid || sync._state().saved.owner === uid) return null;
         return Object.fromEntries(Object.entries(LIST_KEYS).map(([name, key]) => [name, parseList(browserStore.get(key)) || []]));
       }
-      function joinLists(held) {
+      // `brought` is every title that tab knew of when it signed in. Such a title that is
+      // missing there now has been taken off. Any other is new to it, and kept.
+      function joinLists(held, brought) {
         sync.quietly(); // the tab they were made in says so
-        Object.entries(held).forEach(([name, theirs]) => setList[name](mine => joinTabs(null, mine, theirs)));
+        Object.entries(held).forEach(([name, theirs]) => {
+          const known = new Set((brought[name] || []).map(String));
+          setList[name](mine => joinTabs(known.size ? mine.filter(m => known.has(String(m.id))) : null, mine, theirs));
+        });
       }
 
       const otherTab = useRef(null);
@@ -3452,7 +3477,9 @@
         const next = joinTabs(sharedList(name, stored), mine, theirs);
         storedTexts.current[name] = stored;
         looseTexts.current[name] = false;
-        if (JSON.stringify(next) !== JSON.stringify(mine)) takeList(name, mine, next);
+        const text = JSON.stringify(next);
+        if (text !== JSON.stringify(mine)) takeList(name, mine, next);
+        else if (text !== stored) saveList(name, mine); // saved over by a tab that hadn't read it
       };
       useEffect(() => {
         const heard = e => otherTab.current(e);

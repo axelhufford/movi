@@ -460,6 +460,57 @@ test("signing out while another tab is behind doesn't bring back what was remove
   assert.deepEqual(ids(w.docs.ann.movies), [5, 1, 3, 4]);
 });
 
+test("a tab that is still saving doesn't put a signed-out account back", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2, 3].map(T) };
+  w.docs.bob = { movies: [7].map(T) };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  a.remove(2);
+  a.sync.putAway();
+  // The other tab gets the account's news before it hears of the sign-out.
+  await w.run(5000);
+  b.add(5);
+  b.remove(3);
+  assert.equal(JSON.parse(b.store["movi-sync"]).owner, null);
+  b.sync.signOut();
+  assert.deepEqual(b.ui, emptyLibrary());
+  a.sync.signIn("bob");
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.bob.movies), [7]);
+  a.sync.putAway();
+  a.sync.signIn("ann");
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.ann.movies).sort(), [1, 5]);
+});
+
+test("a tab that saved over another's sign-out lets go when it hears of it", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2, 3].map(T) };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  b.remove(3);
+  const note = b.store["movi-sync"]; // lands late, as browsers pass on what is stored with a delay
+  a.sync.putAway();
+  b.store["movi-sync"] = note;
+  b.sync.signOut();
+  assert.deepEqual(b.ui, emptyLibrary());
+  assert.equal(JSON.parse(b.store["movi-sync"]).owner, null);
+  a.sync.signIn("ann");
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.ann.movies), [1, 2]);
+});
+
+test("the note of a sign-in names every title known here, those taken off too", async () => {
+  const w = makeWorld();
+  const [a] = twoTabs(w, null);
+  a.add(1); a.add(2); a.add(3);
+  a.remove(2);
+  a.sync.signIn("ann");
+  await w.run(5000);
+  assert.deepEqual(JSON.parse(a.store["movi-sync"]).brought.movies.map(String).sort(), ["1", "2", "3"]);
+});
+
 test("a second tab lets go of a deleted account's lists too", async () => {
   const w = makeWorld();
   w.docs.ann = { movies: [1, 2].map(T), rev: 3 };

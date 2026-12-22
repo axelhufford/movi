@@ -104,6 +104,7 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
   let uid = null, ready = false, saving = false, savedRev = 0;
   let edits = noEdits(), quiet = false;
   let held;               // newest profile seen while saving; undefined = none
+  let noted = null, copyWas = null; // what this tab last stored under KEY, and the copy put away before it signed in
   let timer = null, rewatch = null, patience = null, failures = 0, stopWatch = null, generation = 0;
 
   try {
@@ -115,7 +116,12 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     }
   } catch { /* as above */ }
 
-  const persist = () => { try { storage.set(KEY, JSON.stringify(saved)); } catch { /* full or blocked: next load has no base */ } };
+  // Not once another tab has put this account's lists away: they'd seem to be back.
+  const persist = () => {
+    if (uid && leftElsewhere()) return;
+    noted = JSON.stringify(saved);
+    try { storage.set(KEY, noted); } catch { /* full or blocked: next load has no base */ }
+  };
   const status = (state, error) => onStatus && onStatus(state, error);
 
   function setLocal(next) {
@@ -244,6 +250,15 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     } catch { return false; }
   }
 
+  // The same, when this tab saved at that very moment and so put its own note back over
+  // the other's. Browsers take a little while to pass on what a tab has stored.
+  function wroteOver() {
+    if (!saved.owner || !noted) return false;
+    try {
+      return storage.get(KEY) === noted && storage.get(KEY + "-" + saved.owner) !== copyWas && !!putAwayFor(saved.owner);
+    } catch { return false; }
+  }
+
   // Another tab found that this account was deleted elsewhere, and let its lists go: they
   // are nobody's here too, so the next account to sign in keeps them.
   function letGoElsewhere() {
@@ -260,7 +275,7 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
   // already did, edits made only in this one join them. False if there's no room.
   function storeAway() {
     let copy = { saved, local };
-    if (leftElsewhere()) {
+    if (leftElsewhere() || wroteOver()) {
       const theirs = putAwayFor(saved.owner);
       if (!theirs) return true; // cleared, so there is nothing to keep
       // What this tab knew the account to have, and the copy lacks, was taken off there.
@@ -274,6 +289,7 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
       });
       copy = { saved: { ...theirs.saved, removed: merged.removed }, local: toLibrary(merged) };
     }
+    copy.at = Date.now(); // no two are alike: see wroteOver
     try { storage.set(KEY + "-" + saved.owner, JSON.stringify(copy)); } catch (error) {
       status("blocked", error);
       return false;
@@ -282,13 +298,13 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
   }
 
   // Shows empty lists that belong to nobody. What another tab has stored since stands.
-  function empty(cleared) {
-    const stands = leftElsewhere();
+  function empty(cleared, over = false) {
+    const told = leftElsewhere(), stands = told || over;
     saved = cleared ? { ...nobodys(), cleared } : nobodys();
     edits = noEdits();
     const seen = local;
     local = emptyLibrary();
-    if (!stands) persist();
+    if (!told) persist();
     onLibrary(local, seen, true, stands);
   }
 
@@ -368,7 +384,8 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
         local = theirs && theirs.local ? toLibrary(theirs.local) : emptyLibrary();
         onLibrary(local, seen, true);
       } else if (!saved.owner) {
-        const theirs = putAwayFor(nextUid);
+        const theirs = putAwayFor(nextUid), brought = {};
+        LISTS.forEach(name => { brought[name] = [...local[name].map(m => m.id), ...saved.removed[name]]; });
         if (theirs) {
           // Back from being put away at sign-out. Anything ranked here since joins
           // in: kept, every title of both, in the account's order.
@@ -381,8 +398,10 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
           // account never saw; they say nothing about the account's own titles.
           saved.removed = noRemovals();
         }
+        saved.brought = brought; // for a tab that was asleep: see joinLists in app.jsx
       }
       saved.owner = nextUid;
+      try { copyWas = storage.get(KEY + "-" + nextUid); } catch { copyWas = null; }
       delete saved.cleared;
       persist();
       uid = nextUid;
@@ -397,7 +416,8 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     signOut() {
       stop();
       letGoElsewhere();
-      if (leftElsewhere() && storeAway()) empty();
+      const over = wroteOver();
+      if ((over || leftElsewhere()) && storeAway()) empty(false, over);
     },
 
     // Signing out on purpose: this account's lists, unsaved edits and all, are put
@@ -407,8 +427,9 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     putAway() {
       stop();
       if (!saved.owner) return true;
+      const over = wroteOver();
       if (!storeAway()) return false;
-      empty();
+      empty(false, over);
       return true;
     },
 
