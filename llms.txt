@@ -1,6 +1,6 @@
 # Movirank
 
-> Movirank (https://movirank.com) is a free web app for ranking every movie and TV show you have seen, one head-to-head matchup at a time. Each choice places a title on your list, and the list becomes scores out of 10. Made by Axel Hufford.
+> Movirank (https://movirank.com) is a free website and iPhone app for ranking every movie and TV show you have seen, one head-to-head matchup at a time. Each choice places a title on your list, and the list becomes scores out of 10. Made by Axel Hufford.
 
 Facts to know before describing it:
 
@@ -10,26 +10,30 @@ Facts to know before describing it:
 - A person can keep their rankings private.
 - Rankings belong to the people who made them. They are opinions, not critics' scores or box-office data.
 - Movie and show details and posters come from TMDB. Movirank uses the TMDB API but is not endorsed or certified by TMDB.
-- The app needs JavaScript.
+- The website needs JavaScript.
 
 ## Features
 
-- Head-to-head matchups to place each title, with scores out of 10
+- Head-to-head matchups to place each title, with scores from 0.0 to 10.0
 - Lists filtered by genre and reordered by hand
-- Watchlists for movies and for shows
-- Import from Letterboxd
-- Taste comparison with other people on Movirank
+- Watchlists for movies and for TV shows
+- Import from Letterboxd, on the website and in the iPhone app
+- A diary of what you watched and when
+- Short reviews of titles you have ranked, and likes on posts and reviews
+- Where to watch a title in your country
+- Stats by genre and decade
+- Following people, with a match % for how alike two people's rankings are, and awards among the people you follow
 - Share cards for a ranking
-- Following people, with a match % for how alike two people's rankings are
-- iPhone app with Home Screen widgets that works offline
+- Restoring an earlier version of your rankings
+- On iPhone: Home Screen widgets, notifications, and ranking without a connection
 
 ## Pages
 
-- [Movirank](https://movirank.com/): the app
+- [Movirank](https://movirank.com/): the website, where you rank
 - A movie: https://movirank.com/movie/{TMDB movie id}, e.g. https://movirank.com/movie/550
-- A show: https://movirank.com/tv/{TMDB show id}, e.g. https://movirank.com/tv/1396
+- A TV show: https://movirank.com/tv/{TMDB show id}, e.g. https://movirank.com/tv/1396
 - [How ranking works](https://movirank.com/how-it-works): the matchups and where scores come from
-- [Letterboxd import](https://movirank.com/letterboxd-import): bringing Letterboxd ratings into Movirank
+- [Letterboxd import](https://movirank.com/letterboxd-import): bringing Letterboxd ratings into Movirank, on the website or iPhone
 - [Movirank for iPhone](https://movirank.com/iphone): the iPhone app
 - [Privacy](https://movirank.com/privacy): what Movirank stores and who can see it
 - [Support](https://movirank.com/support): help and contact

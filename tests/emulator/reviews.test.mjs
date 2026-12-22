@@ -1,7 +1,7 @@
 // Run with: npm run test:rules (needs Java). Talks only to the local emulator.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ADMIN, NOW, commit, get, query, reset, status, where } from "./client.mjs";
+import { ADMIN, NOW, commit, get, query, ranked, reset, status, where } from "./client.mjs";
 
 const yes = async (p, what) => assert.ok((await p) !== false, `${what || ""} should be allowed: ${commit.why || query.why || ""}`);
 const no = async (p, what) => assert.equal(await p, false, `${what || ""} should be refused`);
@@ -58,10 +58,13 @@ test("only what a review holds", async () => {
   await no(write("ann", { rank: "3" }), "a rank that isn't a number");
   await no(write("ann", { note: "hi" }), "with anything else");
   await no(write("ann", { movie: { id: 949, title: "Heat", poster: null, year: 1995 } }), "with more about the title");
+  await no(write("ann", { movie: { id: 949, title: "Heat", poster: 5 } }), "a poster that isn't an address");
+  await no(write("ann", { movie: { id: 949, title: "x".repeat(2001), poster: null } }), "a huge title");
+  await no(write("ann", { displayName: 5 }), "a name that isn't text");
   await no(write("ann", { timestamp: 5 }), "with a made-up time");
   await no(write("pat", { visibility: "public" }), "public from a private account");
   await yes(write("pat", { visibility: "followers" }), "a private account, for followers");
-  await no(commit("ann", ["activity/ann_post", { uid: "ann", type: "ranked", visibility: "public", timestamp: 1, text: "sneaked in" }]), "words on another kind of post");
+  await no(commit("ann", ["activity/annpost", ranked("ann", { text: "sneaked in" })]), "words on another kind of post");
 });
 
 test("not without a card, and not once deleted", async () => {
@@ -78,6 +81,7 @@ test("rewording it", async () => {
   await no(edit("ann", { text: "Mine now." }, id("ann"), "bob"), "someone else's");
   await no(commit("ann", [`activity/${id("ann")}`, { text: "No time." }, "merge"]), "without saying when");
   await no(edit("ann", { text: "" }), "to nothing");
+  await no(edit("ann", { displayName: "x".repeat(1001) }), "under a huge name");
   await no(edit("ann", { timestamp: 9 }), "moving it in the feed");
   await no(edit("ann", { movie: { id: 1, title: "Other", poster: null } }), "to another title");
   await no(edit("ann", { visibility: "followers" }), "its audience along with its words");

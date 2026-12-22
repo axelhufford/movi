@@ -7,13 +7,20 @@
 # Name one ("app-icon", say) to render only that.
 #
 # Headless Chrome often stays alive after writing the screenshot, so each
-# render runs in the background and is killed once the PNG has landed.
+# render runs in the background and is killed once the PNG has landed. The
+# sources are served rather than opened as files, or /fonts wouldn't be found.
 # After re-rendering og-image.png, bump the ?v= on the og:image and
-# twitter:image tags in index.html so social sites refetch it.
+# twitter:image tags in every page so social sites refetch it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CHROME="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
+
+PORT="${PORT:-8791}"
+python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1 &
+server=$!
+sleep 1
+trap 'kill "$server" 2>/dev/null || true' EXIT
 
 render() {
   local src="$1" out="$2" size="$3"
@@ -22,7 +29,7 @@ render() {
   tmp="$(mktemp -d)/shot.png"
   "$CHROME" --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=1 \
     --user-data-dir="$profile" --window-size="$size" --virtual-time-budget=8000 \
-    --screenshot="$tmp" "file://$PWD/$src" >/dev/null 2>&1 &
+    --screenshot="$tmp" "http://127.0.0.1:$PORT/$src" >/dev/null 2>&1 &
   pid=$!
   for _ in $(seq 1 60); do
     [ -s "$tmp" ] && break

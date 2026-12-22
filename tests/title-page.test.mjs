@@ -91,6 +91,12 @@ test("odd characters and missing facts read cleanly", () => {
   assert.deepEqual(Object.keys(jsonLd(t)).includes("datePublished"), false);
 });
 
+test("a name ending in a full stop doesn't get another", () => {
+  const cast = names => renderTitlePage(HOME, titleFrom({ ...FIGHT_CLUB, credits: { cast: names.map(name => ({ name })) } }, "movie"), "/movie/550");
+  assert.ok(cast(["Gwyneth Paltrow", "Robert Downey Jr."]).includes("<p>With Gwyneth Paltrow, Robert Downey Jr.</p>"));
+  assert.ok(cast(["Edward Norton"]).includes("<p>With Edward Norton.</p>"));
+});
+
 test("an id TMDB doesn't have is a real 404", async () => {
   tmdb(404, { success: false });
   assert.equal((await get("/movie/999999999")).status, 404);
