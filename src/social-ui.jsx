@@ -7,7 +7,7 @@ import { accountProof } from "./core/joining.mjs";
 import { qr } from "./core/qr.mjs";
 import { activityItems, likedWhat, unseen, visibleLikers } from "./core/likes.mjs";
 import { REVIEW_LIMIT, cleanReview, hasSlur, reviewLength, reviewProblem, titleReviews } from "./core/reviews.mjs";
-import { dayOf, diaryMonths, seenBefore, sortDiary, validDay } from "./core/diary.mjs";
+import { dayOf, diaryMonths, seenBefore, sortDiary, validDay, watchFacts, watchesOf } from "./core/diary.mjs";
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -758,12 +758,25 @@ function WatchForm({ entry, rewatch, onSave, onCancel, onRemove }) {
       <label className="watch-form-day">Watched <input className="auth-input" type="date" value={day} min="1888-01-01" max={today} required onChange={e => setDay(e.target.value)} /></label>
       <label className="review-spoiler-check"><input type="checkbox" checked={again} onChange={e => setAgain(e.target.checked)} /> Seen it before</label>
       <div className="review-editor-row">
-        {onRemove && <button type="button" className="title-page-btn" disabled={busy} onClick={() => run(onRemove)}>Remove from diary</button>}
         <button type="button" className="title-page-btn" disabled={busy} onClick={onCancel}>Cancel</button>
         <button type="submit" className="title-page-btn primary" disabled={busy || !ok}>{busy ? "Saving…" : "Save"}</button>
       </div>
+      {onRemove && <button type="button" className="title-page-btn watch-remove" disabled={busy} onClick={() => run(onRemove)}>Remove from diary</button>}
     </form>
   );
+}
+
+// Changes my diary and says how it went. True when it's saved.
+async function updateDiary(ctx, work, said) {
+  try {
+    await work();
+    ctx.toast(said);
+    return true;
+  } catch (e) {
+    console.error(e);
+    ctx.toast("Couldn’t update your diary. Check your connection and try again.");
+    return false;
+  }
 }
 
 // On a title's page: when I watched it, and a way to add another.
@@ -781,19 +794,14 @@ export function TitleDiary({ ctx, movie, isTV }) {
       e => { console.error("Diary couldn't load:", e); if (on) setFailed(true); });
     return () => { on = false; };
   }, [ctx.uid, movie && movie.id, isTV, again]);
+  // A change made here, or in the diary itself while this waits behind it.
+  useEffect(() => (signedIn && movie ? ctx.social.onDiary(change => setWatches(w => w && watchesOf(change(w), movie.id, isTV))) : undefined),
+    [ctx.social, signedIn, movie && movie.id, isTV]);
   if (!signedIn || !movie) return null;
   async function act(work, said) {
-    try {
-      await work();
-      setEditing(null);
-      setAgain(a => a + 1);
-      ctx.toast(said);
-      return true;
-    } catch (e) {
-      console.error(e);
-      ctx.toast("Couldn’t update your diary. Check your connection and try again.");
-      return false;
-    }
+    const saved = await updateDiary(ctx, work, said);
+    if (saved) setEditing(null);
+    return saved;
   }
   const list = watches || [];
   return (
@@ -818,11 +826,16 @@ export function TitleDiary({ ctx, movie, isTV }) {
   );
 }
 
-// Everything someone has logged, by month.
-export function DiaryList({ ctx, uid, onMovieClick }) {
+// Everything someone has logged, by month. In my own, each watch can be changed or
+// taken out. `onReady` hears once it's on screen.
+export function DiaryList({ ctx, uid, onMovieClick, onReady }) {
   const [entries, setEntries] = useState(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [editing, setEditing] = useState(null);
+  const isMe = uid === ctx.uid;
+  const list = useRef(null);
+  const backTo = useRef(null); // the watch whose button gets the focus once its window has closed
   useEffect(() => {
     if (!ctx.social) return;
     let on = true;
@@ -831,28 +844,82 @@ export function DiaryList({ ctx, uid, onMovieClick }) {
     ctx.social.diary(uid, ctx.uid).then(e => { if (on) setEntries(e); }, e => { console.error("Diary couldn't load:", e); if (on) setFailed(true); });
     return () => { on = false; };
   }, [uid, ctx.uid, attempt]);
+  useEffect(() => (isMe && ctx.social ? ctx.social.onDiary(change => setEntries(e => e && change(e))) : undefined), [ctx.social, isMe]);
+  useEffect(() => { if (entries && onReady) onReady(); }, [!!entries]);
+  // A watch moved to another month is a new row, so the button that opened the window is gone.
+  useEffect(() => {
+    if (editing || !backTo.current) return;
+    const button = list.current && [...list.current.querySelectorAll(".diary-edit")].find(b => b.dataset.watch === backTo.current);
+    backTo.current = null;
+    if (button) button.focus();
+  }, [editing]);
+  // `next` is the watch to go on from.
+  async function act(work, said, next) {
+    const saved = await updateDiary(ctx, work, said);
+    if (saved) {
+      backTo.current = next;
+      setEditing(null);
+    }
+    return saved;
+  }
+  // The one below it, or above the last.
+  function besides(id) {
+    const all = diaryMonths(entries).flatMap(m => m.entries), at = all.findIndex(e => e._id === id);
+    const next = all[at + 1] || all[at - 1];
+    return next ? next._id : null;
+  }
   if (failed) return <Failed what="the diary" onRetry={() => setAttempt(n => n + 1)} />;
   if (!entries) return <Loading />;
-  if (!entries.length) return <p className="diary-empty">{uid === ctx.uid ? "Nothing logged yet. Log a watch from any title’s page." : "Nothing logged yet."}</p>;
+  if (!entries.length) return <p className="diary-empty">{isMe ? "Nothing logged yet. Log a watch from any title’s page." : "Nothing logged yet."}</p>;
   return (
-    <div className="diary-list">
+    <div className="diary-list" ref={list}>
       {diaryMonths(entries).map(m => ({ ...m, name: new Date(m.month + "-01T12:00:00").toLocaleDateString(undefined, { month: "long", year: "numeric" }) })).map(m => (
         <section key={m.month} aria-label={m.name}>
           <h3 className="diary-month">{m.name}</h3>
           {m.entries.map(e => {
             const date = new Date(e.day + "T12:00:00");
             const movie = { id: e.titleId, title: e.title, year: e.year, poster: e.poster };
+            const watched = `${e.title}, watched ${shownDay(e.day)}${e.rewatch ? ", rewatch" : ""}`;
             return (
-              <button key={e._id} className="diary-row" onClick={() => onMovieClick(movie, !!e.isTV)}>
+              <div key={e._id} className="diary-item">
+              <button className="diary-row" aria-label={watched} onClick={() => onMovieClick(movie, !!e.isTV)}>
                 <span className="diary-date"><strong>{date.getDate()}</strong><small>{date.toLocaleDateString(undefined, { weekday: "short" })}</small></span>
                 {e.poster ? <img loading="lazy" src={"https://image.tmdb.org/t/p/w92" + e.poster} alt="" className="activity-poster" /> : <span className="activity-poster diary-noposter" />}
-                <span className="diary-title"><strong>{e.title}</strong><small>{[e.year, e.isTV ? "TV" : "", e.rewatch ? "Rewatch" : ""].filter(Boolean).join(" · ")}</small></span>
+                <span className="diary-title"><strong>{e.title}</strong><small>{watchFacts(e)}</small></span>
               </button>
+              {isMe && <button className="diary-edit" data-watch={e._id} aria-label={`Change ${watched}`} onClick={() => setEditing(e)}>Change</button>}
+              </div>
             );
           })}
         </section>
       ))}
+      {editing && (
+        <Dialog label={editing.title} onClose={() => setEditing(null)}>
+          <h3>{editing.title}</h3>
+          <WatchForm entry={editing} onCancel={() => setEditing(null)}
+            onSave={c => act(() => ctx.social.changeWatch(uid, editing._id, c), "Diary updated", editing._id)}
+            onRemove={() => act(() => ctx.social.deleteWatch(uid, editing._id), "Taken out of your diary", besides(editing._id))} />
+        </Dialog>
+      )}
     </div>
+  );
+}
+
+// My whole diary, on a page of its own. It takes no username, unlike a profile.
+export function MyDiary({ ctx, onBack, onMovieClick, onReady }) {
+  useEffect(() => {
+    const previous = document.title;
+    document.title = "My Diary · Movirank";
+    return () => { document.title = previous; };
+  }, []);
+  return (
+    <main>
+      <div className="diary-page-head">
+        <h1 tabIndex={-1} data-focus-home>My Diary</h1>
+        <button className="profile-back" onClick={onBack}>&#x2190; Back</button>
+      </div>
+      {ctx.uid ? <DiaryList key={ctx.uid} ctx={ctx} uid={ctx.uid} onMovieClick={onMovieClick} onReady={onReady} /> : <Loading />}
+    </main>
   );
 }
 

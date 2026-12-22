@@ -36,6 +36,14 @@ export function diaryMonths(entries) {
   return months;
 }
 
+// The diary once a watch has been added, changed or taken out, still in order.
+export const withWatch = (entries, entry) => sortDiary([...entries.filter(e => e._id !== entry._id), entry]);
+export const withChange = (entries, id, { day, rewatch }) => sortDiary(entries.map(e => (e._id === id ? { ...e, day, rewatch: !!rewatch } : e)));
+export const withoutWatch = (entries, id) => sortDiary(entries.filter(e => e._id !== id));
+
+// The line under a title in the diary: "1995 · Rewatch".
+export const watchFacts = ({ year, isTV, rewatch }) => [year, isTV ? "TV" : "", rewatch ? "Rewatch" : ""].filter(Boolean).join(" · ");
+
 // Whether logging a watch of this title should start out marked as a rewatch: only when
 // it's already in the diary. Being ranked says nothing, since lists don't keep when.
 export function seenBefore(entries, titleId, isTV) {

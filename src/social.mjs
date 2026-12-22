@@ -1,6 +1,7 @@
 // Following, over Firestore. The rules in firebase/firestore.rules decide what is
 // allowed; this only asks. `db` and `firebase` are passed in so tests can use the
 // emulator.
+import { withChange, withWatch, withoutWatch } from "./core/diary.mjs";
 import { reviewId, reviewRankChanges } from "./core/reviews.mjs";
 import { listForOthers, readablePost } from "./others.mjs";
 import { USERNAME, cardFields, chunks, followBack, friendsOfFriends, matchesSearch, nameKeys, newcomers, searchKey, shownToOthers, similarFollows, similarTaste, topIds } from "./core/people.mjs";
@@ -403,9 +404,18 @@ export function createSocial({ db, firebase }) {
     return { ...data, _id: d.id, at: data.at && data.at.toMillis ? data.at.toMillis() : 0 };
   };
 
-  // Someone's diary, newest day first, as `me` sees it. Throws when this account may
-  // not see it.
-  async function diary(uid, me, limit = 500) {
+  // Whatever shows my diary hears of each change once it's saved, as a function that
+  // takes the watches it has and gives them with the change made.
+  const readers = new Set();
+  const tellReaders = change => readers.forEach(tell => tell(change));
+  function onDiary(tell) {
+    readers.add(tell);
+    return () => readers.delete(tell);
+  }
+
+  // Someone's diary, newest day first, as `me` sees it: as much of it as the app loads.
+  // Throws when this account may not see it.
+  async function diary(uid, me, limit = uid === me ? 1000 : 500) {
     const snap = await diaryOf(uid).orderBy("day", "desc").limit(limit).get(SERVER);
     const shown = e => (uid === me ? e : { ...e, ...shownToOthers({ id: e.titleId, title: e.title, year: e.year, poster: e.poster }) });
     return snap.docs.map(asEntry).filter(e => typeof e.title === "string" && typeof e.day === "string").map(shown);
@@ -419,12 +429,20 @@ export function createSocial({ db, firebase }) {
 
   async function logWatch(me, { movie, isTV, day, rewatch }) {
     const ref = diaryOf(me).doc();
-    await commit(tx => tx.set(ref, { titleId: movie.id, isTV: !!isTV, title: movie.title || "", poster: movie.poster || null, year: String(movie.year || ""), day, rewatch: !!rewatch, at: now() }));
+    const entry = { titleId: movie.id, isTV: !!isTV, title: movie.title || "", poster: movie.poster || null, year: String(movie.year || ""), day, rewatch: !!rewatch };
+    await commit(tx => tx.set(ref, { ...entry, at: now() }));
+    tellReaders(watches => withWatch(watches, { ...entry, _id: ref.id, at: Date.now() }));
     return ref.id;
   }
 
-  const changeWatch = (me, id, { day, rewatch }) => commit(tx => tx.update(diaryOf(me).doc(id), { day, rewatch: !!rewatch }));
-  const deleteWatch = (me, id) => commit(tx => tx.delete(diaryOf(me).doc(id)));
+  async function changeWatch(me, id, { day, rewatch }) {
+    await commit(tx => tx.update(diaryOf(me).doc(id), { day, rewatch: !!rewatch }));
+    tellReaders(watches => withChange(watches, id, { day, rewatch }));
+  }
+  async function deleteWatch(me, id) {
+    await commit(tx => tx.delete(diaryOf(me).doc(id)));
+    tellReaders(watches => withoutWatch(watches, id));
+  }
 
   // With its likes, which would otherwise come back on a new review of the title.
   async function deleteReview(review) {
@@ -521,7 +539,7 @@ export function createSocial({ db, firebase }) {
   return {
     getCards, claimUsername, refreshCard, usernameFree, uidFor, setDisplayName,
     watchConnections, follow, unfollow, removeFollower, approve, approveAll, block, unblock, report, people,
-    feed, likes, like, unlike, likesOnMine, reviewsOf, saveReview, deleteReview, moveReviewRanks, diary, watchesOfTitle, logWatch, changeWatch, deleteWatch, matchPostsToPrivacy, search, suggestFriends, suggestTaste, suggestFollowBack, suggestAlike, suggestNew, visibleProfiles,
+    feed, likes, like, unlike, likesOnMine, reviewsOf, saveReview, deleteReview, moveReviewRanks, diary, onDiary, watchesOfTitle, logWatch, changeWatch, deleteWatch, matchPostsToPrivacy, search, suggestFriends, suggestTaste, suggestFollowBack, suggestAlike, suggestNew, visibleProfiles,
     forget: drop, cardSaved, onCard, reviewsChanged: forgetReviews,
   };
 }

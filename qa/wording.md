@@ -17,7 +17,7 @@ When the two sides differ, the website changes to match the app unless this page
 | Watchlist, your watchlist | watch list, queue |
 | Rank it, Rank (small buttons) | Watched, Watched it |
 | Re-rank, re-ranked | rerank |
-| Diary, log a watch | journal, history |
+| Diary, log a watch; My Diary for the screen with your own | journal, history |
 | Stats | Stats & Insights |
 | Feed, Activity, Following, Followers | Community |
 | match (“82% match”) | compatibility |

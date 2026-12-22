@@ -11,7 +11,7 @@ import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
 import { activityItems, likedWhat, unseen, visibleLikers } from "../src/core/likes.mjs";
 import { cleanReview, hasSlur, reviewId, reviewLength, reviewProblem, reviewRankChanges, titleReviews } from "../src/core/reviews.mjs";
 import { countryName, watchOptions, watchRegion } from "../src/core/watch.mjs";
-import { diaryMonths, seenBefore, validDay, watchesOf } from "../src/core/diary.mjs";
+import { diaryMonths, seenBefore, validDay, watchFacts, watchesOf, withChange, withWatch, withoutWatch } from "../src/core/diary.mjs";
 import { countGenres, moveRows, titleGenres, wholeListMove } from "../src/core/genres.mjs";
 import { readPost } from "../src/core/feed.mjs";
 import { searchTitles, titleKey } from "../src/core/search.mjs";
@@ -345,7 +345,17 @@ for (let n = 0; n < 25; n++) {
   monthCases.push({ entries, months: diaryMonths(entries).map(m => ({ month: m.month, ids: m.entries.map(e => e._id) })),
     asked, askedTV, ranked, seen: seenBefore(entries, asked, askedTV), watches: watchesOf(entries, asked, askedTV).map(e => e._id) });
 }
-write("diary", [...dayCases, ...monthCases]);
+// A watch added, changed and taken out, and what each row says.
+const changeCases = monthCases.filter(c => c.entries.length > 1).slice(0, 12).map(({ entries: bare }, n) => {
+  const entries = bare.map((e, i) => ({ ...e, year: i % 4 === 3 ? "" : String(1990 + i), rewatch: (i + n) % 3 === 0 }));
+  const id = n % 6 === 5 ? "gone" : entries[n % entries.length]._id; // now and then one no longer there
+  const day = entries[(n + 1) % entries.length].day, rewatch = n % 2 === 0;
+  const added = { _id: n % 5 === 4 ? id : "new", titleId: 949, isTV: false, year: "1995", day, rewatch, at: 1010 };
+  const ids = list => list.map(e => e._id);
+  const changed = withChange(entries, id, { day, rewatch });
+  return { entries, id, day, rewatch, added, withAdded: ids(withWatch(entries, added)), withChanged: ids(changed), facts: changed.map(watchFacts), without: ids(withoutWatch(entries, id)) };
+});
+write("diary", [...dayCases, ...monthCases, ...changeCases.map(change => ({ change }))]);
 
 // Every genre of a title, and moving titles while one genre is shown.
 const ALL_GENRES = ["Action", "Adventure", "Animation", "Comedy", "Crime", "Drama", "Family", "Romance", "Sci-Fi"];
