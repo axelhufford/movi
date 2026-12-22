@@ -13,7 +13,9 @@ import { cleanReview, hasSlur, reviewId, reviewLength, reviewProblem, reviewRank
 import { watchOptions, watchRegion } from "../src/core/watch.mjs";
 import { diaryMonths, seenBefore, validDay, watchesOf } from "../src/core/diary.mjs";
 import { countGenres, moveRows, titleGenres, wholeListMove } from "../src/core/genres.mjs";
-import { cardFields, cleanUsername, displayNameProblem, followBack, friendsOfFriends, hasBlockedWord, matchesSearch, nameKeys, newcomers, searchKey, similarFollows, similarTaste, suggestUsernames, usernameProblem } from "../src/core/people.mjs";
+import { readPost } from "../src/core/feed.mjs";
+import { searchTitles, titleKey } from "../src/core/search.mjs";
+import { cardFields, cleanUsername, displayNameProblem, followBack, friendsOfFriends, hasBlockedWord, matchesSearch, nameKeys, newcomers, safePhoto, searchKey, shownToOthers, similarFollows, similarTaste, suggestUsernames, usernameProblem } from "../src/core/people.mjs";
 
 const OUT = new URL("../shared/fixtures/", import.meta.url);
 mkdirSync(OUT, { recursive: true });
@@ -166,7 +168,8 @@ write("people", typed.map(text => ({ text, clean: cleanUsername(text), blocked: 
 
 const suggestions = [];
 for (let n = 0; n < 60; n++) {
-  const people = Array.from({ length: 2 + int(12) }, (_, i) => "p" + String(i).padStart(2, "0"));
+  // Ids mix capitals and small letters, as real ones do, and ties go by them.
+  const people = Array.from({ length: 2 + int(12) }, (_, i) => (i % 2 ? "P" : "p") + String((i * 7) % 13).padStart(2, "0"));
   const some = amount => people.filter(() => rand() < amount);
   const me = people[0], following = some(0.3), hidden = some(0.1);
   const connections = [];
@@ -184,6 +187,7 @@ for (let n = 0; n < 60; n++) {
   // Joined up to 40 days before `now`; some cards have no date.
   const now = 1_700_000_000_000;
   const joined = people.map(uid => ({ uid, isPrivate: rand() < 0.15, joined: rand() < 0.2 ? null : now - int(40 * 24) * 3_600_000 }));
+  if (n % 4 === 0) joined.at(-1).joined = now + 3_600_000; // a date still to come
   Object.assign(suggestions.at(-1), { now, joined, fresh: newcomers(joined, me, new Set(following), new Set(hidden), now) });
 }
 write("suggestions", suggestions);
@@ -251,6 +255,7 @@ const POSTS = [
   { type: "milestone" }, { type: "joined" }, { type: "something new" },
   { type: "review", movie: { id: 949, title: "Heat" }, rank: 3, text: "Still great.", spoilers: false },
   { type: "review", movie: { id: 136315, title: "The Bear" }, rank: null, text: "Yes, chef.", spoilers: true, isTV: true },
+  { type: "ranked", movie: { id: "custom_1", title: "Sh1t show" }, rank: 2 }, { type: "review", movie: { id: "custom_2", title: "Home video" }, rank: 1, text: "Mine." },
 ].map(p => ({ uid: "pat", ...p }));
 POSTS.unshift(null);
 const PEOPLE = ["ann", "bob", "cat", "dan", "eve", "me"];
@@ -319,7 +324,7 @@ watchCases.push({ results: null, region: "US", expected: watchOptions(null, "US"
 const regionCases = ["en-US", "en-GB", "en", "fr_CA", "zh-Hant-TW", "", "es-419", "pt-br"].map(locale => ({ locale, region: watchRegion(locale) }));
 write("watch", [...watchCases, ...regionCases]);
 
-// The diary.
+// The diary. Whether a title is ranked makes no difference to whether it was seen before.
 const TODAY = "2026-12-05";
 const dayCases = ["2026-12-05", "2026-12-06", "2027-01-01", "2024-02-29", "2023-02-29", "1900-02-29", "2000-02-29", "1888-01-01", "1887-12-31",
   "2026-13-01", "2026-00-10", "2026-04-31", "2026-4-1", "2026-04-01T00:00", "", "abcd-ef-gh", "0000-01-01"].map(day => ({ day, today: TODAY, valid: validDay(day, TODAY) }));
@@ -331,7 +336,7 @@ for (let n = 0; n < 25; n++) {
   });
   const asked = [949, 348, "custom_x", 1399, 77][int(5)], askedTV = rand() < 0.3, ranked = rand() < 0.3;
   monthCases.push({ entries, months: diaryMonths(entries).map(m => ({ month: m.month, ids: m.entries.map(e => e._id) })),
-    asked, askedTV, ranked, seen: seenBefore(entries, asked, askedTV, ranked), watches: watchesOf(entries, asked, askedTV).map(e => e._id) });
+    asked, askedTV, ranked, seen: seenBefore(entries, asked, askedTV), watches: watchesOf(entries, asked, askedTV).map(e => e._id) });
 }
 write("diary", [...dayCases, ...monthCases]);
 
@@ -360,3 +365,39 @@ for (let n = 0; n < 30; n++) {
   genreCases.push({ list, known, counted, genre, shown, moves });
 }
 write("genres", genreCases);
+
+// What other people see of a title someone typed in, and which photos are opened.
+const OWN = [["custom_1", "Sh1t show"], ["custom_2", "Our wedding video"], ["custom_3", "Nazis Rule"], ["custom_4", ""], [500, "Shit Year"], ["500", "Shit Year"], ["0500", "Shit Year"], [0, "Shit Year"], ["my shit", "Shit Year"]]
+  .map(([id, title]) => ({ id, title, year: "2020", genre: "Drama", poster: "/p.jpg", rating: 7 }));
+const PHOTOS = ["https://lh3.googleusercontent.com/a/x=s96-c", "https://googleusercontent.com/a", "HTTPS://LH3.GoogleUserContent.com/a", "http://lh3.googleusercontent.com/a", "https://example.com/a.jpg",
+  "https://evilgoogleusercontent.com/a", "https://googleusercontent.com.example.com/a", "https://example.com/@lh3.googleusercontent.com", "https://example.com/?lh3.googleusercontent.com",
+  "https://lh3.googleusercontent.com@example.com/a", "//lh3.googleusercontent.com/a", "javascript:1", "data:image/png;base64,AA", "", null];
+write("others", [...OWN.map(title => ({ title, shown: shownToOthers(title) })), ...PHOTOS.map(photo => ({ photo, opens: safePhoto(photo) !== null }))]);
+
+// Feed posts as stored, odd and hand-made ones included. What the app makes of each is
+// told by its title, rank, words and photo.
+const nemo = { id: 12, title: "Finding Nemo", poster: "/p.jpg" }, face = "https://lh3.googleusercontent.com/a";
+const STORED = [
+  { type: "joined" }, { type: "joined", displayName: null, photoURL: face }, { type: "joined", displayName: "Pat", photoURL: "https://example.com/a.jpg" }, { type: "joined", displayName: 7 }, { type: "joined", displayName: { a: 1 } },
+  { type: "joined", photoURL: 5 }, { type: "something new" }, { type: 4 }, {},
+  { type: "milestone", count: 25 }, { type: "milestone" }, { type: "milestone", count: "25" }, { type: "milestone", count: 2.5 },
+  { type: "top10", movie: null }, { type: "top10", isTV: true }, { type: "top10", isTV: "yes" }, { type: "top10", movie: "Heat" }, { type: "top10", movie: {} },
+  { type: "ranked", movie: nemo, rank: 3 }, { type: "ranked", movie: nemo }, { type: "ranked", movie: null, rank: 1 }, { type: "ranked", movie: nemo, rank: "3" },
+  { type: "ranked", movie: { id: 12, title: { a: 1 } }, rank: 3 }, { type: "ranked", movie: { id: 12, title: "Heat", poster: 9, year: 1995 }, rank: 3 }, { type: "ranked", movie: { title: "Heat" }, rank: 3 }, { type: "ranked", movie: { id: 1.5, title: "Heat" }, rank: 3 },
+  { type: "ranked", movie: { id: "custom_1", title: "Sh1t show", poster: "/p.jpg" }, rank: 1 },
+  { type: "review", movie: nemo, rank: null, text: "Yes.", spoilers: true }, { type: "review", movie: nemo, text: "" }, { type: "review", movie: nemo }, { type: "review", movie: nemo, text: ["Yes."] }, { type: "review", movie: nemo, text: "Yes.", spoilers: 1 },
+].map(post => ({ uid: "pat", ...post }));
+STORED.push({ type: "joined" }, { uid: 5, type: "joined" });
+write("posts", STORED.map(post => {
+  const read = readPost(post);
+  return { post, read: read && { displayName: read.displayName, photo: read.photoURL !== null, title: read.movie && read.movie.title, poster: read.movie && read.movie.poster, year: read.movie && read.movie.year,
+    rank: read.rank ?? null, count: read.count ?? null, text: read.text ?? null, spoilers: read.spoilers ?? null, isTV: !!read.isTV } };
+}));
+
+// Finding a title that comes with Movirank.
+const SHELF = ["The Heat", "Heat", "Amélie", "Upgrade", "Up", "Close Up", "Le Fabuleux Destin d'Amélie Poulain", "Großstadtrevier", "Señorita", "8½", "WALL·E", "千と千尋の神隠し", "ガンダム", "カンダム", "똑바로 살아라", "Οδός", "ΟΔΟΣ ΟΝΕΙΡΩΝ", "İstanbul", "Ångström",
+  "Cafe\u0301 Society", "Tromsø", "Æon Flux", "Schindler's List", "M", "Her", "Mother!", "...And Justice for All", "Spider-Man", "Spider Man", "ДЕТИ", "Ёлки", "अनुराग"].map((title, i) => ({ id: i + 1, title }));
+const QUERIES = ["heat", " HEAT ", "h", "", "  ", "up", "am", "amelie", "Amélie", "ame\u0301lie", "gross", "groß", "senor", "8½", "wall·e", "千と", "ガン", "カン", "가", "바로", "οδος", "οδοσ", "ista", "ang", "café", "cafe", "tromsø", "tromso", "æon", "schindler's", "her", "he", "the", "er",
+  "m", "!", "..", "spider", "spider-man", "дети", "елки", "ёлки", "अनु", "zzz", "é", "e\u0301"];
+write("search", [...SHELF.map(({ title }) => ({ title, key: titleKey(title) })),
+  ...QUERIES.flatMap(query => [30, 2].map(limit => ({ query, limit, found: ids(searchTitles(query, SHELF, limit)) }))), { shelf: SHELF.map(t => t.title) }]);

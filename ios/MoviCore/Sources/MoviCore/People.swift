@@ -39,8 +39,8 @@ public func hasBlockedWord(_ text: String) -> Bool {
     }
 }
 
-/// A title as other people see it. Anyone can type in a title of their own on the
-/// website, so those go through the same filter as names.
+/// A title as other people see it. Anyone can type in a title of their own, so those go
+/// through the same filter as names.
 public func shownToOthers(_ title: Title) -> Title {
     guard case .custom = title.id, hasBlockedWord(title.title) else { return title }
     return Title(id: title.id, title: "Hidden title")
@@ -56,8 +56,8 @@ public func usernameProblem(_ name: String) -> String? {
     if name.utf16.count < 3 { return "Use at least 3 characters." }
     if name.utf16.count > 20 { return "Use 20 characters or fewer." }
     if !isUsername(name) { return "Use only lowercase letters, numbers and underscores." }
-    if reserved.contains(name) { return "That username isn't available." }
-    if hasBlockedWord(name) { return "That username isn't allowed." }
+    if reserved.contains(name) { return "That username isn’t available." }
+    if hasBlockedWord(name) { return "That username isn’t allowed." }
     return nil
 }
 
@@ -65,7 +65,7 @@ public func displayNameProblem(_ name: String) -> String? {
     let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
     if text.isEmpty { return "Enter a name." }
     if text.utf16.count > 50 { return "Use 50 characters or fewer." }
-    if hasBlockedWord(text) { return "That name isn't allowed." }
+    if hasBlockedWord(text) { return "That name isn’t allowed." }
     return nil
 }
 

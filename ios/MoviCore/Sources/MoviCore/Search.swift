@@ -1,3 +1,5 @@
+import Foundation
+
 // Finding people by any word of their name. Mirrors src/core/people.mjs;
 // shared/fixtures/people.json holds the two to the same answers.
 
@@ -56,4 +58,30 @@ public func matchesSearch(_ text: String, displayName: String, username: String)
     let typed = searchWords(text).map { Array($0.unicodeScalars) }
     let words = (searchWords(displayName) + searchWords(username)).map { Array($0.unicodeScalars) }
     return !typed.isEmpty && typed.allSatisfy { part in words.contains { $0.starts(with: part) } }
+}
+
+// Finding a title among the ones that come with Movirank, as someone types. Mirrors
+// src/core/search.mjs, held together by shared/fixtures/search.json.
+
+/// What a title is searched by: without capitals or accents. As bytes, which is many times
+/// faster than comparing text.
+public func titleKey(_ text: String) -> [UInt8] {
+    Array(text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).precomposedStringWithCanonicalMapping.utf8)
+}
+
+/// Which titles to show, as places in `keys`: those that start with the text, then those
+/// that contain it, each in the list's own order. Nothing until two letters are typed.
+public func searchTitles(_ query: String, keys: [[UInt8]], limit: Int = 30) -> [Int] {
+    let text = query.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+    guard text.unicodeScalars.count >= 2 else { return [] }
+    let wanted = titleKey(text)
+    guard !wanted.isEmpty else { return [] }
+    var starts: [Int] = [], contains: [Int] = []
+    for (index, key) in keys.enumerated() {
+        // Nothing after these could be shown.
+        if starts.count == limit { break }
+        guard let range = key.firstRange(of: wanted) else { continue }
+        if range.lowerBound == key.startIndex { starts.append(index) } else { contains.append(index) }
+    }
+    return Array((starts + contains).prefix(limit))
 }

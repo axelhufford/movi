@@ -48,19 +48,19 @@ public func followBack(_ followers: [String: Date], me: String, following: Set<S
         .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
 }
 
-/// `connections` are follows of people I follow. People who follow at least `least` of the
-/// same people as me; `via` holds the ones we both follow. Most in common first.
 /// Public accounts that joined in the last `days` days, newest first: not me, nobody
-/// I follow or have asked to, nobody hidden. As on the website.
+/// I follow or have asked to, nobody hidden, and no date still to come.
 public func newcomers(_ people: [Person], me: String, following: Set<String>, hidden: Set<String> = [], now: Date = .now, days: Int = 30) -> [String] {
     people.compactMap { person -> (uid: String, joined: Date)? in
-        guard let joined = person.joined, !person.isPrivate, now.timeIntervalSince(joined) <= Double(days) * 86_400,
+        guard let joined = person.joined, !person.isPrivate, joined <= now, now.timeIntervalSince(joined) <= Double(days) * 86_400,
               person.uid != me, !following.contains(person.uid), !hidden.contains(person.uid) else { return nil }
         return (person.uid, joined)
     }
     .sorted { $0.joined != $1.joined ? $0.joined > $1.joined : $0.uid < $1.uid }.map(\.uid)
 }
 
+/// `connections` are follows of people I follow. People who follow at least `least` of the
+/// same people as me; `via` holds the ones we both follow. Most in common first.
 public func similarFollows(_ connections: [(follower: String, followee: String)], me: String, following: Set<String>, hidden: Set<String> = [], least: Int = 2) -> [FriendSuggestion] {
     var via: [String: [String]] = [:]
     for (follower, followee) in connections where follower != me && !following.contains(follower) && !hidden.contains(follower) {

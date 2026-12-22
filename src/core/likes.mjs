@@ -1,14 +1,16 @@
 // Likes on Feed posts: who a post shows as liking it, and what the Activity list
 // says. MoviCore's Likes.swift must behave identically (shared/fixtures/likes.json).
 
+import { shownToOthers } from "./people.mjs";
+
 const ending = n => (n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th");
 
 // A post as its author reads it in Activity: "Pat liked your #3 ranking of Heat".
 export function likedWhat(post) {
   if (!post) return "your post";
-  const tv = !!post.isTV;
-  if (post.type === "ranked" && post.movie && post.movie.title && Number.isInteger(post.rank)) return `your #${post.rank} ranking of ${post.movie.title}`;
-  if (post.type === "review" && post.movie && post.movie.title) return `your review of ${post.movie.title}`;
+  const tv = !!post.isTV, title = post.movie && shownToOthers(post.movie).title;
+  if (post.type === "ranked" && title && Number.isInteger(post.rank)) return `your #${post.rank} ranking of ${title}`;
+  if (post.type === "review" && title) return `your review of ${title}`;
   if (post.type === "top10") return `your top 10 ${tv ? "TV shows" : "movies"}`;
   if (post.type === "milestone" && Number.isInteger(post.count)) return `your ${post.count}${ending(post.count)} ${tv ? "TV show" : "movie"}`;
   if (post.type === "joined") return "your post about joining Movirank";

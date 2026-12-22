@@ -113,6 +113,20 @@ func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
     }
 }
 
+@Test func titleSearchMatches() throws {
+    struct Case: Decodable { let title: String?, key: String?, query: String?, limit: Int?, found: [Int]?, shelf: [String]? }
+    let cases = try fixture("search", as: [Case].self)
+    let shelf = try #require(cases.compactMap(\.shelf).first), keys = shelf.map(titleKey)
+    var searches = 0
+    for c in cases {
+        if let title = c.title { #expect(String(decoding: titleKey(title), as: UTF8.self) == c.key, "\(title)") }
+        guard let query = c.query else { continue }
+        #expect(searchTitles(query, keys: keys, limit: c.limit!).map { $0 + 1 } == c.found, "\(query)")
+        searches += 1
+    }
+    #expect(searches > 80 && shelf.count > 30)
+}
+
 @Test func suggestionsMatch() throws {
     struct Connection: Decodable { let follower, followee: String }
     struct Card: Decodable { let uid: String, isPrivate: Bool, top: [String] }
