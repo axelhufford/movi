@@ -2403,7 +2403,7 @@
             <Avatar person={{ displayName: card ? card.displayName : shownAs, photoURL: user.photoURL }} size={null} className="auth-avatar" letterClass="auth-avatar-placeholder" />
             <span className="auth-name">{card ? card.displayName : shownAs}{card && <small className="person-username"> @{card.username}</small>}</span>
           </div>
-          <button className="auth-btn auth-btn-signout" onClick={card ? onAccount : onRestore}>{card ? "Account" : "Backups"}</button>
+          {card !== undefined && <button className="auth-btn auth-btn-signout" onClick={card ? onAccount : onRestore}>{card ? "Account" : "Backups"}</button>}
           <button className="auth-btn auth-btn-signout" onClick={onSignOut}>Sign out</button>
         </div>
       );
@@ -4360,7 +4360,8 @@
             <div style={{ textAlign: "center", padding: 60 }} role="status">
               {finding.failed ? <>
                 <p style={{ color: "var(--text-muted)" }}>Couldn’t load this profile. Check your connection and try again.</p>
-                <button className="profile-back" onClick={() => findProfile(finding.name)}>Try again</button>
+                <button className="profile-back" onClick={() => findProfile(finding.name)}>Try again</button>{" "}
+                <button className="profile-back" onClick={handleBackFromProfile}>&#x2190; Back</button>
               </> : <div className="spinner"></div>}
             </div>
           ) : (
