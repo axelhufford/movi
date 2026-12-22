@@ -11,8 +11,9 @@ test("tells iPhones which links the app opens", async () => {
   const body = await response.json();
   const details = body.applinks.details[0];
   assert.deepEqual(details.appIDs, [ID]);
-  assert.deepEqual(details.components.map(c => c["/"]), ["/u/*", "/movie/*", "/tv/*", "/", "/"]);
-  assert.deepEqual(details.components.filter(c => c["?"]).map(c => c["?"]), [{ u: "?*" }, { user: "?*" }]);
+  assert.deepEqual(details.components.map(c => c["/"]), ["/u/*", "/movie/*", "/tv/*", "/"]);
+  // Not ?u=<account id>, which the released app opens and shows nothing for.
+  assert.deepEqual(details.components.filter(c => c["?"]).map(c => c["?"]), [{ user: "?*" }]);
 });
 
 test("answers 404 until the app's id is set, so links keep opening the website", async () => {

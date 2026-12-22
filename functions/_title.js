@@ -94,7 +94,8 @@ function summaryHtml(t) {
   return [
     '<main class="static-about">',
     `<h1>${escapeHtml(heading(t))}</h1>`,
-    ...facts.map((f) => `<p>${escapeHtml(f)}.</p>`),
+    // A name can end in a full stop of its own (Robert Downey Jr.).
+    ...facts.map((f) => `<p>${escapeHtml(f.endsWith(".") ? f : f + ".")}</p>`),
     t.overview ? `<p>${escapeHtml(t.overview)}</p>` : "",
     `<p><a href="/">Movirank</a> ranks every movie and TV show you’ve seen, one matchup at a time. It needs JavaScript to run.</p>`,
     `<p>Details from <a href="https://www.themoviedb.org/${t.kind}/${t.id}">TMDB</a>; this product uses the TMDB API but is not endorsed or certified by TMDB.</p>`,
@@ -116,7 +117,6 @@ export function renderTitlePage(html, t, path) {
 
   const title = `${heading(t)} · Movirank`;
   const description = describe(t);
-  const homeTitle = (html.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "Movirank";
   out = set(out, /<title>[\s\S]*?<\/title>/, `<title>${escapeHtml(title)}</title>`);
   out = meta(out, "name", "description", description);
   out = meta(out, "property", "og:title", heading(t));
@@ -132,9 +132,13 @@ export function renderTitlePage(html, t, path) {
   }
   out = set(out, /<script type="application\/ld\+json">[\s\S]*?<\/script>/, `<script type="application/ld+json">${scriptJson(jsonLd(t))}</script>`);
   out = set(out, /<main class="static-about">[\s\S]*?<\/main>/, summaryHtml(t));
-  // The app puts back the tab title it found when someone leaves a title page, so let it find the home page's.
-  out = set(out, /(?=[ \t]*<script src="\/app\.js(?:\?v=\w+)?">)/, `  <script>document.title = ${scriptJson(decodeEntities(homeTitle))};</script>\n`);
-  return out;
+  return leaveHomeTitle(out, html);
+}
+
+/** The app puts back the tab title it found when someone leaves a page, so let it find the home page's. */
+export function leaveHomeTitle(page, home) {
+  const title = (home.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "Movirank";
+  return page.replace(/(?=[ \t]*<script src="\/app\.js(?:\?v=\w+)?">)/, () => `  <script>document.title = ${scriptJson(decodeEntities(title))};</script>\n`);
 }
 
 const decodeEntities = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");

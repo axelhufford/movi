@@ -1,6 +1,10 @@
-// Which movirank.com links the iPhone app opens itself (universal links): profiles,
-// title pages, and the ?u= invite links that 404.html forwards. iPhones fetch this
-// through Apple when the app is installed.
+// Which movirank.com links the iPhone app opens itself (universal links): profiles and
+// title pages, and the ?user= form 404.html forwards. iPhones fetch this through Apple
+// when the app is installed.
+//
+// Links to /?u=<account id>, for people without a username, stay with the website: the app
+// up to 1.0.5 opens them and shows nothing. Add them once a version that can is the oldest
+// people use.
 //
 // The app's id, the Team ID and bundle id ("ABCDE12345.com.movirank.movi"), is set as
 // APPLE_APP_ID in Cloudflare's settings for this project rather than kept in this
@@ -16,8 +20,7 @@ export function association(appID) {
           { "/": "/u/*", comment: "Profiles" },
           { "/": "/movie/*", comment: "Movies" },
           { "/": "/tv/*", comment: "TV shows" },
-          { "/": "/", "?": { u: "?*" }, comment: "Invite links" },
-          { "/": "/", "?": { user: "?*" }, comment: "Older invite links" },
+          { "/": "/", "?": { user: "?*" }, comment: "Profiles, as 404.html forwards them" },
         ],
       }],
     },
