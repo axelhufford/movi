@@ -21,6 +21,20 @@ export function hasBlockedWord(text) {
   return ANYWHERE.some(w => letters.includes(w)) || ALONE.some(w => letters === w || words.includes(w) || words.includes(w + "s"));
 }
 
+// A title as other people see it. Anyone can type in a title of their own on the
+// website, so those go through the same filter as names. (TMDB's are TMDB's to name.)
+export const shownToOthers = title => (hasBlockedWord(title) ? "Hidden title" : title);
+
+// Only photos from Google accounts, where they all come from. People can write any
+// address on their own card, and opening one would tell its server who looked.
+export function safePhoto(address) {
+  try {
+    const url = new URL(address);
+    const host = url.hostname;
+    return url.protocol === "https:" && (host === "googleusercontent.com" || host.endsWith(".googleusercontent.com")) ? address : null;
+  } catch { return null; }
+}
+
 // Why a username can't be used, or null if it can.
 export function usernameProblem(name) {
   if (name.length < 3) return "Use at least 3 characters.";
