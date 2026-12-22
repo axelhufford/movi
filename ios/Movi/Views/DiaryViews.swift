@@ -110,6 +110,7 @@ struct LogWatch: View {
             }
         }
         .tint(Theme.of(kind).accent)
+        .keepsOpen()
         .onAppear {
             switch editing {
             case .new(let seen): rewatch = seen
@@ -146,6 +147,8 @@ struct DiaryView: View {
     @Environment(Ranker.self) private var ranker
     @State private var theirs: [DiaryEntry]?
     @State private var failed = false
+    /// They went private, or blocked this account.
+    @State private var isHidden = false
     @State private var loaded = Loaded<Social.Standing>()
     @State private var editing: DiaryEntry?
     /// Its own destination, so rows open wherever the diary was pushed from.
@@ -180,7 +183,9 @@ struct DiaryView: View {
         .navigationTitle(isMe ? "My Diary" : "Diary")
         .navigationBarTitleDisplayMode(.inline)
         .overlay {
-            if entries?.isEmpty == true {
+            if isHidden {
+                ContentUnavailableView("Only approved followers can see this", systemImage: "lock")
+            } else if entries?.isEmpty == true {
                 ContentUnavailableView("Nothing logged yet", systemImage: "calendar",
                                        description: Text(isMe ? "Log a watch from any title’s page, or right after ranking it." : "Watches they log will show here."))
             } else if entries == nil {
@@ -193,7 +198,8 @@ struct DiaryView: View {
         }
         .navigationDestination(item: $opened) { TitlePage(ref: $0) }
         .noticeBar()
-        .task { if entries == nil || !loaded.isFresh(social.standing(with: uid)) { await load() } }
+        // Again once the account is ready: until then its own diary can't be asked for.
+        .task(id: isMe ? social.state : .ready) { if entries == nil || !loaded.isFresh(social.standing(with: uid)) { await load() } }
         .refreshable { await load() }
         .sheet(item: $editing) { entry in
             LogWatch(title: entry.title, kind: entry.isTV ? .tv : .movies, editing: .existing(entry)).presentationDetents([.medium, .large])
@@ -238,9 +244,13 @@ struct DiaryView: View {
         failed = false
         if isMe {
             await social.loadDiary()
-            failed = social.diaryFailed
+            failed = social.diaryFailed || (social.diary == nil && social.state == .failed)
+            if social.diary == nil { return }
         } else {
-            do { theirs = try await social.diary(of: uid) } catch is CancellationError { return } catch { failed = true }
+            do {
+                theirs = try await social.diary(of: uid)
+                isHidden = false
+            } catch is CancellationError { return } catch SocialError.refused { (theirs, isHidden) = (nil, true) } catch { failed = true }
         }
         if !failed { loaded.note(standing) }
     }

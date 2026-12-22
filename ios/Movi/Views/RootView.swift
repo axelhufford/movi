@@ -25,7 +25,7 @@ struct RootView: View {
     /// From a movirank.com link: a profile or title to show.
     @Binding private var webLink: WebLink?
     @State private var opened: Opened?
-    /// Waits for a matchup, card or review that's already open.
+    /// Waits for a matchup, a card or something being written that's already open.
     @State private var arrived: Opened?
     @Environment(\.accessibilityVoiceOverEnabled) private var isReadAloud
 
@@ -166,7 +166,7 @@ extension RootView {
 private extension Ranker {
     /// Whether the notice comes with something to do next.
     var offersMore: Bool { shareable != nil || reviewable != nil || loggable != nil }
-    var isShowingScreen: Bool { matchup != nil || sharing != nil || reviewing != nil }
+    var isShowingScreen: Bool { matchup != nil || sharing != nil || reviewing != nil || writing > 0 }
 }
 
 /// The matchup, share card and review, wherever they were asked for. Only the screen on

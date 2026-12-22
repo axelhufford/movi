@@ -36,7 +36,7 @@ struct ProfileView: View {
         // Your own lists are the ones on this phone.
         let rankings = isMe ? Rankings(store.library) : profile?.rankings
         List {
-            if let person = profile?.person ?? social.people[uid] { header(person, rankings, theme).listRowBackground(theme.background).listRowSeparator(.hidden) }
+            if let person = social.people[uid] ?? profile?.person { header(person, rankings, theme).listRowBackground(theme.background).listRowSeparator(.hidden) }
             if isBlocked {
                 ContentUnavailableView("You blocked this person", systemImage: "hand.raised").listRowBackground(theme.background).listRowSeparator(.hidden)
             } else if let rankings {
@@ -57,7 +57,7 @@ struct ProfileView: View {
         .foregroundStyle(theme.text)
         .tint(theme.accent)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationTitle((profile?.person ?? social.people[uid])?.displayName ?? "")
+        .navigationTitle((social.people[uid] ?? profile?.person)?.displayName ?? "")
         .overlay {
             if profile == nil && !isMe {
                 if failed {

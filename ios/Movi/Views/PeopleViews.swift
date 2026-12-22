@@ -371,9 +371,12 @@ struct BlockedView: View {
     @State private var problem: String?
     @State private var busy: Set<String> = []
     @State private var isLoaded = false
+    @State private var failed = false
 
     var body: some View {
         let blocked = social.connections.blocked, people = blocked.compactMap { social.people[$0] }.sorted(by: byName)
+            // Everyone's card was asked for, and theirs is gone.
+            + (isLoaded ? blocked.filter { social.people[$0] == nil }.sorted().map { Person(uid: $0, displayName: "Deleted account") } : [])
         List {
             Section {
                 ForEach(people) { person in
@@ -381,7 +384,7 @@ struct BlockedView: View {
                         Avatar(name: person.displayName, photo: person.photo)
                         VStack(alignment: .leading) {
                             Text(person.displayName)
-                            Text("@\(person.username)").font(.caption).foregroundStyle(.secondary)
+                            if !person.username.isEmpty { Text("@\(person.username)").font(.caption).foregroundStyle(.secondary) }
                         }
                         Spacer()
                         Button("Unblock") {
@@ -399,7 +402,7 @@ struct BlockedView: View {
                 if blocked.isEmpty {
                     Text("You haven’t blocked anyone.").foregroundStyle(.secondary)
                 } else if people.isEmpty {
-                    if isLoaded {
+                    if failed {
                         Text("Couldn’t load the people you’ve blocked. Check your connection and try again.").foregroundStyle(.secondary)
                         Button("Try again") { Task { await load(blocked) } }
                     } else {
@@ -418,9 +421,9 @@ struct BlockedView: View {
     }
 
     private func load(_ blocked: Set<String>) async {
-        isLoaded = false
-        await social.load(blocked)
-        if !Task.isCancelled { isLoaded = true }
+        (isLoaded, failed) = (false, false)
+        let found = await social.load(blocked)
+        if !Task.isCancelled { (isLoaded, failed) = (found, !found) }
     }
 }
 
@@ -486,6 +489,7 @@ struct ReportView: View {
         }
         .announces(problem)
         .interactiveDismissDisabled(isBusy)
+        .keepsOpen()
     }
 
     /// Counted as the website's box counts, so an emoji made of several parts is several.

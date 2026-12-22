@@ -29,6 +29,8 @@ final class Ranker {
     /// What the notice offers to review, alongside sharing.
     private(set) var reviewable: ReviewTarget?
     var reviewing: ReviewTarget?
+    /// Windows open for writing something, which a link or notification mustn't close.
+    var writing = 0
     /// A title ranked for the first time, which the notice offers to log as watched today.
     private(set) var loggable: ReviewTarget?
     /// Counts finished rankings, so a search can close after one.

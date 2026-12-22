@@ -58,12 +58,13 @@ struct BackupsView: View {
         do { backups = try await account.backups() } catch is CancellationError {} catch { failed = backups == nil }
     }
 
-    /// The day here, with the time for one made before a removal: there can be several of
-    /// those in a day.
+    /// The day here, with the time for one made before a removal, and for any others from
+    /// the same day here: two UTC days can be one.
     private func name(_ backup: Backup) -> String {
         guard let date = backup.date else { return backup.label }
         let day = date.formatted(.dateTime.month(.wide).day().year())
-        return backup.isBeforeRemoval ? "\(day), \(date.formatted(.dateTime.hour().minute()))" : day
+        let sameDay = (backups ?? []).filter { $0.date.map { Calendar.current.isDate($0, inSameDayAs: date) } ?? false }
+        return backup.isBeforeRemoval || sameDay.count > 1 ? "\(day), \(date.formatted(.dateTime.hour().minute()))" : day
     }
 
     private func row(_ backup: Backup) -> some View {

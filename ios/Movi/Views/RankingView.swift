@@ -50,7 +50,11 @@ struct RankingView: View {
                 }
             }
             .modifier(Searching(query: $query, isShown: ranked.count >= Self.enoughToSearch, kind: kind))
-            .overlay { if ranked.isEmpty && store.loadError == nil { empty } }
+            .overlay {
+                if ranked.isEmpty && store.loadError == nil {
+                    if let awaited = store.awaited { ListAwaited(what: "ranking", awaited: awaited) } else { empty }
+                }
+            }
             // Movies and shows have different genres.
             .onChange(of: kind) { genre = nil }
             // Without its button, or any buttons, there'd be nothing to turn it off with.

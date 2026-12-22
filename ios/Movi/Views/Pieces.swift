@@ -21,6 +21,21 @@ struct LoadFailed: View {
     }
 }
 
+/// In place of a list that's empty because the account's lists haven't come yet.
+struct ListAwaited: View {
+    let what: String
+    let awaited: LibraryStore.Awaited
+
+    var body: some View {
+        switch awaited {
+        case .loading: ProgressView("Loading your \(what)…")
+        case .unreached:
+            ContentUnavailableView("Couldn’t load your \(what)", systemImage: "wifi.slash",
+                                   description: Text("Check your connection. It will show here as soon as it arrives."))
+        }
+    }
+}
+
 extension View {
     /// The filled button, in a color its white words stand out on.
     func prominent(_ theme: Theme? = nil) -> some View { modifier(Prominent(theme: theme)) }
@@ -33,6 +48,18 @@ extension View {
     /// Reads words out when they appear, for someone who can't see them come up.
     func announces(_ words: String?) -> some View {
         onChange(of: words) { _, words in if let words { announce(words) } }
+    }
+}
+
+extension View {
+    /// Keeps a link or notification waiting while this is open, so nothing half-written is lost.
+    func keepsOpen() -> some View { modifier(KeepsOpen()) }
+}
+
+private struct KeepsOpen: ViewModifier {
+    @Environment(Ranker.self) private var ranker
+    func body(content: Content) -> some View {
+        content.onAppear { ranker.writing += 1 }.onDisappear { ranker.writing -= 1 }
     }
 }
 

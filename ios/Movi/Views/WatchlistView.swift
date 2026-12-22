@@ -34,7 +34,7 @@ struct WatchlistView: View {
         List {
             ProblemLabel().listRowBackground(theme.surface)
             if !titles.isEmpty {
-                Text("\(kind.rawValue) you want to see. Once you’ve seen one, rank it.")
+                Text("\(kind == .movies ? "Movies" : "TV shows") you want to see. Once you’ve seen one, rank it.")
                     .font(.footnote).foregroundStyle(theme.muted)
                     .listRowBackground(theme.background).listRowSeparator(.hidden)
             }
@@ -64,7 +64,11 @@ struct WatchlistView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .overlay { if titles.isEmpty && store.loadError == nil && !isSearching { empty } }
+        .overlay {
+            if titles.isEmpty && store.loadError == nil && !isSearching {
+                if let awaited = store.awaited { ListAwaited(what: "watchlist", awaited: awaited) } else { empty }
+            }
+        }
     }
 
     private func remove(_ title: Title) { withAnimation { ranker.toggleWatchlist(title, in: kind) } }

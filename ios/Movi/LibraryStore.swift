@@ -8,6 +8,15 @@ import Observation
 final class LibraryStore {
     private(set) var library = Library()
     private(set) var status = SyncStatus.signedOut
+    /// Whether an empty list may only be one that hasn't arrived.
+    enum Awaited { case loading, unreached }
+    var awaited: Awaited? {
+        switch status {
+        case .loading: .loading
+        case .waiting where engine.isAwaitingLists: .unreached
+        default: nil
+        }
+    }
     /// Set when the saved file exists but can't be read. Nothing is saved over it.
     private(set) var loadError: String?
     private(set) var saveError: String?

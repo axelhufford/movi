@@ -103,7 +103,10 @@ struct LetterboxdImportView: View {
         }
         if unreached.count < total {
           Section {
-            Text(matches.isEmpty ? "None of these movies could be found on TMDB." : "Found \(matches.count) of \(total) \(total == 1 ? "movie" : "movies") on TMDB.")
+            // Not while some couldn't be asked about: they may yet be found.
+            if !matches.isEmpty || unreached.isEmpty {
+                Text(matches.isEmpty ? "None of the movies in this file could be found on TMDB." : "Found \(matches.count) of \(total) \(total == 1 ? "movie" : "movies") on TMDB.")
+            }
             if !missed.isEmpty {
                 DisclosureGroup("\(missed.count) not found", isExpanded: $showMissed) {
                     ForEach(Array(missed.enumerated()), id: \.offset) { Text($0.element).font(.subheadline).foregroundStyle(.secondary) }

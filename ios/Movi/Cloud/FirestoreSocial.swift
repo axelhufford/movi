@@ -70,6 +70,7 @@ import MoviCore
     func moveRanks(_ changes: [ReviewRank]) async throws
 
     /// Someone's diary, newest day first.
+    /// Throws `SocialError.refused` when this account may not see it.
     func diary(of uid: String, limit: Int) async throws -> [DiaryEntry]
     /// An id for a new watch, known before it's sent.
     func newWatchID(_ me: String) -> String
@@ -534,7 +535,13 @@ final class FirestoreSocial: SocialBackend {
     private nonisolated static func diary(_ uid: String) -> CollectionReference { db.collection("profiles").document(uid).collection("diary") }
 
     nonisolated func diary(of uid: String, limit: Int) async throws -> [DiaryEntry] {
-        try await Self.diary(uid).order(by: "day", descending: true).limit(to: limit).getDocuments(source: .server).documents.compactMap { document in
+        let found: QuerySnapshot
+        do {
+            found = try await Self.diary(uid).order(by: "day", descending: true).limit(to: limit).getDocuments(source: .server)
+        } catch where Self.isRefusal(error) {
+            throw SocialError.refused
+        }
+        return found.documents.compactMap { document in
             let data = document.data(with: .estimate)
             let id: TitleID? = (data["titleId"] as? NSNumber).map { .tmdb($0.intValue) } ?? (data["titleId"] as? String).map { .custom($0) }
             guard let id, let name = data["title"] as? String, let day = data["day"] as? String else { return nil }

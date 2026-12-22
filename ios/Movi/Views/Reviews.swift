@@ -112,6 +112,7 @@ struct ReviewEditor: View {
         .tint(theme.accent)
         .announces(problem)
         .interactiveDismissDisabled(isBusy || !text.isEmpty)
+        .keepsOpen()
         .task { await start() }
     }
 

@@ -103,6 +103,6 @@ struct RankingsCopy: Transferable {
     }
 
     static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .json) { $0.data }.suggestedFileName("movi-rankings.json")
+        DataRepresentation(exportedContentType: .json) { $0.data }.suggestedFileName("Movirank rankings.json")
     }
 }
