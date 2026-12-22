@@ -231,7 +231,8 @@
       React.useEffect(() => { setFailed(false); }, [poster]);
       const base = size === "xl" ? TMDB_IMG_XL : size === "lg" ? TMDB_IMG_LG : TMDB_IMG;
       if (poster && !failed) {
-        return <img src={`${base}${poster}`} alt={title} className={className} style={style} loading="lazy" onError={() => setFailed(true)} />;
+        // loading comes first: React sets these in order, and Safari starts on src at once.
+        return <img loading="lazy" src={`${base}${poster}`} alt={title} className={className} style={style} onError={() => setFailed(true)} />;
       }
       return (
         <div className={`poster-placeholder ${className || ""}`} style={style}>
@@ -744,6 +745,20 @@
     }
 
     // ─── Letterboxd Import ──────────────────────────────────────
+    // What opens a ZIP, fetched the first time one is chosen. Named by its version, so a
+    // browser holding an older copy loads a new one.
+    let zipOpener = null;
+    function loadJSZip() {
+      if (!zipOpener) zipOpener = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "/jszip.js?v=3.10.1";
+        script.onload = () => window.JSZip ? resolve(window.JSZip) : script.onerror();
+        script.onerror = () => { script.remove(); zipOpener = null; reject(new Error("jszip.js couldn't load")); };
+        document.head.appendChild(script);
+      });
+      return zipOpener;
+    }
+
     // The rated movies in a Letterboxd export (the ZIP, or ratings.csv), best first.
     // Throws an Error whose message is shown.
     async function extractLetterboxdRatings(file) {
@@ -752,7 +767,11 @@
       let text;
       // By what's in it, not its name: a ZIP starts with "PK".
       if (bytes[0] === 0x50 && bytes[1] === 0x4B) {
-        let zip, name;
+        let JSZip, zip, name;
+        try { JSZip = await loadJSZip(); } catch (e) {
+          console.error(e);
+          throw new Error("Couldn’t open the ZIP file. Check your connection and try again.");
+        }
         try { zip = await JSZip.loadAsync(bytes); } catch (e) {
           console.error("Couldn't open the ZIP file:", e);
           throw new Error("This ZIP file is damaged.");
@@ -1228,6 +1247,9 @@
       function choose(preferNew) {
         if (settling.current) return;
         setPicked({ step, preferNew });
+        // The next poster, while this choice is on show.
+        const next = recordChoice(session, preferNew);
+        if (!next.done && next.compareMovie.poster) new Image().src = TMDB_IMG_LG + next.compareMovie.poster;
         settling.current = setTimeout(() => { settling.current = null; choice.current(preferNew); }, 200);
       }
       const stateOf = isNew => !picked || picked.step !== step ? null : picked.preferNew === isNew ? "winning" : "losing";
@@ -2571,7 +2593,7 @@
                 <div className="watch-logos">
                   {r[1].slice(0, 12).map(function(p) {
                     return p.logo
-                      ? <img key={p.id} className="watch-logo" src={"https://image.tmdb.org/t/p/w92" + p.logo} alt={p.name} title={p.name} loading="lazy" />
+                      ? <img key={p.id} className="watch-logo" loading="lazy" src={"https://image.tmdb.org/t/p/w92" + p.logo} alt={p.name} title={p.name} />
                       : <span key={p.id} className="watch-logo watch-logo-name">{p.name}</span>;
                   })}
                 </div>
@@ -2823,7 +2845,7 @@
         <footer className="site-footer">
           <div>a website by Axel Hufford &middot; <a href="https://axelhufford.com" target="_blank" rel="noopener noreferrer">axelhufford.com</a></div>
           <a className="site-footer-tmdb" href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">
-            <img src="https://www.themoviedb.org/assets/v4/logos/v2/blue_square_1-5bdc75aaebeb75dc7ae79426ddd9be3b2be1e342510f8202baf6bffa71d7f5c4.svg" alt="TMDB" />
+            <img loading="lazy" src="https://www.themoviedb.org/assets/v4/logos/v2/blue_square_1-5bdc75aaebeb75dc7ae79426ddd9be3b2be1e342510f8202baf6bffa71d7f5c4.svg" alt="TMDB" />
             Data provided by TMDB
           </a>
           <div><a href="/how-it-works">How it works</a> &middot; <a href="/iphone">iPhone app</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/support">Support</a></div>
