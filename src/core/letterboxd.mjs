@@ -1,6 +1,7 @@
 // Importing ratings from a Letterboxd export. Shared with the iPhone app
 // (ios/MoviCore/Sources/MoviCore/Letterboxd.swift), held to the same answers by
 // shared/fixtures/letterboxd.json.
+import { mergeLists } from "./merge.mjs";
 import { getScore } from "./score.mjs";
 
 // One CSV line, keeping empty fields and quoted ones (with "" for a quote).
@@ -71,4 +72,16 @@ export function mergeImported(ranked, matches) {
     .concat(added.map(m => ({ movie: m.movie, score: m.lbRating * 2 })));
   all.sort((a, b) => b.score - a.score);
   return { list: all.map(e => e.movie), added: added.map(m => m.movie) };
+}
+
+// Takes an import back out of the list as it is now. `imported` are the ids it put in.
+// After adding, only those leave. After replacing the list, `before` is what it
+// replaced: that comes back, and anything ranked since stays.
+export function undoImport(ranked, { imported, before }) {
+  const put = new Set(imported.map(String));
+  const kept = ranked.filter(m => !put.has(String(m.id)));
+  if (!before) return kept;
+  const had = new Set(before.map(m => String(m.id)));
+  const joined = mergeLists(null, ranked, before);
+  return joined.filter(m => had.has(String(m.id)) || !put.has(String(m.id)));
 }
