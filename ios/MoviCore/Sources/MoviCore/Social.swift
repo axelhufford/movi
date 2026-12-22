@@ -127,16 +127,24 @@ public struct StoredPerson: Decodable, Sendable {
 
 /// Which queries a feed needs. The rules allow one for many people only when it asks
 /// for public posts, so each private person needs their own. As on the website.
-public struct FeedPlan: Equatable, Sendable {
-    /// Public people, 30 to a query.
-    public let open: [[String]]
-    public let closed: [String]
+public enum FeedPlan {
+    /// Everyone, 30 to a query, for their public posts. Needs no cards, so it's asked first.
+    public static func open(_ uids: [String]) -> [[String]] {
+        stride(from: 0, to: uids.count, by: 30).map { Array(uids[$0..<min($0 + 30, uids.count)]) }
+    }
 
-    public init(_ uids: [String], people: [String: Person]) {
-        let isClosed: (String) -> Bool = { people[$0]?.isPrivate ?? false }
-        let openUIDs = uids.filter { !isClosed($0) }
-        open = stride(from: 0, to: openUIDs.count, by: 30).map { Array(openUIDs[$0..<min($0 + 30, openUIDs.count)]) }
-        closed = uids.filter(isClosed)
+    /// Who needs a query of their own.
+    public static func closed(_ uids: [String], people: [String: Person]) -> [String] {
+        uids.filter { people[$0]?.isPrivate ?? false }
+    }
+
+    /// How far back private posts can matter, once the public ones are in: nothing older than
+    /// the last of a full feed would show. Nil when the feed isn't full. A moment early, as
+    /// dates here are rounder than the database's.
+    public static func since(_ posts: [Post], limit: Int) -> Date? {
+        let shown = newest(posts, limit: limit)
+        guard shown.count == limit, let last = shown.last?.date, last > .distantPast else { return nil }
+        return last.addingTimeInterval(-0.001)
     }
 }
 

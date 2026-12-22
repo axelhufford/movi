@@ -551,7 +551,7 @@ private struct FollowingList: View {
 
     var body: some View {
         let library = store.library
-        let scores = (social.rankings ?? [:]).compactMapValues { Social.match(library, $0) }
+        let scores = social.matches(library)
         let people = social.following.compactMap { social.people[$0] }
             .sorted { a, b in
                 let mine = scores[a.uid] ?? -1, other = scores[b.uid] ?? -1

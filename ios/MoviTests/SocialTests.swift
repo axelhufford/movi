@@ -8,7 +8,9 @@ private final class FakeCloud: SocialBackend {
     var postsBy: [String: [Post]] = [:]
     var lists: [String: Rankings] = [:]
     var isDown = false, refused: Set<String> = []
-    var asked: [(uids: [String], publicOnly: Bool)] = []
+    var asked: [(uids: [String], publicOnly: Bool, since: Date?)] = []
+    /// Whose public posts can't be had, with everyone else's in the same question.
+    var unanswered: String?
     var watching: [String: (Connections) -> Void] = [:]
     var fail: ((any Error) -> Void)?
     var unreachable: Set<String> = []
@@ -29,12 +31,13 @@ private final class FakeCloud: SocialBackend {
         if isDown { throw URLError(.notConnectedToInternet) }
         return uids.compactMap { cards[$0] }
     }
-    func posts(by uids: [String], publicOnly: Bool, limit: Int) async throws -> [Post] {
-        asked.append((uids, publicOnly))
-        let found = uids.flatMap { postsBy[$0] ?? [] }
+    func posts(by uids: [String], publicOnly: Bool, limit: Int, since: Date?) async throws -> [Post] {
+        asked.append((uids, publicOnly, since))
+        let found = uids.filter { !publicOnly || cards[$0]?.isPrivate != true }.flatMap { postsBy[$0] ?? [] }
+            .filter { $0.date >= since ?? .distantPast }.sorted { $0.date > $1.date }
         if let gate { for await _ in gate { break } }
-        if isDown || !refused.isDisjoint(with: uids) { throw URLError(.noPermissionsToReadFile) }
-        return found
+        if isDown || (publicOnly ? uids.contains { $0 == unanswered } : !refused.isDisjoint(with: uids)) { throw URLError(.noPermissionsToReadFile) }
+        return Array(found.prefix(limit))
     }
     func rankings(_ uid: String) async throws -> Rankings? {
         if unreachable.contains(uid) { throw URLError(.timedOut) }
@@ -43,7 +46,14 @@ private final class FakeCloud: SocialBackend {
     /// Who each person follows, and who follows them.
     var followedBy: [String: [String]] = [:], followersOf: [String: [String]] = [:]
     func follows(of uid: String, _ side: FollowSide) async throws -> [String]? {
-        refused.contains(uid) ? nil : (side == .following ? followedBy[uid] : followersOf[uid]) ?? []
+        if isDown { throw URLError(.notConnectedToInternet) }
+        listAsks += 1
+        return refused.contains(uid) ? nil : (side == .following ? followedBy[uid] : followersOf[uid]) ?? []
+    }
+    var listAsks = 0, cannotCount = false
+    func followCount(of uid: String, _ side: FollowSide) async throws -> Int? {
+        if isDown || cannotCount { throw URLError(.notConnectedToInternet) }
+        return refused.contains(uid) ? nil : ((side == .following ? followedBy[uid] : followersOf[uid]) ?? []).count
     }
     func search(_ text: String, limit: Int) async throws -> [Person] {
         if isDown { throw URLError(.notConnectedToInternet) }
@@ -121,6 +131,10 @@ private final class FakeCloud: SocialBackend {
         let about = reviews.values.filter { $0.aboutTitle?.id == title && $0.isTV == isTV }
         return about.filter { !(cards[$0.uid]?.isPrivate ?? false) } + about.filter { uids.contains($0.uid) }
     }
+    func myReview(_ me: String, of title: TitleID, isTV: Bool) async throws -> Post? {
+        if isDown { throw URLError(.notConnectedToInternet) }
+        return reviews.values.first { $0.uid == me && $0.aboutTitle?.id == title && $0.isTV == isTV }
+    }
     func saveReview(_ me: String, _ title: Title, isTV: Bool, _ review: Review, isNew: Bool, isPrivate: Bool, name: String, photo: String?) async throws {
         try send("\(isNew ? "review" : "reword") \(title.title) \(isPrivate ? "followers" : "public")")
         let id = reviewID(uid: me, title: title.id, isTV: isTV)
@@ -130,8 +144,15 @@ private final class FakeCloud: SocialBackend {
         try send("unreview \(post)")
         reviews[post] = nil
     }
+    var rankLooks = 0
+    /// Runs while this account's reviews are being read.
+    var whileLooking: (() async -> Void)?
     func myReviews(_ me: String) async throws -> [MyReview] {
         if isDown { throw URLError(.notConnectedToInternet) }
+        rankLooks += 1
+        defer { whileLooking = nil }
+        let reviews = reviews
+        await whileLooking?()
         return reviews.values.filter { $0.uid == me }.sorted { $0.id < $1.id }.compactMap { post in
             guard case .review(let title, let review) = post.event else { return nil }
             return MyReview(id: post.id, title: title.id, isTV: post.isTV, rank: review.rank)
@@ -206,8 +227,124 @@ struct SocialTests {
         await social.loadFeed()
         #expect(social.posts?.map(\.id) == ["a", "m", "p"])
         // Private people are asked for alone; a request still waiting isn't asked for.
-        #expect(cloud.asked.filter(\.publicOnly).map(\.uids) == [["ann", "me"]])
+        #expect(cloud.asked.filter(\.publicOnly).map(\.uids) == [["ann", "me", "pat"]])
         #expect(cloud.asked.filter { !$0.publicOnly }.map(\.uids) == [["pat"]])
+    }
+
+    /// Signed in, following this many people, every fourth of them private, each with
+    /// some posts at random times. Returns the feed as asking everyone for everything has it.
+    private func busy(_ people: Int, posts: Int) async -> (social: Social, whole: [String]) {
+        cloud.cards = ["me": person("me")]
+        cloud.postsBy = [:]
+        cloud.asked = []
+        for number in 0..<people {
+            let uid = "p\(100 + number)"
+            cloud.cards[uid] = person(uid, isPrivate: number % 4 == 0)
+            cloud.postsBy[uid] = (0..<Int.random(in: 0...posts)).map { post("\(uid)-\($0)", by: uid, Double(Int.random(in: 0..<400))) }
+        }
+        let social = Social(backend: cloud, defaults: defaults)
+        social.signIn("me")
+        cloud.watching["me"]?(connected(cloud.cards.mapValues { _ in true }.filter { $0.key != "me" }))
+        await settle()
+        return (social, newest(cloud.postsBy.values.flatMap { $0 }, limit: 60).map(\.id))
+    }
+
+    @Test func privatePostsAreAskedForOnlyAsFarBackAsTheyShow() async {
+        var asked = 0
+        for people in [1, 4, 9, 30, 45] {
+            for posts in [3, 20, 90] {
+                let (social, whole) = await busy(people, posts: posts)
+                await social.loadFeed()
+                #expect(social.posts?.map(\.id) == whole)
+                asked += cloud.asked.count { $0.since != nil }
+            }
+        }
+        #expect(asked > 0)
+    }
+
+    @Test func aPrivatePostAtTheEndOfTheFeedStillShows() async {
+        let social = await signedIn(following: ["ann": true, "pat": true])
+        cloud.postsBy = ["ann": (101...170).map { post("a\($0)", by: "ann", Double($0)) },
+                         // The same moment as Ann's 60th newest, and just before.
+                         "pat": [post("p2", by: "pat", 111), post("p1", by: "pat", 110.5)]]
+        await social.loadFeed()
+        #expect(social.posts?.count == 60 && social.posts?.last?.id == "p2")
+    }
+
+    @Test func aFeedWithPartOfItMissingHidesNothingItHas() async {
+        // Everyone fits two questions, of which one goes unanswered.
+        let (social, _) = await busy(45, posts: 20)
+        cloud.unanswered = "p140"
+        await social.loadFeed()
+        #expect(!social.feedFailed)
+        let answered = cloud.asked.filter { $0.publicOnly && !$0.uids.contains("p140") }.flatMap(\.uids)
+        let had = cloud.postsBy.filter { answered.contains($0.key) || cloud.cards[$0.key]?.isPrivate == true }
+        #expect(social.posts?.map(\.id) == newest(had.values.flatMap { $0 }, limit: 60).map(\.id))
+        // With no public posts at all, private ones still show, however old.
+        let (other, _) = await busy(8, posts: 20)
+        cloud.unanswered = "me"
+        await other.loadFeed()
+        #expect(!other.feedFailed)
+        #expect(cloud.asked.allSatisfy { $0.since == nil })
+        let theirs = cloud.postsBy.filter { cloud.cards[$0.key]?.isPrivate == true }.values.flatMap { $0 }
+        #expect(other.posts?.map(\.id) == newest(theirs, limit: 60).map(\.id))
+        // Everything failing is a failure.
+        cloud.refused = Set(cloud.cards.keys)
+        await other.loadFeed(force: true)
+        #expect(other.feedFailed)
+    }
+
+    @Test func yourOwnNewsShowsWithoutLoadingTheFeedAgain() async {
+        let social = await signedIn(following: ["ann": true, "pat": true])
+        await social.loadMine()
+        #expect(social.posts == nil) // the feed hasn't been opened
+        await social.loadFeed()
+        cloud.asked = []
+        cloud.postsBy["me"]?.append(post("new", by: "me", 20))
+        cloud.postsBy["ann"]?.append(post("later", by: "ann", 30))
+        // A review whose rank has moved since it was loaded.
+        let heat = Title(id: 949, title: "Heat")
+        cloud.postsBy["me"]?[0] = Post(id: "m", uid: "me", displayName: "me", event: .review(heat, Review(text: "Yes.", rank: 4)), date: Date(timeIntervalSince1970: 2))
+        await social.loadMine()
+        #expect(social.posts?.map(\.id) == ["new", "a", "m", "p"])
+        #expect(social.posts?[2].event == .review(heat, Review(text: "Yes.", rank: 4)))
+        #expect(cloud.asked.map(\.uids) == [["me"]])
+        cloud.isDown = true
+        await social.loadMine()
+        #expect(social.posts?.count == 4 && !social.feedFailed)
+    }
+
+    @Test func ownNewsPostedWhileTheFeedLoadsStays() async {
+        let social = await signedIn(following: ["ann": true])
+        await social.loadFeed()
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        cloud.gate = gate
+        let load = Task { await social.loadFeed(force: true) }
+        await settle()
+        cloud.gate = nil
+        cloud.postsBy["me"]?.append(post("new", by: "me", 20))
+        await social.loadMine()
+        open.yield()
+        open.finish()
+        await load.value
+        #expect(social.posts?.map(\.id) == ["new", "a", "m"])
+    }
+
+    @Test func followersAreCountedWithoutFetchingThem() async throws {
+        let social = await signedIn(following: [:])
+        cloud.followersOf["ann"] = ["me", "cat"]
+        cloud.followedBy["ann"] = ["cat"]
+        #expect(try await social.followCount(of: "ann", .followers) == 2)
+        #expect(try await social.followCount(of: "ann", .following) == 1)
+        #expect(cloud.listAsks == 0)
+        cloud.refused = ["pat"]
+        #expect(try await social.followCount(of: "pat", .followers) == nil)
+        // When counting doesn't work, the list still says.
+        cloud.cannotCount = true
+        #expect(try await social.followCount(of: "ann", .followers) == 2)
+        #expect(try await social.followCount(of: "pat", .followers) == nil)
+        cloud.isDown = true
+        await #expect(throws: (any Error).self) { try await social.followCount(of: "ann", .followers) }
     }
 
     @Test func aFailedListenerTakesTheOthersWithIt() async {
@@ -362,6 +499,20 @@ struct SocialTests {
         mine.movies = same
         #expect(Social.match(mine, social.rankings!["ann"]!) == 100)
         #expect(Social.match(Library(), social.rankings!["ann"]!) == nil)
+
+        // Everyone's at once, kept only until a list changes.
+        #expect(social.matches(mine) == ["ann": 100])
+        mine.movies = same.reversed()
+        mine.tvShows = [Title(id: 1), Title(id: 2)]
+        #expect(social.matches(mine) == ["ann": Social.match(mine, social.rankings!["ann"]!)!])
+        cloud.lists = ["ann": Rankings(movies: same.reversed()), "pat": Rankings(tvShows: mine.tvShows)]
+        await social.loadFollowing(force: true)
+        #expect(social.matches(mine) == ["ann": 100, "pat": 100])
+        cloud.watching["me"]?(connected(["pat": true]))
+        #expect(social.matches(mine) == ["pat": 100])
+        #expect(social.matches(Library()).isEmpty)
+        social.signOut()
+        #expect(social.matches(mine).isEmpty)
     }
 
     // MARK: Following
@@ -705,6 +856,8 @@ struct SocialTests {
 
         #expect(await social.saveReview(heat, isTV: false, text: "  Still great.\n\n\n\nYes.  ", spoilers: true, rank: 2, isNew: true, isPrivate: false) == nil)
         let mine = try #require(try await social.reviews(of: 949, isTV: false).first)
+        #expect(try await social.myReview(of: 949, isTV: false) == mine)
+        #expect(try await social.myReview(of: 949, isTV: true) == nil)
         #expect(mine.uid == "me")
         #expect(mine.event == .review(heat, Review(text: "Still great.\n\nYes.", spoilers: true, rank: 2)))
         #expect(await social.saveReview(heat, isTV: false, text: "Better.", spoilers: false, rank: 1, isNew: false, isPrivate: true) == nil)
@@ -713,6 +866,8 @@ struct SocialTests {
         #expect(await social.deleteReview(mine) == nil)
         #expect(cloud.sent.suffix(4) == ["review Heat public", "reword Heat followers", "report zed review  on zed_review_m949", "unreview me_review_m949"])
         cloud.isDown = true
+        // Not the same as there being none.
+        await #expect(throws: (any Error).self) { try await social.myReview(of: 949, isTV: false) }
         #expect(await social.saveReview(heat, isTV: false, text: "Hi", spoilers: false, rank: 1, isNew: true, isPrivate: false) != nil)
     }
 
@@ -728,10 +883,30 @@ struct SocialTests {
         #expect(cloud.sent.last == "ranks me_review_m348=2,me_review_m949=1,me_review_t4607=none")
         let rank = { (id: String) -> Int? in if case .review(_, let review) = self.cloud.reviews[id]?.event { review.rank } else { nil } }
         #expect(rank("me_review_m949") == 1 && rank("me_review_m348") == 2 && rank("me_review_t4607") == nil && rank("zed_review_m949") == 9)
-        // Nothing to move, nothing sent.
-        let sent = cloud.sent.count
+        // Nothing to move, nothing sent, and nothing even read.
+        let sent = cloud.sent.count, looks = cloud.rankLooks
         await social.keepReviewRanks(movies: [heat, alien], tv: [])
-        #expect(cloud.sent.count == sent)
+        #expect(cloud.sent.count == sent && cloud.rankLooks == looks)
+        // The next move is found.
+        await social.keepReviewRanks(movies: [alien, heat], tv: [])
+        #expect(cloud.sent.last == "ranks me_review_m348=1,me_review_m949=2")
+    }
+
+    @Test func aReviewWrittenDuringALookAtRanksIsNotMissed() async {
+        let social = await signedIn(following: [:])
+        let heat = Title(id: 949, title: "Heat"), alien = Title(id: 348, title: "Alien")
+        // Written with its rank from just before the lists changed, and too late to be read.
+        cloud.whileLooking = { _ = await social.saveReview(heat, isTV: false, text: "Yes.", spoilers: false, rank: 1, isNew: true, isPrivate: false) }
+        await social.keepReviewRanks(movies: [alien, heat], tv: [])
+        #expect(cloud.sent.last == "review Heat public")
+        await social.keepReviewRanks(movies: [alien, heat], tv: [])
+        #expect(cloud.sent.last == "ranks me_review_m949=2")
+        // One that couldn't be sent is tried again.
+        cloud.isDown = true
+        await social.keepReviewRanks(movies: [heat, alien], tv: [])
+        cloud.isDown = false
+        await social.keepReviewRanks(movies: [heat, alien], tv: [])
+        #expect(cloud.sent.last == "ranks me_review_m949=1")
     }
 
     @Test func keepingADiary() async throws {

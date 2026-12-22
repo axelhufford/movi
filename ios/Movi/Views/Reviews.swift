@@ -118,7 +118,7 @@ struct ReviewEditor: View {
     private func start() async {
         if lookUp, mine == nil {
             // Without knowing, one already there would be refused as a second.
-            do { found = try await social.reviews(of: title.id, isTV: kind == .tv).first { $0.uid == social.uid } }
+            do { found = try await social.myReview(of: title.id, isTV: kind == .tv) }
             catch { return failed = true }
         }
         if case .review(_, let review) = existing?.event {

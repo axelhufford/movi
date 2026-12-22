@@ -32,12 +32,23 @@ struct SocialTests {
     @Test func privatePeopleAreAskedForOneByOne() {
         let uids = (0..<65).map { "u\($0)" }
         let people = Dictionary(uniqueKeysWithValues: uids.map { ($0, Person(uid: $0, displayName: $0, isPrivate: $0 == "u3" || $0 == "u40")) })
-        let plan = FeedPlan(uids, people: people)
-        #expect(plan.closed == ["u3", "u40"])
-        #expect(plan.open.map(\.count) == [30, 30, 3])
-        #expect(plan.open.joined().allSatisfy { $0 != "u3" && $0 != "u40" })
-        #expect(FeedPlan(["x"], people: [:]).open == [["x"]])
-        #expect(FeedPlan([], people: [:]) == FeedPlan([], people: people))
+        #expect(FeedPlan.closed(uids, people: people) == ["u3", "u40"])
+        #expect(FeedPlan.closed(uids, people: [:]).isEmpty)
+        #expect(FeedPlan.open(uids).map(\.count) == [30, 30, 5])
+        #expect(Array(FeedPlan.open(uids).joined()) == uids)
+        #expect(FeedPlan.open([]).isEmpty)
+    }
+
+    @Test func privatePostsMatterAsFarBackAsTheFeedGoes() throws {
+        func post(_ id: String, _ time: Double) -> Post { Post(id: id, uid: "u", displayName: "", event: .joined, date: Date(timeIntervalSince1970: time)) }
+        let posts = [post("a", 10), post("b", 30), post("b", 30), post("c", 20)]
+        // Not full, so anything could still show.
+        #expect(FeedPlan.since(posts, limit: 4) == nil)
+        #expect(FeedPlan.since([], limit: 1) == nil)
+        let since = try #require(FeedPlan.since(posts, limit: 2)).timeIntervalSince1970
+        #expect(since < 20 && since > 19.99)
+        // A post without a date says nothing about when.
+        #expect(FeedPlan.since([Post(id: "x", uid: "u", displayName: "", event: .joined, date: .distantPast)], limit: 1) == nil)
     }
 
     @Test func theNewestComeFirstAndOnce() {
