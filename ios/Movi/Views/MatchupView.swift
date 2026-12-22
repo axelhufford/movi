@@ -103,7 +103,7 @@ struct MatchupView: View {
                 Text([title.year, title.genre].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(theme.muted).multilineTextAlignment(.center)
                 if let score {
-                    Text(score, format: .number.precision(.fractionLength(1))).font(.subheadline.bold()).foregroundStyle(theme.score(score))
+                    Text(formatScore(score)).font(.subheadline.bold()).foregroundStyle(theme.score(score))
                 }
             }
             .padding(10)
