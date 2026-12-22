@@ -825,6 +825,9 @@
         return user.getIdToken();
       },
       hasCard: uid => !!myCard && myCard.uid === uid,
+      onCard: card => social.cardSaved(card),
+      // Another device's changes may have moved the ranks on reviews.
+      onElsewhere: () => social.reviewsChanged(),
       identity: () => ({
         displayName: (myCard && myCard.displayName) || (auth.currentUser && auth.currentUser.displayName) || "Anonymous",
         photoURL: (auth.currentUser && auth.currentUser.photoURL) || null,

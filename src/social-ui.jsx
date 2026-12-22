@@ -49,6 +49,9 @@ export function useSocial(social, user, online) {
     const stop = social.watchConnections(uid, c => { if (on) setConnections(c); }, fail);
     return () => { on = false; stop(); };
   }, [social, uid, attempt]);
+  // A save writes the card along with the lists. Known here at once, it isn't taken for
+  // one that's behind and written again.
+  useEffect(() => (social ? social.onCard(saved => setCard(c => (c && c.uid === saved.uid ? saved : c))) : undefined), [social]);
 
   const retry = useCallback(() => setAttempt(n => n + 1), []);
   useEffect(() => { if (failed && online) retry(); }, [online]);
