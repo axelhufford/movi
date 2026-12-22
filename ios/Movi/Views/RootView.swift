@@ -270,7 +270,14 @@ private struct MainToolbar<Switcher: View>: ViewModifier {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Account", systemImage: accountIcon) { showAccount = true }
                 }
-                ToolbarItem(placement: .principal) { Logo(kind: ranker.kind, size: 25) }
+                ToolbarItem(placement: .principal) {
+                    // My Ranking has two more buttons, which leave little room on the narrowest phones.
+                    ViewThatFits(in: .horizontal) {
+                        Logo(kind: ranker.kind, size: 25)
+                        Logo(kind: ranker.kind, size: 21)
+                        Logo(kind: ranker.kind, size: 18)
+                    }
+                }
             }
             .toolbarBackground(theme.background, for: .navigationBar)
             .sheet(isPresented: $showAccount) { AccountView() }
