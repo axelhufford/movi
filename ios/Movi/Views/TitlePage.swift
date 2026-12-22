@@ -32,7 +32,6 @@ struct TitlePage: View {
     @Environment(Ranker.self) private var ranker
     @Environment(Social.self) private var social
     @Environment(\.titleSource) private var source
-    @Environment(\.dynamicTypeSize) private var textSize
     @State private var info: TitleInfo?
     @State private var failed = false
     @State private var isRemoving = false
@@ -53,8 +52,8 @@ struct TitlePage: View {
                 heading(title)
                 if let index { standing(index, of: ranked.count) }
                 if !isGlance { actions(title, whole: whole, isRanked: index != nil) }
-                if !isGlance, social.state == .ready, let whole { TitleDiary(title: whole, kind: kind, isRanked: index != nil) }
-                if !isGlance, let options = info?.watch[WhereToWatch.region] { WhereToWatch(options: options, theme: theme) }
+                if !isGlance, social.state == .ready || social.state == .needsUsername, let whole { TitleDiary(title: whole, kind: kind) }
+                if !isGlance, let options = info?.watch[WhereToWatch.region] { WhereToWatch(options: options, region: WhereToWatch.region, theme: theme) }
                 description
                 if !isGlance { TitleReviews(title: title, kind: kind, isRanked: index != nil).padding(.top, 8) }
             }
@@ -72,7 +71,7 @@ struct TitlePage: View {
             Button("Remove", role: .destructive) { store.remove(id, from: kind.ranked) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("It leaves your rankings. You can rank it again later.")
+            Text("It leaves your ranking. You can rank it again later.")
         }
         .noticeBar()
         .task(id: ref) { await load() }
@@ -124,32 +123,38 @@ struct TitlePage: View {
     }
 
     private func actions(_ title: Title, whole: Title?, isRanked: Bool) -> some View {
-        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
-        return layout {
-            if isRanked {
-                primary("Share card", "square.and.arrow.up") { ranker.share(title, in: kind) }
-                secondary("Re-rank", "arrow.up.arrow.down") { ranker.start(title, in: kind) }
-            } else {
-                let isWaiting = ranker.isOnWatchlist(id, in: kind)
-                Group {
-                    primary("Rank it", "list.number") { if let whole { ranker.start(whole, in: kind) } }
-                    secondary(isWaiting ? "On watchlist" : "Watchlist", isWaiting ? "bookmark.fill" : "bookmark") {
-                        if let whole { ranker.toggleWatchlist(whole, in: kind) }
-                    }
-                    .accessibilityLabel(isWaiting ? "Remove from watchlist" : "Add to watchlist")
-                }
-                .disabled(whole == nil)
-            }
+        // Side by side when their words fit on one line each.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { choices(title, whole: whole, isRanked: isRanked, isWide: false) }
+            VStack(spacing: 12) { choices(title, whole: whole, isRanked: isRanked, isWide: true) }
         }
         .controlSize(.large)
     }
 
-    private func primary(_ label: String, _ image: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { Label(label, systemImage: image).foregroundStyle(.white).frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+    @ViewBuilder private func choices(_ title: Title, whole: Title?, isRanked: Bool, isWide: Bool) -> some View {
+        if isRanked {
+            primary("Share card", "square.and.arrow.up") { ranker.share(title, in: kind) }
+            secondary("Re-rank", "arrow.up.arrow.down", isWide: true) { ranker.start(title, in: kind) }
+        } else {
+            let isWaiting = ranker.isOnWatchlist(id, in: kind)
+            Group {
+                primary("Rank it", "list.number") { if let whole { ranker.start(whole, in: kind) } }
+                secondary(isWaiting ? "On your watchlist" : "Add to watchlist", isWaiting ? "bookmark.fill" : "bookmark", isWide: isWide) {
+                    if let whole { ranker.toggleWatchlist(whole, in: kind) }
+                }
+                .accessibilityLabel(isWaiting ? "Remove from watchlist" : "Add to watchlist")
+            }
+            .disabled(whole == nil)
+        }
     }
 
-    private func secondary(_ label: String, _ image: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { Label(label, systemImage: image).frame(maxWidth: .infinity) }.buttonStyle(.bordered)
+    private func primary(_ label: String, _ image: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { Label(label, systemImage: image).foregroundStyle(.white).fixedSize().frame(maxWidth: .infinity) }.prominent(theme)
+    }
+
+    /// Only as wide as its words unless `isWide`, leaving the rest to the first button.
+    private func secondary(_ label: String, _ image: String, isWide: Bool, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { Label(label, systemImage: image).fixedSize().frame(maxWidth: isWide ? .infinity : nil) }.buttonStyle(.bordered)
     }
 
     @ViewBuilder private var description: some View {
@@ -163,8 +168,8 @@ struct TitlePage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         } else if failed {
             VStack(spacing: 10) {
-                Label("Couldn't load the description", systemImage: "wifi.slash").foregroundStyle(theme.muted)
-                Button("Try Again") { Task { await load() } }.buttonStyle(.bordered)
+                Text("Couldn’t load the description. Check your connection and try again.").foregroundStyle(theme.muted).multilineTextAlignment(.center)
+                Button("Try again") { Task { await load() } }.buttonStyle(.bordered)
             }
             .font(.subheadline)
         } else if case .tmdb = id {
@@ -189,7 +194,7 @@ struct TitlePage: View {
             }
             if isRanked {
                 Menu("More", systemImage: "ellipsis") {
-                    Button("Remove from Ranking", systemImage: "trash", role: .destructive) { isRemoving = true }
+                    Button("Remove from ranking", systemImage: "trash", role: .destructive) { isRemoving = true }
                 }
             }
         }
