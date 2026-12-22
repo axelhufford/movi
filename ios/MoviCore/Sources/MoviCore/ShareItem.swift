@@ -30,12 +30,12 @@ public struct ShareItem: Hashable, Identifiable, Sendable {
         return "\(Self.first(name).map { "\($0)’s" } ?? "My") \(isTV ? "TV" : "movie") ranking · \(total) ranked"
     }
 
-    /// The website's caption, word for word.
+    /// The website's caption, word for word (src/core/share.mjs, shared/fixtures/share.json).
     public func caption(name: String?, link: URL) -> String {
         let link = link.absoluteString
         let year = title.year.isEmpty ? "" : " (\(title.year))"
         let body = "\(title.title)\(year) just landed at #\(rank) of \(total) in \(Self.first(name).map { "\($0)’s" } ?? "my") "
-            + "\(isTV ? "TV show" : "movie") ranking: \(formatScore(score))/10.\n\nRank yours: \(link)"
+            + "\(isTV ? "show" : "movie") ranking: \(formatScore(score))/10.\n\nRank yours: \(link)"
         let tags = isTV ? "#movirank #tvshows #ranking" : "#movirank #letterboxd #filmtwitter"
         // X counts every link as 23 characters, and allows 280.
         let billed = body.utf16.count - link.utf16.count + 23 + tags.utf16.count + 2

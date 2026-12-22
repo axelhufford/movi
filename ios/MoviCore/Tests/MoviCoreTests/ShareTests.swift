@@ -17,14 +17,15 @@ struct ShareTests {
         #expect(only.score == 10 && only.above == nil && only.below == nil)
     }
 
-    // Checked against the website's buildShareCaption.
-    @Test func captionsAreTheWebsites() {
-        let item = ShareItem(2, in: list, isTV: false)!
-        #expect(item.caption(name: "Ann Lee", link: home) == "T2 (2002) just landed at #2 of 5 in Ann’s movie ranking: 7.5/10.\n\nRank yours: https://movirank.com\n\n#movirank #letterboxd #filmtwitter")
-        #expect(item.caption(name: nil, link: home).contains("in my movie ranking"))
-        #expect(item.caption(name: "  ", link: home).contains("in my movie ranking"))
-        let show = ShareItem("custom_1", in: [Title(id: "custom_1", title: "Home")], isTV: true)!
-        #expect(show.caption(name: nil, link: home) == "Home just landed at #1 of 1 in my TV show ranking: 10.0/10.\n\nRank yours: https://movirank.com\n\n#movirank #tvshows #ranking")
+    @Test func captionsAreTheWebsites() throws {
+        struct Case: Decodable { let title: Title, rank, total: Int, isTV: Bool, name: String?, link: URL, caption: String }
+        let cases = try fixture("share", as: [Case].self)
+        #expect(cases.count >= 6)
+        for c in cases {
+            var ranked = (1...c.total).map { Title(id: .tmdb(-$0)) }
+            ranked[c.rank - 1] = c.title
+            #expect(ShareItem(c.title.id, in: ranked, isTV: c.isTV)?.caption(name: c.name, link: c.link) == c.caption)
+        }
     }
 
     @Test func tagsGoWhenXWouldCutThemOff() {
