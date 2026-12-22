@@ -360,7 +360,7 @@ export function AccountModal({ ctx, user, card, isPrivate, canTogglePrivate, onT
         {!methods.includes("apple.com") && <button onClick={() => add("apple")}>Add Sign in with Apple</button>}
         {!methods.includes("google.com") && <button onClick={() => add("google")}>Add Google sign-in</button>}
         <button onClick={() => setView("blocked")}>Blocked people{ctx.connections.blocked.size ? ` (${ctx.connections.blocked.size})` : ""}</button>
-        <button onClick={onBackups}>Backups</button>
+        <button onClick={onBackups}>Restore an earlier version</button>
         <button className="social-danger" onClick={onDelete}>Delete account</button>
       </div>
     </Modal>
