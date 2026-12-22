@@ -813,6 +813,15 @@ struct SocialTests {
         #expect(mine().isEmpty)
     }
 
+    @Test func waitingHasALimit() async {
+        let start = ContinuousClock.now
+        await waitAtMost(.milliseconds(100)) { try? await Task.sleep(for: .seconds(20)) }
+        #expect(ContinuousClock.now - start < .seconds(10))
+        var isDone = false
+        await waitAtMost(.seconds(20)) { isDone = true }
+        #expect(isDone && ContinuousClock.now - start < .seconds(15))
+    }
+
     @Test func awardsComeFromTheWebsitesCode() async {
         func lists(_ from: Int, _ count: Int, _ genre: String) -> Rankings {
             Rankings(movies: (from..<from + count).map { Title(id: .tmdb($0), title: "T\($0)", year: "1994", genre: genre, rating: 7) })
