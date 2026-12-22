@@ -14,7 +14,8 @@
     import { createEraser, rankingsCopy } from "./account.mjs";
     import { deleteAccount, finishDeletion } from "./core/deletion.mjs";
     import { accountProof, joinExisting } from "./core/joining.mjs";
-    import { AddAppleModal, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, DiaryList, FeedTab, InviteModal, ProfileHeader, TitleDiary, TitleReviews, UsernameModal, profileLink, useSocial } from "./social-ui.jsx";
+    import { joinPutAway } from "./tabs.mjs";
+    import { AddAppleModal, Avatar, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, DiaryList, FeedTab, InviteModal, ProfileHeader, TitleDiary, TitleReviews, UsernameModal, mayLeaveReview, profileLink, useActivity, useSocial } from "./social-ui.jsx";
 
     const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -840,69 +841,42 @@
       if (edits.top10.tvShows) event({ type: "top10", isTV: true });
     }
 
-    // Resolves to null only when the profile really doesn't exist; a failed
-    // read throws. The signed-in sync depends on telling those apart.
-    async function fetchProfile(uid) {
-      if (!db) return null;
-      const doc = await db.collection("profiles").doc(uid).get();
-      return doc.exists ? doc.data() : null;
-    }
-
-    async function loadProfile(uid) {
-      try {
-        return await fetchProfile(uid);
-      } catch (e) {
-        console.error("Failed to load profile:", e);
-        return null;
-      }
-    }
-
+    // These throw when they fail, for whoever asked to say so.
     async function adminSaveProfile(uid, movies, tvShows, before) {
-      if (!db) return;
-      try {
-        const toSave = m => ({ id: m.id, title: m.title, year: m.year, genre: m.genre, poster: m.poster, rating: m.rating || null });
-        // Say which titles were taken off, or the owner's devices will take
-        // them for lost and put them back.
-        const gone = (was, now) => {
-          const kept = new Set(now.map(m => m.id));
-          return (was || []).filter(m => !kept.has(m.id)).map(m => String(m.id));
-        };
-        const { increment, arrayUnion, serverTimestamp } = firebase.firestore.FieldValue;
-        const fields = {
-          movies: movies.map(toSave),
-          movieCount: movies.length,
-          tvShows: tvShows.map(toSave),
-          tvShowCount: tvShows.length,
-          rev: increment(1),
-          updatedAt: serverTimestamp(),
-        };
-        const goneMovies = gone(before.movies, movies), goneShows = gone(before.tvShows, tvShows);
-        if (goneMovies.length) fields["removed.movies"] = arrayUnion(...goneMovies);
-        if (goneShows.length) fields["removed.tvShows"] = arrayUnion(...goneShows);
-        await db.collection("profiles").doc(uid).update(fields);
-      } catch (e) {
-        console.error("Failed to admin save profile:", e);
-      }
+      const toSave = m => ({ id: m.id, title: m.title, year: m.year, genre: m.genre, poster: m.poster, rating: m.rating || null });
+      // Say which titles were taken off, or the owner's devices will take
+      // them for lost and put them back.
+      const gone = (was, now) => {
+        const kept = new Set(now.map(m => m.id));
+        return (was || []).filter(m => !kept.has(m.id)).map(m => String(m.id));
+      };
+      const { increment, arrayUnion, serverTimestamp } = firebase.firestore.FieldValue;
+      const fields = {
+        movies: movies.map(toSave),
+        movieCount: movies.length,
+        tvShows: tvShows.map(toSave),
+        tvShowCount: tvShows.length,
+        rev: increment(1),
+        updatedAt: serverTimestamp(),
+      };
+      const goneMovies = gone(before.movies, movies), goneShows = gone(before.tvShows, tvShows);
+      if (goneMovies.length) fields["removed.movies"] = arrayUnion(...goneMovies);
+      if (goneShows.length) fields["removed.tvShows"] = arrayUnion(...goneShows);
+      const ref = db.collection("profiles").doc(uid);
+      await db.runTransaction(async tx => {
+        const now = await tx.get(ref);
+        // Saving over lists that changed since would lose what was added to them.
+        if (!now.exists || (now.data().rev || 0) !== (before.rev || 0)) throw Object.assign(new Error("changed"), { code: "changed" });
+        tx.update(ref, fields);
+      });
     }
 
-    async function deleteProfile(uid) {
-      if (!db) return;
-      try {
-        await db.collection("profiles").doc(uid).delete();
-      } catch (e) {
-        console.error("Failed to delete profile:", e);
-      }
-    }
+    const deleteProfile = uid => db.runTransaction(async tx => { tx.delete(db.collection("profiles").doc(uid)); });
 
     // Admin only: the rules let nobody else list every profile.
     async function loadAllProfiles() {
-      try {
-        const snap = await db.collection("profiles").orderBy("updatedAt", "desc").limit(200).get();
-        return snap.docs.map(d => ({ uid: d.id, ...d.data() }));
-      } catch (e) {
-        console.error("Failed to load profiles:", e);
-        return [];
-      }
+      const snap = await db.collection("profiles").orderBy("updatedAt", "desc").limit(200).get({ source: "server" });
+      return snap.docs.map(d => ({ uid: d.id, ...d.data() }));
     }
 
     // ─── Recommendations ────────────────────────────────────────
@@ -1645,7 +1619,7 @@
     }
 
     // ─── Ranked List (with optional read-only mode) ─────────────
-    function RankedList({ list, onRemove, onClear, onShare, onShareCard, onMove, readOnly, user, onAddMovie, onBookmark, rankedIds, watchlistIds, itemLabel, onMovieClick, isPrivate, onTogglePrivate, onImport, onUndoImport }) {
+    function RankedList({ list, onRemove, onClear, onShare, onShareCard, onMove, readOnly, user, onAddMovie, onBookmark, rankedIds, watchlistIds, itemLabel, onMovieClick, isPrivate, canTogglePrivate, onTogglePrivate, onImport, onUndoImport }) {
       const [confirmClear, setConfirmClear] = useState(false);
       const [confirmUndo, setConfirmUndo] = useState(false);
       const [genreFilter, setGenreFilter] = useState(null);
@@ -1831,7 +1805,9 @@
             {!readOnly && (
               <div className="ranked-header-btns">
                 {user && onTogglePrivate && (
-                  <button className={`private-toggle ${isPrivate ? "active" : ""}`} onClick={onTogglePrivate}>
+                  <button className={`private-toggle ${isPrivate ? "active" : ""}`} disabled={!canTogglePrivate} onClick={onTogglePrivate}
+                    aria-label={isPrivate ? "Private account. Make it public" : "Public account. Make it private"}
+                    title={isPrivate ? "Private account" : "Public account"}>
                     {isPrivate ? "\uD83D\uDD12" : "\uD83D\uDD13"}
                   </button>
                 )}
@@ -2103,62 +2079,52 @@
       return months + "mo ago";
     }
 
-    function TrophyShelf({ title, trophies, onViewProfile }) {
+    function TrophyShelf({ title, trophies, uid, onViewProfile }) {
       const [selected, setSelected] = useState(null);
       if (!trophies || trophies.length === 0) return null;
-
-      function renderAvatar(p) {
-        if (!p) return null;
-        return p.photoURL
-          ? React.createElement("img", { src: p.photoURL, className: "trophy-avatar", referrerPolicy: "no-referrer" })
-          : React.createElement("div", { className: "trophy-avatar-ph" }, (p.displayName || "?")[0]);
-      }
-
-      return React.createElement("div", null,
-        React.createElement("div", { className: "trophy-section-title" }, "\uD83C\uDFC6 " + title),
-        selected !== null && trophies[selected] ? React.createElement("div", { className: "trophy-explainer" },
-          React.createElement("button", { className: "trophy-explainer-close", onClick: function() { setSelected(null); } }, "\u00d7"),
-          React.createElement("strong", null, trophies[selected].emoji + " " + trophies[selected].name),
-          " \u2014 ",
-          TROPHY_DESCRIPTIONS[trophies[selected].name] || ""
-        ) : null,
-        React.createElement("div", { className: "trophy-shelf" },
-          trophies.map(function(t, idx) {
-            return React.createElement("div", {
-              key: idx,
-              className: "trophy-card" + (selected === idx ? " trophy-card-selected" : ""),
-              onClick: function(e) {
-                e.stopPropagation();
-                if (selected === idx) {
-                  onViewProfile(t.winner.uid);
-                } else {
-                  setSelected(idx);
-                }
-              }
-            },
-              React.createElement("div", { className: "trophy-emoji" }, t.emoji),
-              React.createElement("div", { className: "trophy-name" }, t.name),
-              React.createElement("div", { className: "trophy-winner-row" },
-                renderAvatar(t.winner),
-                t.winner2 ? renderAvatar(t.winner2) : null,
-                React.createElement("div", { className: "trophy-winner-name" },
-                  t.winner2
-                    ? (t.winner.displayName || "?").split(" ")[0] + " & " + (t.winner2.displayName || "?").split(" ")[0]
-                    : t.winner.displayName || "Anonymous"
-                )
-              ),
-              React.createElement("div", { className: "trophy-detail" }, t.detail)
-            );
-          })
-        )
+      const open = selected === null ? null : trophies[selected];
+      const winners = t => [t.winner, t.winner2].filter(Boolean);
+      return (
+        <div>
+          <div className="trophy-section-title">🏆 {title}</div>
+          {open && (
+            <div className="trophy-explainer" role="status">
+              <button className="trophy-explainer-close" aria-label="Close" onClick={() => setSelected(null)}>&times;</button>
+              <strong>{open.emoji} {open.name}</strong>: {TROPHY_DESCRIPTIONS[open.name] || ""}. {open.detail}.
+              <div className="trophy-explainer-people">
+                {winners(open).filter(p => p.uid !== uid).map(p => (
+                  <button key={p.uid} onClick={() => onViewProfile(p.uid)}>See {p.displayName || "their profile"}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="trophy-shelf">
+            {trophies.map((t, i) => (
+              <button key={t.name} className={"trophy-card" + (selected === i ? " trophy-card-selected" : "")} aria-expanded={selected === i}
+                onClick={() => setSelected(selected === i ? null : i)}>
+                <span className="trophy-emoji" aria-hidden="true">{t.emoji}</span>
+                <span className="trophy-name">{t.name}</span>
+                <span className="trophy-winner-row">
+                  {winners(t).map(p => <Avatar key={p.uid} person={p} size={null} className="trophy-avatar" letterClass="trophy-avatar-ph" />)}
+                  <span className="trophy-winner-name">
+                    {t.winner2 ? winners(t).map(p => (p.displayName || "Someone").split(" ")[0]).join(" & ") : t.winner.displayName || "Someone"}
+                  </span>
+                </span>
+                <span className="trophy-detail">{t.detail}</span>
+              </button>
+            ))}
+          </div>
+        </div>
       );
     }
 
     // ─── Profile View (viewing someone else's rankings) ─────────
-    function ProfileView({ uid, onBack, onAddMovie, onBookmark, rankedIds, tvRankedIds, watchlistIds, tvWatchlistIds, defaultTab, isAdmin, onTabChange, onMovieClick, ctx, myMovies, myTv, onToast }) {
+    function ProfileView({ uid, onBack, onAddMovie, onBookmark, rankedIds, tvRankedIds, watchlistIds, tvWatchlistIds, defaultTab, isAdmin, onTabChange, onMovieClick, ctx, myMovies, myTv, onToast, onReady }) {
       const [profile, setProfile] = useState(null);
       const [card, setCard] = useState(null);
       const [loading, setLoading] = useState(true);
+      const [failed, setFailed] = useState(false);
+      const [attempt, setAttempt] = useState(0);
       const [profileTab, setProfileTab] = useState(defaultTab || "movies");
       const [editedMovies, setEditedMovies] = useState(null);
       const [editedTv, setEditedTv] = useState(null);
@@ -2169,40 +2135,66 @@
       const connected = ctx.connections.following.has(uid);
       useEffect(() => {
         let on = true;
+        setFailed(false);
         Promise.all([
-          social.visibleProfiles([uid]).then(list => list[0] || null),
-          social.getCards([uid], { fresh: true }).then(m => m.get(uid) || null).catch(() => null),
+          // An admin's changes are saved from these, so they get the titles as stored.
+          social.visibleProfiles([uid], { raw: isAdmin }).then(list => list[0] && { ...list[0], raw: isAdmin }),
+          social.getCards([uid], { fresh: true }).then(m => m.get(uid) || null),
         ]).then(([p, c]) => {
           if (!on) return;
-          setProfile(p);
+          setProfile(p || null);
           setCard(c);
           setEditedMovies(p ? p.movies || [] : null);
           setEditedTv(p ? p.tvShows || [] : null);
           setLoading(false);
+        }, e => {
+          console.error("Profile couldn't load:", e);
+          if (on) { setFailed(true); setLoading(false); }
         });
         return () => { on = false; };
-      }, [uid, connected]);
+      }, [uid, connected, ctx.uid, isAdmin, attempt]);
+      useEffect(() => { if (!loading) onReady(card); }, [loading, card]);
+
+      const name = (card && card.displayName) || (profile && profile.displayName) || null;
+      useEffect(() => {
+        if (!name) return;
+        const previous = document.title;
+        document.title = name + (card && card.username ? ` (@${card.username})` : "") + " · Movirank";
+        return () => { document.title = previous; };
+      }, [name, card && card.username]);
 
       if (loading) {
         return (
           <div style={{ textAlign: "center", padding: 60 }}>
             <div className="spinner"></div>
-            <p style={{ color: "var(--text-muted)", marginTop: 12 }}>Loading rankings...</p>
+            <p style={{ color: "var(--text-muted)", marginTop: 12 }}>Loading rankings…</p>
           </div>
         );
       }
 
-      if (!profile && card) {
+      if (failed) {
+        return (
+          <div style={{ textAlign: "center", padding: 60 }} role="status">
+            <p style={{ color: "var(--text-muted)" }}>Couldn’t load this profile. Check your connection and try again.</p>
+            <button className="profile-back" onClick={() => { setLoading(true); setAttempt(n => n + 1); }}>Try again</button>{" "}
+            <button className="profile-back" onClick={onBack}>&#x2190; Back</button>
+          </div>
+        );
+      }
+
+      const blocked = ctx.connections.blocked.has(uid);
+      const heading = <>
+        <Avatar person={{ displayName: name, photoURL: card ? card.photoURL : profile && profile.photoURL }} size={null} className="profile-avatar" letterClass="profile-avatar-ph" />
+        <h1 className="profile-name">{name || "Someone"}</h1>
+      </>;
+      if (card && (!profile || blocked)) {
         return (
           <div className="profile-banner">
-            {card.photoURL
-              ? <img src={card.photoURL} alt="" className="profile-avatar" referrerPolicy="no-referrer" />
-              : <div className="profile-avatar-ph">{card.displayName[0]}</div>}
-            <div className="profile-name">{card.displayName}</div>
+            {heading}
             <ProfileHeader person={card} ctx={ctx} onToast={onToast} />
-            <p className="profile-locked">{card.isPrivate
-              ? (ctx.connections.requested.has(uid) ? "Your request is waiting for approval." : "\uD83D\uDD12 This account is private. Follow to see their rankings.")
-              : "These rankings aren't available."}</p>
+            <p className="profile-locked">{blocked ? "You blocked this person."
+              : !card.isPrivate ? "These rankings aren’t available."
+              : <>🔒 This account is private. {ctx.connections.requested.has(uid) ? "Your request is waiting for approval." : "Only followers they approve can see their rankings."}</>}</p>
             <button className="profile-back" onClick={onBack}>&#x2190; Back</button>
           </div>
         );
@@ -2212,16 +2204,21 @@
         return (
           <div style={{ textAlign: "center", padding: 60 }}>
             <p style={{ color: "var(--text-muted)" }}>Profile not found.</p>
-            <button className="profile-back" onClick={onBack}>Go Back</button>
+            <button className="profile-back" onClick={onBack}>&#x2190; Back</button>
           </div>
         );
       }
 
-      const movieList = isAdmin && editedMovies ? editedMovies : (profile.movies || []);
-      const tvList = isAdmin && editedTv ? editedTv : (profile.tvShows || []);
+      const editable = isAdmin && !!profile.raw;
+      const movieList = editable && editedMovies ? editedMovies : (profile.movies || []);
+      const tvList = editable && editedTv ? editedTv : (profile.tvShows || []);
       const activeList = profileTab === "movies" ? movieList : tvList;
       const activeIds = profileTab === "movies" ? rankedIds : tvRankedIds;
       const activeWlIds = profileTab === "movies" ? watchlistIds : tvWatchlistIds;
+      const counts = [
+        movieList.length > 0 && `${movieList.length} ${movieList.length === 1 ? "movie" : "movies"}`,
+        tvList.length > 0 && `${tvList.length} ${tvList.length === 1 ? "show" : "shows"}`,
+      ].filter(Boolean);
 
       function handleAdminRemove(id) {
         if (profileTab === "movies") {
@@ -2254,18 +2251,17 @@
 
       async function handleAdminSave() {
         setSaving(true);
-        await adminSaveProfile(uid, editedMovies || [], editedTv || [], profile);
-        setSaving(false);
-        // Reload profile
-        const p = await loadProfile(uid);
-        if (p) {
-          setProfile(p);
-          setEditedMovies(p.movies || []);
-          setEditedTv(p.tvShows || []);
+        try {
+          await adminSaveProfile(uid, editedMovies || [], editedTv || [], profile);
+          setAttempt(n => n + 1);
+        } catch (e) {
+          console.error("Admin save failed:", e);
+          onToast(e.code === "changed" ? "Their lists have changed since. Reload the page and try again." : "Couldn’t save. Check your connection and try again.", 5000);
         }
+        setSaving(false);
       }
 
-      const hasChanges = isAdmin && (
+      const hasChanges = editable && (
         JSON.stringify(editedMovies) !== JSON.stringify(profile.movies || []) ||
         JSON.stringify(editedTv) !== JSON.stringify(profile.tvShows || [])
       );
@@ -2273,39 +2269,28 @@
       return (
         <div>
           <div className="profile-banner">
-            {profile.photoURL
-              ? <img src={profile.photoURL} alt="" className="profile-avatar" referrerPolicy="no-referrer" />
-              : <div className="profile-avatar-ph">{(profile.displayName || "?")[0]}</div>
-            }
-            <div className="profile-name">{(card && card.displayName) || profile.displayName || "Anonymous"}</div>
+            {heading}
             {card && <ProfileHeader person={card} ctx={ctx} onToast={onToast}
               score={ctx.uid && ctx.uid !== uid ? computeCompatibility(myMovies, myTv, movieList, tvList) : null} />}
             {isAdmin && <div style={{color:"var(--gold)",fontSize:"0.75rem",fontWeight:600,marginBottom:4}}>ADMIN MODE{profile.isPrivate ? " \uD83D\uDD12 Private" : ""}</div>}
-            <div className="profile-count">
-              {movieList.length > 0 && `${movieList.length} movies`}
-              {movieList.length > 0 && tvList.length > 0 && " · "}
-              {tvList.length > 0 && `${tvList.length} shows`}
-              {" ranked"}
-            </div>
-            <div className="profile-subtabs">
-              <button className={`profile-subtab ${profileTab === "movies" ? "active" : ""}`}
-                onClick={() => { setProfileTab("movies"); onTabChange && onTabChange("movies"); }}>Movies ({movieList.length})</button>
-              <button className={`profile-subtab ${profileTab === "tv" ? "active" : ""}`}
-                onClick={() => { setProfileTab("tv"); onTabChange && onTabChange("tv"); }}>TV Shows ({tvList.length})</button>
-              <button className={`profile-subtab ${profileTab === "diary" ? "active" : ""}`}
-                onClick={() => setProfileTab("diary")}>Diary</button>
+            {counts.length > 0 && <div className="profile-count">{counts.join(" · ")} ranked</div>}
+            <div className="profile-subtabs" role="tablist">
+              {[["movies", `Movies (${movieList.length})`], ["tv", `TV Shows (${tvList.length})`], ["diary", "Diary"]].map(([id, label]) => (
+                <button key={id} role="tab" aria-selected={profileTab === id} className={`profile-subtab ${profileTab === id ? "active" : ""}`}
+                  onClick={() => { setProfileTab(id); if (id !== "diary") onTabChange(id); }}>{label}</button>
+              ))}
             </div>
             {hasChanges && (
               <button className="profile-back" onClick={handleAdminSave}
                 style={{background:"#2e7d32",marginRight:8}} disabled={saving}>
-                {saving ? "Saving..." : "Save Changes"}
+                {saving ? "Saving…" : "Save changes"}
               </button>
             )}
             <button className="profile-back" onClick={onBack}>&#x2190; Back</button>
           </div>
           {profileTab === "diary" ? (
-            <DiaryList ctx={ctx} uid={uid} onMovieClick={(movie, tv) => { onTabChange && onTabChange(tv ? "tv" : "movies"); onMovieClick(movie); }} />
-          ) : isAdmin ? (
+            <DiaryList ctx={ctx} uid={uid} onMovieClick={(movie, tv) => { onTabChange(tv ? "tv" : "movies"); onMovieClick(movie); }} />
+          ) : editable ? (
             <RankedList list={activeList} readOnly={false}
               onRemove={handleAdminRemove} onMove={handleAdminMove}
               onClear={() => profileTab === "movies" ? setEditedMovies([]) : setEditedTv([])}
@@ -2349,48 +2334,44 @@
         );
       }
 
+      const field = (label, value, set, props) => (
+        <input className="auth-input" placeholder={label} aria-label={label} value={value} onChange={e => set(e.target.value)} {...props} />
+      );
       if (!user && authMode === "signin") {
         return (
-          <div className="auth-form">
-            <button className="auth-back" onClick={() => setAuthMode(null)}>&larr; Back</button>
-            <h3>Sign In</h3>
-            {authError && <div className="auth-error">{authError}</div>}
-            <input className="auth-input" type="email" placeholder="Email" value={authEmail}
-              onChange={e => setAuthEmail(e.target.value)} />
-            <input className="auth-input" type="password" placeholder="Password" value={authPassword}
-              onChange={e => setAuthPassword(e.target.value)}
-              onKeyDown={e => e.key === "Enter" && onEmailSignIn()} />
-            <button className="auth-form-submit" onClick={onEmailSignIn}>Sign In</button>
+          <form className="auth-form" onSubmit={e => { e.preventDefault(); onEmailSignIn(); }}>
+            <button type="button" className="auth-back" onClick={() => setAuthMode(null)}>&larr; Back</button>
+            <h3>Sign in</h3>
+            {authError && <div className="auth-error" role="alert">{authError}</div>}
+            {field("Email", authEmail, setAuthEmail, { type: "email", name: "email", autoComplete: "username" })}
+            {field("Password", authPassword, setAuthPassword, { type: "password", name: "password", autoComplete: "current-password" })}
+            <button type="submit" className="auth-form-submit">Sign in</button>
             <div className="auth-form-footer">
-              <button className="auth-link" onClick={onForgotPassword}>Forgot password?</button>
+              <button type="button" className="auth-link" onClick={onForgotPassword}>Forgot password?</button>
             </div>
             <div className="auth-form-footer">
-              Don't have an account?{" "}
-              <button className="auth-link" onClick={() => setAuthMode("signup")}>Sign up</button>
+              Don’t have an account?{" "}
+              <button type="button" className="auth-link" onClick={() => setAuthMode("signup")}>Create account</button>
             </div>
-          </div>
+          </form>
         );
       }
 
       if (!user && authMode === "signup") {
         return (
-          <div className="auth-form">
-            <button className="auth-back" onClick={() => setAuthMode(null)}>&larr; Back</button>
-            <h3>Create Account</h3>
-            {authError && <div className="auth-error">{authError}</div>}
-            <input className="auth-input" type="text" placeholder="Display Name" value={authDisplayName}
-              onChange={e => setAuthDisplayName(e.target.value)} />
-            <input className="auth-input" type="email" placeholder="Email" value={authEmail}
-              onChange={e => setAuthEmail(e.target.value)} />
-            <input className="auth-input" type="password" placeholder="Password (min. 6 characters)" value={authPassword}
-              onChange={e => setAuthPassword(e.target.value)}
-              onKeyDown={e => e.key === "Enter" && onEmailSignUp()} />
-            <button className="auth-form-submit" onClick={onEmailSignUp}>Create Account</button>
+          <form className="auth-form" onSubmit={e => { e.preventDefault(); onEmailSignUp(); }}>
+            <button type="button" className="auth-back" onClick={() => setAuthMode(null)}>&larr; Back</button>
+            <h3>Create account</h3>
+            {authError && <div className="auth-error" role="alert">{authError}</div>}
+            {field("Name", authDisplayName, setAuthDisplayName, { type: "text", name: "name", autoComplete: "name", maxLength: 50 })}
+            {field("Email", authEmail, setAuthEmail, { type: "email", name: "email", autoComplete: "username" })}
+            {field("Password (at least 6 characters)", authPassword, setAuthPassword, { type: "password", name: "password", autoComplete: "new-password" })}
+            <button type="submit" className="auth-form-submit">Create account</button>
             <div className="auth-form-footer">
               Already have an account?{" "}
-              <button className="auth-link" onClick={() => setAuthMode("signin")}>Sign in</button>
+              <button type="button" className="auth-link" onClick={() => setAuthMode("signin")}>Sign in</button>
             </div>
-          </div>
+          </form>
         );
       }
 
@@ -2404,12 +2385,14 @@
             <AppleButton onClick={onAppleSignIn} />
             <div className="auth-divider">or</div>
             <button className="auth-btn auth-btn-email" onClick={() => setAuthMode("signin")}>
-              Sign in with Email
+              Sign in with email
             </button>
           </div>
         );
       }
 
+      // Someone who gave no name. Apple's stand-in addresses mean nothing to anyone.
+      const shownAs = user.displayName || (user.email && !user.email.endsWith("@privaterelay.appleid.com") ? user.email : "Signed in with Apple");
       return (
         <div className="auth-bar">
           <div className="auth-sync">
@@ -2417,14 +2400,11 @@
             {{ synced: "Synced", saving: "Saving\u2026", loading: "Syncing\u2026", blocked: "Sync off" }[syncStatus] || "Waiting to sync"}
           </div>
           <div className="auth-user">
-            {user.photoURL
-              ? <img src={user.photoURL} alt="" className="auth-avatar" referrerPolicy="no-referrer" />
-              : <div className="auth-avatar-placeholder">{(user.displayName || "?")[0]}</div>
-            }
-            <span className="auth-name">{card ? card.displayName : user.displayName}{card && <small className="person-username"> @{card.username}</small>}</span>
+            <Avatar person={{ displayName: card ? card.displayName : shownAs, photoURL: user.photoURL }} size={null} className="auth-avatar" letterClass="auth-avatar-placeholder" />
+            <span className="auth-name">{card ? card.displayName : shownAs}{card && <small className="person-username"> @{card.username}</small>}</span>
           </div>
           <button className="auth-btn auth-btn-signout" onClick={card ? onAccount : onRestore}>{card ? "Account" : "Backups"}</button>
-          <button className="auth-btn auth-btn-signout" onClick={onSignOut}>Sign Out</button>
+          <button className="auth-btn auth-btn-signout" onClick={onSignOut}>Sign out</button>
         </div>
       );
     }
@@ -2968,7 +2948,7 @@
               </div>
             </div>
           </article>
-          {ctx && <TitleDiary ctx={ctx} movie={movie} isTV={isTV} isRanked={isRanked} />}
+          {ctx && <TitleDiary ctx={ctx} movie={movie} isTV={isTV} />}
           {ctx && <TitleReviews ctx={ctx} movie={movie} isTV={isTV} myRank={isRanked ? rankIndex + 1 : null} timeAgo={timeAgo} />}
         </main>
       );
@@ -3070,7 +3050,7 @@
             )}
             {ctx && (
               <div className="movie-detail-reviews">
-                <TitleDiary key={"d" + (isTV ? "t" : "m") + movie.id} ctx={ctx} movie={movie} isTV={isTV} isRanked={isRanked} />
+                <TitleDiary key={"d" + (isTV ? "t" : "m") + movie.id} ctx={ctx} movie={movie} isTV={isTV} />
                 <TitleReviews key={(isTV ? "t" : "m") + movie.id} ctx={ctx} movie={movie} isTV={isTV} myRank={isRanked ? rankIndex + 1 : null}
                   startWriting={writeReview} timeAgo={timeAgo} />
               </div>
@@ -3098,6 +3078,8 @@
         </button>
       );
     }
+
+    const SIGNED_IN = "Signed in. Your rankings will be saved to your account.";
 
     // ─── App ────────────────────────────────────────────────────
     function App() {
@@ -3148,10 +3130,15 @@
       const [authError, setAuthError] = useState("");
       const [tab, setTab] = useState("rank"); // "rank", "community"
       const [viewingUid, setViewingUid] = useState(null);
+      // While finding whose /u/<username> an address is: { name, failed }.
+      const [finding, setFinding] = useState(null);
+      // Why someone was sent to sign in: { text }.
+      const [askedToSignIn, setAskedToSignIn] = useState(null);
       const [showAccount, setShowAccount] = useState(false);
       const [showInvite, setShowInvite] = useState(false);
       const [pickUsername, setPickUsername] = useState(null); // null, or why
-      const account = useSocial(social, user);
+      const [syncStatus, setSyncStatus] = useState("synced");
+      const account = useSocial(social, user, syncStatus === "synced");
       myCard = account.card || null;
       const { connections } = account;
       // What this device had seen of new followers, as of this visit.
@@ -3159,7 +3146,6 @@
       const [seenAt, setSeenAt] = useState(Infinity);
       const [countedAt, setCountedAt] = useState(0);
       const [statsOpen, setStatsOpen] = useState(false);
-      const [syncStatus, setSyncStatus] = useState("synced");
       const syncHandlers = useRef({});
       // Local lists and the cloud profile, kept in step (src/core/sync.mjs).
       const [sync] = useState(() => db && createSync({
@@ -3190,7 +3176,7 @@
         return list.filter(m => !keep.has(m.id)).map(m => m.id);
       };
 
-      const tellFailed = e => { console.error(e); showToast("That didn't work. Check your connection and try again."); };
+      const tellFailed = e => { console.error(e); showToast("That didn’t work. Check your connection and try again."); };
       const act = {
         follow: p => social.follow(user.uid, p.uid).then(s => showToast(s === "active" ? `Following ${p.displayName}` : `Asked to follow ${p.displayName}`), tellFailed),
         unfollow: p => social.unfollow(user.uid, p.uid).catch(tellFailed),
@@ -3201,13 +3187,14 @@
       };
       const needUsername = () => {
         if (account.card) return false;
-        if (account.card === null) setPickUsername("Pick a username so people know who's following them.");
+        if (account.card === null) setPickUsername("Pick a username so people know who’s following them.");
         return true;
       };
       // Who I am on what I post.
       const identity = () => ({ displayName: (account.card && account.card.displayName) || (user && user.displayName) || "Anonymous", photoURL: (user && user.photoURL) || null });
-      const ctx = { social, uid: account.uid, connections, act, needUsername, toast: showToast, onSignIn: () => { handleGoHome(); setAuthMode("signin"); }, onViewProfile: handleViewProfile,
+      const ctx = { social, uid: account.uid, connections, act, needUsername, toast: showToast, onSignIn: askToSignIn, onViewProfile: handleViewProfile,
         identity, isPrivate };
+      const activity = useActivity(ctx, !!account.card);
 
       useEffect(() => {
         if (!seenKey) return;
@@ -3243,12 +3230,12 @@
         try { localStorage.setItem(seenKey, String(now)); } catch { /* private window */ }
       }
       const newFollowers = [...connections.followers].filter(([u, at]) => at > Math.max(seenAt, countedAt) && !(dismissedFollowers[u] >= at)).length;
-      const feedCount = connections.requests.size + newFollowers;
+      const feedCount = connections.requests.size + newFollowers + activity.freshLikes;
 
       // Ask a new account for a username, once per visit
       useEffect(() => {
         if (account.card !== null || !user || syncStatus !== "synced") return;
-        try { if (sessionStorage.getItem("movi-username-later")) return; } catch { /* private window */ }
+        try { if (sessionStorage.getItem("movi-username-later") === user.uid) return; } catch { /* private window */ }
         setPickUsername("");
       }, [account.card, user, syncStatus]);
 
@@ -3256,10 +3243,10 @@
       // setting, and going public lets waiting requests in.
       const settledRef = useRef("");
       useEffect(() => {
-        if (!user || !account.card || !connections.ready || syncStatus !== "synced" || sync.pending()) return;
+        if (!user || account.card === undefined || !connections.ready || syncStatus !== "synced" || sync.pending()) return;
         const key = user.uid + isPrivate;
         const library = { movies: rankedList, tvShows: tvRankedList };
-        social.refreshCard(account.card, library, isPrivate).then(changed => { if (changed) account.reloadCard(); }, e => console.error("Card not updated:", e));
+        if (account.card) social.refreshCard(account.card, library, isPrivate).then(changed => { if (changed) account.reloadCard(); }, e => console.error("Card not updated:", e));
         if (settledRef.current === key) return;
         settledRef.current = key;
         social.matchPostsToPrivacy(user.uid, isPrivate).catch(e => { settledRef.current = ""; console.error("Older posts not updated:", e); });
@@ -3347,22 +3334,62 @@
         if (titleRoute) window.history.replaceState({}, "", titlePath(titleRoute.id, titleRoute.isTV));
       }, []);
 
-      // Check URL for shared profile
+      // Shows the profile this address names, if it names one. `state` is what was
+      // kept with it in the browser's history.
+      function readProfileAddress(state) {
+        const uid = (state && state.profile) || new URLSearchParams(window.location.search).get("u");
+        const name = uid ? null : readUserRoute();
+        setViewingUid(FIREBASE_READY && uid ? uid : null);
+        setFinding(null);
+        if (FIREBASE_READY && name) findProfile(name);
+      }
+      const findingRef = useRef(null);
+      function findProfile(name) {
+        const mine = findingRef.current = {};
+        setFinding({ name, failed: false });
+        social.uidFor(name).then(uid => {
+          if (findingRef.current !== mine || readUserRoute() !== name) return;
+          setFinding(null);
+          if (uid) return setViewingUid(uid);
+          showToast(`There’s no @${name} on Movirank.`, 4000);
+          handleGoHome();
+        }, e => {
+          console.error("Username couldn't be looked up:", e);
+          if (findingRef.current === mine) setFinding({ name, failed: true });
+        });
+      }
       useEffect(() => {
-        const params = new URLSearchParams(window.location.search);
-        const sharedUid = params.get("u");
-        if (sharedUid && FIREBASE_READY) {
-          setViewingUid(sharedUid);
-        }
-        const sharedName = readUserRoute();
-        if (sharedName && FIREBASE_READY) {
-          social.uidFor(sharedName).then(uid => {
-            if (uid) setViewingUid(uid);
-            else { showToast(`There's no @${sharedName} on Movirank.`, 4000); handleGoHome(); }
-          }, tellFailed);
-        }
-        if (params.get("type") === "tv") setMode("tv");
+        readProfileAddress(window.history.state);
+        if (new URLSearchParams(window.location.search).get("type") === "tv") setMode("tv");
       }, []);
+
+      // Back and Forward: to a profile, a title's page, or the lists, as they were.
+      const scrollTo = useRef(null);
+      useEffect(() => {
+        const moved = e => {
+          const state = e.state || {}, route = readTitleRoute();
+          setDetailMovie(null);
+          setReviewFor(null);
+          setTitleRoute(had => (had && route && had.id === route.id && had.isTV === route.isTV ? had : route));
+          if (state.mode) setMode(state.mode);
+          else if (route) setMode(route.isTV ? "tv" : "movies");
+          scrollTo.current = state.scroll || 0;
+          readProfileAddress(state);
+        };
+        window.addEventListener("popstate", moved);
+        return () => window.removeEventListener("popstate", moved);
+      }, []);
+      const ownProfile = !!user && viewingUid === user.uid;
+      const viewing = !!finding || (!!viewingUid && !ownProfile);
+      // A link to my own profile is my lists.
+      useEffect(() => { if (ownProfile) leaveProfile(); }, [ownProfile]);
+      React.useLayoutEffect(() => {
+        if (viewing) window.scrollTo(0, 0);
+        else if (scrollTo.current !== null) { window.scrollTo(0, scrollTo.current); scrollTo.current = null; }
+      }, [viewing, viewingUid]);
+      // The lists behind a profile stay as they were, once they've been shown.
+      const listsShown = useRef(false);
+      if (!viewing) listsShown.current = true;
 
       // Firebase auth listener
       const backfilledFor = useRef(null);
@@ -3405,11 +3432,18 @@
           if (lastUid.current === uid) return;
           lastUid.current = uid;
           setUser(firebaseUser);
+          // Whatever was open was about the account before.
+          [setShowAccount, setShowInvite, setShowBackups, setShowDelete, setAddApple].forEach(set => set(false));
+          setPickUsername(null);
           if (firebaseUser) {
+            setAuthMode(null);
+            setAskedToSignIn(null);
+            leaveWithOtherTab(uid);
             sync.signIn(firebaseUser.uid);
             finishDeleting(firebaseUser);
           } else {
             sync.signOut();
+            followOtherTab();
             backfilledFor.current = null;
             // Not signed in — backfill from localStorage
             const library = sync.library();
@@ -3417,6 +3451,49 @@
             backfillRatings(library.tvShows, setTvRankedList, "tv");
           }
       }
+
+      // Signing out in another tab puts the account's lists away there. The copy here
+      // goes the same way, joined with that one, so that nobody who uses this
+      // computer next finds it. Signed out for any other reason, the lists stay.
+      // `next` is who is signed in now, if anyone.
+      function leaveWithOtherTab(next) {
+        const owner = sync && sync._state().saved.owner;
+        if (!owner || owner === next) return;
+        const read = key => JSON.parse(localStorage.getItem(key));
+        try {
+          const stored = read("movi-sync"), key = "movi-sync-" + owner, away = read(key);
+          if (!stored || stored.owner === undefined || stored.owner === owner || (stored.owner && !next)) return;
+          // Titles ranked in that tab since, by nobody in particular. If its lists are
+          // still these, it hasn't written them yet.
+          const seen = sync.library(), guest = {};
+          [["movies", "movi-ranked-list"], ["tvShows", "movi-tv-ranked-list"], ["watchlist", "movi-watchlist"], ["tvWatchlist", "movi-tv-watchlist"]].forEach(([name, k]) => {
+            const list = !next && localStorage.getItem(k) !== JSON.stringify(seen[name]) ? read(k) : [];
+            guest[name] = Array.isArray(list) ? list : [];
+          });
+          // Nothing put away means the account was deleted there.
+          if (!away) sync.forget(owner);
+          else if (sync.putAway()) localStorage.setItem(key, JSON.stringify(joinPutAway(away, read(key))));
+          else return;
+          if (Object.values(guest).some(list => list.length)) {
+            sync.quietly();
+            setRankedList(guest.movies);
+            setTvRankedList(guest.tvShows);
+            setWatchlist(guest.watchlist);
+            setTvWatchlist(guest.tvWatchlist);
+          }
+          if (!next) showToast("You signed out in another tab.");
+        } catch (e) { console.error("The lists stay on this page:", e); }
+      }
+      // A moment later, once that tab has finished.
+      function followOtherTab() {
+        setTimeout(() => { if (!auth.currentUser) leaveWithOtherTab(null); }, 1000);
+      }
+      useEffect(() => {
+        if (!auth || !sync) return;
+        const changed = e => { if (e.key === "movi-sync" && !auth.currentUser) followOtherTab(); };
+        window.addEventListener("storage", changed);
+        return () => window.removeEventListener("storage", changed);
+      }, []);
 
       async function holding(steps) {
         holdRef.current = true;
@@ -3449,9 +3526,9 @@
         auth.getRedirectResult().then(result => {
           if (result && result.user) {
             if (holdRef.current) noteNewcomer(result);
-            else showToast("Signed in! Your rankings will sync to the cloud.");
+            else showToast(SIGNED_IN);
           }
-        }).catch(e => { console.error("Redirect sign-in error:", e); if (holdRef.current) showToast(appleProblem(e), 8000); }).finally(() => {
+        }).catch(e => { console.error("Redirect sign-in error:", e); if (holdRef.current) showToast(signInProblem(e, "Apple"), 8000); }).finally(() => {
           if (!holdRef.current) return;
           sessionStorage.removeItem("movi-apple-redirect");
           holdRef.current = false;
@@ -3529,10 +3606,18 @@
         setShowImport(false);
       }
 
+      // Not while this device doesn't know what the account has, or can't tell it.
+      const canTogglePrivate = !user || syncStatus === "synced" || syncStatus === "saving";
       function handleTogglePrivate() {
+        if (!canTogglePrivate) return showToast("Couldn’t reach your account. Check your connection and try again.");
         const next = !isPrivate;
+        if (!next) {
+          const waiting = connections.requests.size;
+          const approved = waiting === 0 ? "" : waiting === 1 ? ", and the request waiting will be approved" : `, and the ${waiting} requests waiting will be approved`;
+          if (!window.confirm(`Make your account public? Anyone will be able to see your lists and activity${approved}.`)) return;
+        }
         setIsPrivate(next);
-        showToast(next ? "Rankings set to private" : "Rankings set to public");
+        showToast(next ? "Your account is private." : "Your account is public.");
       }
 
       // The share offer lives and dies with its toast: any later toast clears
@@ -3583,6 +3668,27 @@
         });
       }
 
+      const CLOSED_WINDOW = ["auth/popup-closed-by-user", "auth/cancelled-popup-request", "auth/user-cancelled"];
+
+      // Why signing in with Google or Apple didn't work.
+      const signInProblem = (e, method) => e.code === "auth/account-exists-with-different-credential"
+        ? `You already have a Movirank account with that email. Sign in the way you did before, then add ${method} under Account.`
+        : e.code === "auth/network-request-failed" ? getAuthErrorMessage(e.code)
+        : `Couldn’t sign in with ${method}. Please try again.`;
+
+      // From a button that needs an account: says why, beside the ways to sign in.
+      function askToSignIn(text) {
+        setAuthMode(null);
+        setAskedToSignIn({ text });
+      }
+      const authBox = useRef(null);
+      useEffect(() => {
+        if (!askedToSignIn || !authBox.current) return;
+        authBox.current.scrollIntoView({ block: "center" });
+        const first = authBox.current.querySelector("button");
+        if (first) first.focus({ preventScroll: true });
+      }, [askedToSignIn]);
+
       async function handleSignIn() {
         if (!auth) return;
         try {
@@ -3591,20 +3697,15 @@
           // Try popup first, fall back to redirect for browsers that block popups
           try {
             await auth.signInWithPopup(provider);
-            showToast("Signed in! Your rankings will sync to the cloud.");
+            showToast(SIGNED_IN);
           } catch (popupErr) {
-            if (popupErr.code === "auth/popup-blocked" ||
-                popupErr.code === "auth/popup-closed-by-user" ||
-                popupErr.code === "auth/cancelled-popup-request") {
-              // Fall back to redirect method (works on all browsers)
-              await auth.signInWithRedirect(provider);
-            } else {
-              throw popupErr;
-            }
+            if (popupErr.code !== "auth/popup-blocked") throw popupErr;
+            await auth.signInWithRedirect(provider);
           }
         } catch (e) {
-          showToast("Sign-in failed. Please try again.");
+          if (CLOSED_WINDOW.includes(e.code)) return;
           console.error("Sign-in error:", e);
+          showToast(signInProblem(e, "Google"), 8000);
         }
       }
 
@@ -3619,10 +3720,6 @@
       function noteNewcomer(result) {
         if (result.additionalUserInfo && result.additionalUserInfo.isNewUser) localStorage.setItem("movi-undecided-account", result.user.uid);
       }
-
-      const appleProblem = e => e.code === "auth/account-exists-with-different-credential"
-        ? "You already have a Movirank account with that email. Sign in the way you did before, then add Apple under Account."
-        : "Couldn't sign in with Apple. Please try again.";
 
       async function handleAppleSignIn() {
         if (!auth) return;
@@ -3640,9 +3737,9 @@
           });
         } catch (e) {
           if (redirecting) sessionStorage.removeItem("movi-apple-redirect");
-          if (["auth/popup-closed-by-user", "auth/cancelled-popup-request", "auth/user-cancelled"].includes(e.code)) return;
+          if (CLOSED_WINDOW.includes(e.code)) return;
           console.error("Apple sign-in error:", e);
-          showToast(appleProblem(e), 8000);
+          showToast(signInProblem(e, "Apple"), 8000);
         }
       }
 
@@ -3677,11 +3774,11 @@
             if (outcome !== "not-found") localStorage.removeItem("movi-undecided-account");
           });
         } catch (e) {
-          if (["auth/popup-closed-by-user", "auth/cancelled-popup-request"].includes(e.code)) throw new Error("");
+          if (CLOSED_WINDOW.includes(e.code)) throw new Error("");
           throw new Error(e.code === "auth/popup-blocked" ? "Your browser blocked the Google window. Allow popups for this site and try again." : getAuthErrorMessage(e.code));
         }
-        if (outcome === "not-found") throw new Error("That account isn't on Movirank yet. Choose another, or start new.");
-        if (outcome === "in-use") showToast("This Apple Account has been used on Movirank since, so you're signed in with it.", 8000);
+        if (outcome === "not-found") throw new Error("That account isn’t on Movirank yet. Choose another, or start new.");
+        if (outcome === "in-use") showToast("This Apple Account has been used on Movirank since, so you’re signed in with it.", 8000);
         return outcome === "joined";
       }
 
@@ -3692,11 +3789,11 @@
           showToast(`You can now sign in with ${kind === "apple" ? "Apple" : "Google"}.`);
           return true;
         } catch (e) {
-          if (["auth/popup-closed-by-user", "auth/cancelled-popup-request", "auth/user-cancelled"].includes(e.code)) return false;
+          if (CLOSED_WINDOW.includes(e.code)) return false;
           console.error("Couldn't add a way to sign in:", e);
           throw new Error(["auth/credential-already-in-use", "auth/email-already-in-use"].includes(e.code)
-            ? "That already belongs to another Movirank account, so it can't be added to this one."
-            : e.code === "auth/popup-blocked" ? "Your browser blocked the window. Allow popups for this site and try again." : "Couldn't add it. Please try again.");
+            ? "That already belongs to another Movirank account, so it can’t be added to this one."
+            : e.code === "auth/popup-blocked" ? "Your browser blocked the window. Allow popups for this site and try again." : "Couldn’t add it. Please try again.");
         }
       }
 
@@ -3706,6 +3803,8 @@
         // this account's next sign-in.
         if (sync) await Promise.race([sync.flush(), new Promise(r => setTimeout(r, 3000))]);
         await auth.signOut();
+        // Another account's lists, kept to undo an import.
+        ["movi-import-backup", "movi-import-backup-time"].forEach(k => localStorage.removeItem(k));
         // The lists wait here, put away, for this account's next sign-in.
         if (sync && !sync.putAway()) return showToast("Signed out. Your lists stay on this page: the browser had no room to put them away.");
         showToast("Signed out.");
@@ -3742,7 +3841,7 @@
           forget: () => {
             // Only this account's: lists of anyone else who uses this browser stay.
             if (sync.forget(uid)) ["movi-import-backup", "movi-import-backup-time"].forEach(k => localStorage.removeItem(k));
-            localStorage.removeItem("movi-seen-follows-" + uid);
+            ["movi-seen-follows-", "movi-dismissed-follows-", "movi-hidden-suggestions-", "movi-activity-seen-"].forEach(k => localStorage.removeItem(k + uid));
           },
         };
       }
@@ -3752,7 +3851,7 @@
         setShowDelete(false);
         if (outcome === "deleted") return showToast(here ? "Your account has been deleted." : "This account has been deleted. Any rankings still on this device are yours to keep or clear.", 8000);
         await auth.signOut().catch(() => {});
-        showToast(here ? "Your account's rankings have been deleted. Sign in once more to finish."
+        showToast(here ? "Your account’s rankings have been deleted. Sign in once more to finish."
           : "This account has been deleted. The rankings on this device are still here. If you were deleting it, sign in once more to finish.", 12000);
       }
 
@@ -3768,13 +3867,13 @@
             else await target.reauthenticateWithPopup(new firebase.auth.GoogleAuthProvider());
           } catch (e) {
             const why = {
-              "auth/wrong-password": "That password isn't right.", "auth/invalid-credential": "That password isn't right.", "auth/invalid-login-credentials": "That password isn't right.",
-              "auth/user-mismatch": `That's a different ${provider} account. Choose the one you use here.`,
+              "auth/wrong-password": "That password isn’t right.", "auth/invalid-credential": "That password isn’t right.", "auth/invalid-login-credentials": "That password isn’t right.",
+              "auth/user-mismatch": `That’s a different ${provider} account. Choose the one you use here.`,
               "auth/popup-closed-by-user": `Sign in with ${provider} to continue. Nothing was deleted.`, "auth/cancelled-popup-request": `Sign in with ${provider} to continue. Nothing was deleted.`, "auth/user-cancelled": `Sign in with ${provider} to continue. Nothing was deleted.`,
               "auth/popup-blocked": `Your browser blocked the ${provider} window. Allow popups for this site and try again.`,
               "auth/too-many-requests": "Too many attempts. Please try again later.",
             }[e.code];
-            throw new Error(why || "Couldn't confirm it's you. Check your connection and try again. Nothing was deleted.");
+            throw new Error(why || "Couldn’t confirm it’s you. Check your connection and try again. Nothing was deleted.");
           }
         };
         let checked = false;
@@ -3784,7 +3883,7 @@
         } catch (e) {
           if (!checked) throw e;
           console.error("Deleting stopped:", e);
-          throw new Error("Couldn't finish. Your rankings are still here. Check your connection and try again.");
+          throw new Error("Couldn’t finish. Your rankings are still here. Check your connection and try again.");
         } finally {
           deletingRef.current = false;
         }
@@ -3836,9 +3935,11 @@
           "auth/email-already-in-use": "An account with this email already exists.",
           "auth/weak-password": "Password must be at least 6 characters.",
           "auth/invalid-email": "Please enter a valid email address.",
-          "auth/user-not-found": "No account found with this email.",
-          "auth/wrong-password": "Incorrect password.",
+          "auth/user-not-found": "Incorrect email or password.",
+          "auth/wrong-password": "Incorrect email or password.",
           "auth/invalid-credential": "Incorrect email or password.",
+          "auth/invalid-login-credentials": "Incorrect email or password.",
+          "auth/network-request-failed": "Couldn’t connect. Check your connection and try again.",
           "auth/too-many-requests": "Too many attempts. Please try again later.",
         };
         return msgs[code] || "Something went wrong. Please try again.";
@@ -3848,20 +3949,20 @@
         if (!auth) return;
         setAuthError("");
         if (!authEmail || !authPassword) {
-          setAuthError("Please enter both email and password.");
+          setAuthError("Enter your email and password.");
           return;
         }
         try {
           // Check if this email is only associated with Google
           const methods = await auth.fetchSignInMethodsForEmail(authEmail);
           if (methods.length > 0 && !methods.includes("password") && methods.includes("google.com")) {
-            setAuthError("This email uses Google sign-in. Please use the 'Sign in with Google' button instead.");
+            setAuthError("This email signs in with Google. Go back and choose Sign in with Google.");
             return;
           }
           await auth.signInWithEmailAndPassword(authEmail, authPassword);
           setAuthMode(null);
           setAuthEmail(""); setAuthPassword("");
-          showToast("Signed in! Your rankings will sync to the cloud.");
+          showToast(SIGNED_IN);
         } catch (e) {
           setAuthError(getAuthErrorMessage(e.code));
         }
@@ -3871,11 +3972,11 @@
         if (!auth) return;
         setAuthError("");
         if (!authDisplayName.trim()) {
-          setAuthError("Please enter a display name.");
+          setAuthError("Enter your name.");
           return;
         }
         if (!authEmail || !authPassword) {
-          setAuthError("Please enter both email and password.");
+          setAuthError("Enter your email and password.");
           return;
         }
         try {
@@ -3883,19 +3984,20 @@
           const methods = await auth.fetchSignInMethodsForEmail(authEmail);
           if (methods.length > 0) {
             if (methods.includes("google.com")) {
-              setAuthError("An account with this email already exists. Please sign in with Google instead.");
+              setAuthError("An account with this email already exists. Go back and choose Sign in with Google.");
             } else {
-              setAuthError("An account with this email already exists. Try signing in instead.");
+              setAuthError("An account with this email already exists. Sign in instead.");
             }
             return;
           }
-          const cred = await auth.createUserWithEmailAndPassword(authEmail, authPassword);
-          await cred.user.updateProfile({ displayName: authDisplayName.trim() });
-          // Force refresh so displayName is available immediately
-          setUser({...cred.user, displayName: authDisplayName.trim()});
+          // Held, so the account isn't acted on until it has its name.
+          await holding(async () => {
+            const made = (await auth.createUserWithEmailAndPassword(authEmail, authPassword)).user;
+            await made.updateProfile({ displayName: authDisplayName.trim() }).catch(e => console.error("The name wasn't saved:", e));
+          });
           setAuthMode(null);
           setAuthEmail(""); setAuthPassword(""); setAuthDisplayName("");
-          showToast("Account created! Your rankings will sync to the cloud.");
+          showToast("Account created. Your rankings will be saved to it.");
         } catch (e) {
           setAuthError(getAuthErrorMessage(e.code));
         }
@@ -4121,13 +4223,45 @@
         });
       }
 
+      function closeDetail() {
+        if (!mayLeaveReview(".movie-detail-box")) return;
+        setDetailMovie(null);
+        setReviewFor(null);
+      }
+
       function handleViewProfile(uid) {
+        if (detailMovie && !mayLeaveReview(".movie-detail-box")) return;
+        setDetailMovie(null);
+        setReviewFor(null);
+        setShowAccount(false);
+        if (user && uid === user.uid) return handleGoHome();
+        if (uid === viewingUid) return;
+        // Where to come back to.
+        window.history.replaceState({ ...window.history.state, scroll: window.scrollY, mode }, "");
+        window.history.pushState({ profile: uid, pushed: true }, "", "/?u=" + encodeURIComponent(uid));
+        scrollTo.current = null;
+        setFinding(null);
         setViewingUid(uid);
-        setTab("community");
+      }
+
+      // Once a profile has loaded: its own address, and as far down as it was.
+      function profileReady(card) {
+        if (card && card.username && new URLSearchParams(window.location.search).get("u") === card.uid) {
+          window.history.replaceState(window.history.state, "", "/u/" + card.username);
+        }
+        if (scrollTo.current) window.scrollTo(0, scrollTo.current);
+        scrollTo.current = null;
       }
 
       function handleBackFromProfile() {
+        if (window.history.state && window.history.state.pushed) window.history.back();
+        else leaveProfile();
+      }
+
+      function leaveProfile() {
+        scrollTo.current = 0;
         setViewingUid(null);
+        setFinding(null);
         const url = new URL(window.location);
         if (url.pathname.startsWith("/u/")) url.pathname = "/";
         ["u", "user", "type"].forEach(k => url.searchParams.delete(k));
@@ -4135,12 +4269,12 @@
       }
 
       function handleGoHome() {
-        setViewingUid(null);
+        if (titleRoute && !mayLeaveReview(".title-page")) return;
         setTitleRoute(null);
         setTab("rank");
+        leaveProfile();
         const url = new URL(window.location);
         url.pathname = "/";
-        ["u", "user", "type"].forEach(k => url.searchParams.delete(k));
         window.history.replaceState({}, "", url);
       }
 
@@ -4162,15 +4296,15 @@
               if (created) writeActivity(user, { created, library: { isPrivate: card.isPrivate } });
               if (choice !== null) setIsPrivate(choice);
               account.setCard(card);
-              showToast(`You're @${card.username}`);
+              showToast(`You’re @${card.username}`);
             }}
             onLater={() => {
-              try { sessionStorage.setItem("movi-username-later", "1"); } catch { /* private window */ }
+              try { sessionStorage.setItem("movi-username-later", user.uid); } catch { /* private window */ }
               setPickUsername(null);
             }} />
         )}
         {showAccount && account.card && (
-          <AccountModal ctx={ctx} user={user} card={account.card} isPrivate={isPrivate} onTogglePrivate={handleTogglePrivate}
+          <AccountModal ctx={ctx} user={user} card={account.card} isPrivate={isPrivate} canTogglePrivate={canTogglePrivate} onTogglePrivate={handleTogglePrivate}
             onInvite={() => { setShowAccount(false); setShowInvite(true); }}
             onBackups={() => { setShowAccount(false); setShowBackups(true); }}
             onDelete={() => { setShowAccount(false); setShowDelete(true); }}
@@ -4185,71 +4319,6 @@
         {showInvite && account.card && <InviteModal card={account.card} onToast={showToast} onClose={() => setShowInvite(false)} />}
       </>;
 
-      // If viewing someone else's profile
-      if (viewingUid && FIREBASE_READY) {
-        // Don't show their own profile as a "shared" view
-        if (user && viewingUid === user.uid) {
-          handleBackFromProfile();
-        } else {
-          return (
-            <div className={`app-theme ${isTV ? "tv-mode" : ""} ${nightMode ? "night-mode" : ""}`}>
-              <ThemeToggle nightMode={nightMode} onToggle={toggleNightMode} />
-              <div className="header">
-                <div className="logo-strip" onClick={handleGoHome}>
-                  <div className="logo-frame"><span className="sprocket sprocket-top"></span><span className="frame-num">3</span><span className="sprocket sprocket-bot"></span></div>
-                  <div className="logo-frame active"><span className="sprocket sprocket-top"></span><span className="frame-num">1</span><span className="sprocket sprocket-bot"></span></div>
-                  <div className="logo-frame"><span className="sprocket sprocket-top"></span><span className="frame-num">2</span><span className="sprocket sprocket-bot"></span></div>
-                </div>
-                <div className="logo-wordmark">Movirank</div>
-                <div className="logo-tv-sub">Television</div>
-                <p>{isTV ? "TV show" : "Movie"} rankings</p>
-                <AppStoreBadge />
-              </div>
-              <AuthBar user={user} card={account.card} onAccount={() => setShowAccount(true)} syncStatus={syncStatus} onRestore={() => setShowBackups(true)} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
-                authMode={authMode} setAuthMode={setAuthMode}
-                authEmail={authEmail} setAuthEmail={setAuthEmail}
-                authPassword={authPassword} setAuthPassword={setAuthPassword}
-                authDisplayName={authDisplayName} setAuthDisplayName={setAuthDisplayName}
-                authError={authError} onEmailSignIn={handleEmailSignIn} onEmailSignUp={handleEmailSignUp} onAppleSignIn={handleAppleSignIn} onForgotPassword={handleForgotPassword} />
-              <ProfileView uid={viewingUid} onBack={handleBackFromProfile} onAddMovie={handleSelectMovie}
-                onBookmark={handleAddToWatchlist}
-                rankedIds={rankedIds} tvRankedIds={tvRankedIds}
-                watchlistIds={watchlistIds} tvWatchlistIds={tvWatchlistIds}
-                defaultTab={isTV ? "tv" : "movies"}
-                isAdmin={user && user.uid === ADMIN_UID}
-                onTabChange={(tab) => setMode(tab === "tv" ? "tv" : "movies")}
-                onMovieClick={setDetailMovie}
-                ctx={ctx} myMovies={rankedList} myTv={tvRankedList} onToast={showToast} />
-              {newcomerModal}{socialModals}
-              <ComparisonView session={activeSession} onChoice={handleChoice} onCancel={handleCancelSession}
-                onWatchlist={handleAddToWatchlistFromComparison}
-                onSkip={handleCantDecide}
-                itemLabel={isTV ? "TV show" : "movie"} />
-              <MovieDetail movie={detailMovie} onClose={() => { setDetailMovie(null); setReviewFor(null); }}
-                onRerank={handleRerank} onRemove={handleRemove} rankedList={activeList} isTV={isTV}
-                onShareCard={openShareCardFor} onToast={showToast}
-            ctx={ctx} writeReview={!!detailMovie && reviewFor === detailMovie.id} />
-              <ShareCard item={shareCard} user={user} isPrivate={isPrivate}
-                onClose={() => setShareCard(null)} onToast={showToast}
-                onMakePublic={isPrivate ? handleTogglePrivate : null} />
-              <Toast message={toast}
-                actionLabel={justRanked ? "Share \u2197" : null}
-                onAction={() => setShareCard(justRanked)}
-                secondLabel={justRanked && account.uid ? "Review" : null}
-                onSecond={() => reviewJustRanked(justRanked)} />
-              <AppStoreLink />
-              <footer style={{textAlign:"center",padding:"16px 0 20px",opacity:0.5}}>
-                <div style={{color:"var(--text-muted)",fontSize:"12px",marginBottom:"8px"}}>a website by Axel Hufford &middot; <a href="https://axelhufford.com" target="_blank" rel="noopener noreferrer" style={{color:"var(--text-muted)"}}>axelhufford.com</a></div>
-                <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer" style={{display:"inline-flex",alignItems:"center",gap:"8px",color:"var(--text-muted)",textDecoration:"none",fontSize:"12px"}}>
-                  <img src="https://www.themoviedb.org/assets/v4/logos/v2/blue_square_1-5bdc75aaebeb75dc7ae79426ddd9be3b2be1e342510f8202baf6bffa71d7f5c4.svg" alt="TMDB" style={{height:"16px"}} />
-                  Data provided by TMDB
-                </a>
-              </footer>
-            </div>
-          );
-        }
-      }
-
       return (
         <div className={`app-theme ${isTV ? "tv-mode" : ""} ${nightMode ? "night-mode" : ""}`}>
           <ThemeToggle nightMode={nightMode} onToggle={toggleNightMode} />
@@ -4259,14 +4328,14 @@
                   <div className="logo-frame active"><span className="sprocket sprocket-top"></span><span className="frame-num">1</span><span className="sprocket sprocket-bot"></span></div>
                   <div className="logo-frame"><span className="sprocket sprocket-top"></span><span className="frame-num">2</span><span className="sprocket sprocket-bot"></span></div>
                 </div>
-                {/* A title page has its own heading, the title. */}
-                {titleRoute ? <div className="logo-wordmark">Movirank</div> : <h1 className="logo-wordmark">Movirank</h1>}
+                {/* A title's page and a profile have their own heading. */}
+                {titleRoute || viewing ? <div className="logo-wordmark">Movirank</div> : <h1 className="logo-wordmark">Movirank</h1>}
                 <div className="logo-tv-sub">Television</div>
             <p>Every {isTV ? "TV show" : "movie"} ranked, one matchup at a time.</p>
             <AppStoreBadge />
           </div>
 
-          {!titleRoute && (
+          {!titleRoute && !viewing && (
             <div className="mode-toggle">
               <button className={`mode-btn ${!isTV ? "active" : ""}`} onClick={() => setMode("movies")}>
                 Movies
@@ -4277,14 +4346,37 @@
             </div>
           )}
 
+          <div ref={authBox}>
           <AuthBar user={user} card={account.card} onAccount={() => setShowAccount(true)} syncStatus={syncStatus} onRestore={() => setShowBackups(true)} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
                 authMode={authMode} setAuthMode={setAuthMode}
                 authEmail={authEmail} setAuthEmail={setAuthEmail}
                 authPassword={authPassword} setAuthPassword={setAuthPassword}
                 authDisplayName={authDisplayName} setAuthDisplayName={setAuthDisplayName}
                 authError={authError} onEmailSignIn={handleEmailSignIn} onEmailSignUp={handleEmailSignUp} onAppleSignIn={handleAppleSignIn} onForgotPassword={handleForgotPassword}
-                hint={activeList.length > 0 ? "Sign in to save your rankings to the cloud and share them with friends." : null} />
+                hint={askedToSignIn ? askedToSignIn.text : activeList.length > 0 ? "Sign in to save your rankings to your account and share them with friends." : null} />
+          </div>
 
+          {viewing && (finding ? (
+            <div style={{ textAlign: "center", padding: 60 }} role="status">
+              {finding.failed ? <>
+                <p style={{ color: "var(--text-muted)" }}>Couldn’t load this profile. Check your connection and try again.</p>
+                <button className="profile-back" onClick={() => findProfile(finding.name)}>Try again</button>
+              </> : <div className="spinner"></div>}
+            </div>
+          ) : (
+            <ProfileView key={viewingUid} uid={viewingUid} onBack={handleBackFromProfile} onReady={profileReady} onAddMovie={handleSelectMovie}
+              onBookmark={handleAddToWatchlist}
+              rankedIds={rankedIds} tvRankedIds={tvRankedIds}
+              watchlistIds={watchlistIds} tvWatchlistIds={tvWatchlistIds}
+              defaultTab={isTV ? "tv" : "movies"}
+              isAdmin={!!user && user.uid === ADMIN_UID}
+              onTabChange={(tab) => setMode(tab === "tv" ? "tv" : "movies")}
+              onMovieClick={setDetailMovie}
+              ctx={ctx} myMovies={rankedList} myTv={tvRankedList} onToast={showToast} />
+          ))}
+
+          {/* Kept while a profile is open, so Back finds everything as it was. */}
+          {listsShown.current && <div style={{ display: viewing ? "none" : undefined }}>
           {titleRoute && (
             <TitlePage id={titleRoute.id} isTV={titleRoute.isTV} rankedList={activeList}
               watchlistIds={activeWatchlistIds}
@@ -4324,7 +4416,7 @@
                 onMove={handleMove} onShare={handleShare} user={user}
                 onShareCard={(m) => openShareCardFor(m, isTV)}
                 onMovieClick={setDetailMovie}
-                isPrivate={isPrivate} onTogglePrivate={handleTogglePrivate}
+                isPrivate={isPrivate} canTogglePrivate={canTogglePrivate} onTogglePrivate={handleTogglePrivate}
                 onImport={!isTV ? () => setShowImport(true) : undefined}
                 onUndoImport={!isTV ? undoLastImport : undefined}
                 itemLabel={isTV ? "TV show" : "movie"} />
@@ -4386,20 +4478,21 @@
           )}
 
           {tab === "community" && (
-            <FeedTab ctx={ctx} user={user} account={account} library={{ movies: rankedList, tvShows: tvRankedList }}
+            <FeedTab key={account.uid || "out"} ctx={ctx} user={user} account={account} activity={activity} library={{ movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist }}
               tools={{ TrophyShelf, computeTrophies, computePersonalBadges, computeCompatibility, timeAgo }}
               onMovieClick={handleActivityMovieClick} onInvite={() => setShowInvite(true)}
-              onSignIn={() => setAuthMode("signin")} onPickUsername={() => setPickUsername("")} seenAt={seenAt}
+              onSignIn={askToSignIn} onPickUsername={() => setPickUsername("")} seenAt={seenAt}
               dismissed={dismissedFollowers} onDismissFollower={dismissFollower} onSeeFollowers={seeAllFollowers}
-              adminPanel={user && user.uid === ADMIN_UID ? <AdminPanel db={db} ctx={ctx} loadProfiles={loadAllProfiles} deleteProfile={deleteProfile} /> : null} />
+              adminPanel={user && user.uid === ADMIN_UID ? <AdminPanel db={db} ctx={ctx} timeAgo={timeAgo} loadProfiles={loadAllProfiles} deleteProfile={deleteProfile} /> : null} />
           )}
           </>}
+          </div>}
 
           <ComparisonView session={activeSession} onChoice={handleChoice} onCancel={handleCancelSession}
             onWatchlist={handleAddToWatchlistFromComparison}
             onSkip={handleCantDecide}
             itemLabel={isTV ? "TV show" : "movie"} />
-          <MovieDetail movie={detailMovie} onClose={() => { setDetailMovie(null); setReviewFor(null); }}
+          <MovieDetail movie={detailMovie} onClose={closeDetail}
             onRerank={handleRerank} onRemove={handleRemove} rankedList={activeList} isTV={isTV}
             onShareCard={openShareCardFor} onToast={showToast}
             ctx={ctx} writeReview={!!detailMovie && reviewFor === detailMovie.id} />
