@@ -4,7 +4,25 @@
 const { useEffect, useRef } = React;
 
 const open = []; // the top one last
+const openers = new WeakMap(); // each window's box -> what opened it
 let bodyBefore;
+
+// Closes the windows inside part of the page that is about to be hidden.
+export function closeWindowsIn(part) {
+  open.filter(w => w.box.current && part.contains(w.box.current)).reverse().forEach(w => w.close.current && w.close.current());
+}
+
+// Where the focus goes back to. When what opened the window is gone, such as a button in
+// a window that has closed too, it's whatever opened that, or else the page's own place.
+function wayBack(opener) {
+  let at = opener;
+  while (at && !at.isConnected) {
+    let up = at;
+    while (up && !openers.has(up)) up = up.parentNode;
+    at = up && openers.get(up);
+  }
+  return at && at !== document.body ? at : document.querySelector("[data-focus-home]");
+}
 
 // Returns the ref for the window's box. `onClose` may be empty while it can't be closed.
 export function usePopup(onClose, isOpen = true) {
@@ -15,7 +33,8 @@ export function usePopup(onClose, isOpen = true) {
   was.current = isOpen;
   useEffect(() => {
     if (!isOpen) return;
-    const me = {}, opener = before.current;
+    const me = { box, close }, opener = before.current;
+    if (box.current) openers.set(box.current, opener);
     if (!open.length) {
       const { style } = document.body, bar = window.innerWidth - document.documentElement.clientWidth;
       bodyBefore = { overflow: style.overflow, paddingRight: style.paddingRight };
@@ -45,7 +64,9 @@ export function usePopup(onClose, isOpen = true) {
       document.removeEventListener("keydown", key, true);
       open.splice(open.indexOf(me), 1);
       if (!open.length) Object.assign(document.body.style, bodyBefore);
-      if (opener && opener.isConnected && opener.focus) opener.focus({ preventScroll: true });
+      const at = document.activeElement;
+      const back = opener && opener.isConnected ? opener : !at || at === document.body ? wayBack(opener) : null;
+      if (back && back.focus) back.focus({ preventScroll: true });
     };
   }, [isOpen]);
   return box;

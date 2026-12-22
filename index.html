@@ -979,6 +979,7 @@
     }
     .ranked-header h2 { font-family: var(--font-display); font-size: 1.3rem; font-weight: 700; }
     .ranked-header-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+    [data-focus-home]:focus { outline: none; }
     .private-toggle:disabled { opacity: 0.5; cursor: default; }
     .ranked-empty-btns { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 16px; }
     .trophy-section-title { font-family: var(--font-display); font-size: 1.2rem; font-weight: 600; margin-bottom: 12px; color: var(--text); }
@@ -1006,7 +1007,7 @@
     .activity-item { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
     .activity-avatar { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
     .activity-avatar-ph { width: 28px; height: 28px; border-radius: 50%; background: var(--surface2); display: flex; align-items: center; justify-content: center; font-size: 0.7rem; color: var(--text-muted); flex-shrink: 0; }
-    .activity-text { flex: 1; font-size: 0.78rem; color: var(--text-muted); line-height: 1.4; }
+    .activity-text { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 0.78rem; color: var(--text-muted); line-height: 1.4; }
     .activity-text strong { color: var(--text); font-weight: 600; }
     .activity-poster { width: 24px; height: 36px; border-radius: 3px; object-fit: cover; flex-shrink: 0; }
     .activity-time { font-size: 0.75rem; color: var(--text-muted); flex-shrink: 0; white-space: nowrap; }
@@ -1880,6 +1881,6 @@
   <script src="/nyt-lists.js?v=f06f95b2d8"></script>
   <script src="/firebase-config.js?v=265ac4fcf9"></script>
 
-  <script src="/app.js?v=16cbf01b2a"></script>
+  <script src="/app.js?v=719288ec33"></script>
 </body>
 </html>

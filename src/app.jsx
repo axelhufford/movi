@@ -3,16 +3,16 @@
     import { globalIndexOf, createSession, positionIn, recordChoice } from "./core/ranking.mjs";
     import { computeCompatibility } from "./core/compatibility.mjs";
     import { computeStats } from "./core/stats.mjs";
-    import { mergeImported, orderMatches, parseLetterboxdRatings, ratingsFileName, undoImport } from "./core/letterboxd.mjs";
+    import { mergeImported, orderMatches, parseLetterboxdRatings, ratingsFileName, putBack, undoImport } from "./core/letterboxd.mjs";
     import { mergeLists } from "./core/merge.mjs";
-    import { joinTabs } from "./core/tabs.mjs";
+    import { joinTabs, markOf } from "./core/tabs.mjs";
     import { backupNames, isBeforeRemoval } from "./core/backups.mjs";
     import { countryName, watchOptions, watchRegion } from "./core/watch.mjs";
     import { ENOUGH_TO_SUGGEST, createBrowse, favorites, mixed } from "./core/browse.mjs";
     import { searchTitles } from "./core/search.mjs";
     import { firstName, rankingsLink, shareCaption } from "./core/share.mjs";
     import { parseTitle, titleFacts } from "./core/title.mjs";
-    import { useDialog, usePopup } from "./dialog.mjs";
+    import { closeWindowsIn, useDialog, usePopup } from "./dialog.mjs";
     import { countGenres, parseGenres, titleGenres, wholeListMove } from "./core/genres.mjs";
     import { createSync, rebaseList } from "./core/sync.mjs";
     import { createCloud } from "./cloud.mjs";
@@ -53,7 +53,7 @@
     }
 
     // What the last Letterboxd import changed, kept for a day: { uid, at, imported,
-    // watch } and, if it replaced the list, `before`. See undoImport.
+    // watch, watchOrder } and, if it replaced the list, `before`. See undoImport.
     const IMPORT_KEY = "movi-import-backup";
     function readImport() {
       try {
@@ -1558,7 +1558,7 @@
       if (total === 0 && !readOnly) {
         return (
           <div className="ranked-section">
-            <div className="ranked-header"><h2>{heading}</h2></div>
+            <div className="ranked-header"><h2 tabIndex={-1} data-focus-home>{heading}</h2></div>
             <div className="ranked-empty">
               <p aria-hidden="true">{isTV ? "\uD83D\uDCFA" : "\uD83C\uDFAC"}</p>
               {loading ? <p role="status">Loading your ranking…</p>
@@ -1590,7 +1590,7 @@
       return (
         <div className="ranked-section">
           <div className="ranked-header">
-            <h2>{heading} ({genreFilter ? `${filteredList.length} of ${total} \u00b7 ${genreFilter}` : total})</h2>
+            <h2 tabIndex={-1} data-focus-home>{heading} ({genreFilter ? `${filteredList.length} of ${total} \u00b7 ${genreFilter}` : total})</h2>
             {!readOnly && (
               <div className="ranked-header-btns">
                 {user && onTogglePrivate && (
@@ -1711,6 +1711,7 @@
 
     function LetterboxdImport({ onImport, onClose, ranked }) {
       const [step, setStep] = useState("upload"); // then "matching", "results" and maybe "replace"
+      const askedAt = useRef(0); // when "replace" began: its button is where the last one was, so a double tap would answer it
       const [problem, setProblem] = useState("");
       const [progress, setProgress] = useState({ current: 0, total: 0 });
       // Each film in the file: { entry, movie }, where movie is null if TMDB has none
@@ -1798,7 +1799,7 @@
           <p>{leaving === 0 ? "" : leaving === 1 ? "1 movie you’ve ranked leaves. " : `${leaving} movies you’ve ranked leave. `}
             {found.length === 1 ? "The 1 movie from Letterboxd becomes your ranking." : `The ${found.length} movies from Letterboxd become your ranking, in the order of their stars.`} You can undo this for a day.</p>
           <div className="import-btns">
-            <button className="import-btn import-btn-primary" onClick={() => onImport(found, "replace")}>Replace all</button>
+            <button className="import-btn import-btn-primary" onClick={() => { if (Date.now() - askedAt.current > 600) onImport(found, "replace"); }}>Replace all</button>
             <button className="import-btn import-btn-cancel" onClick={() => setStep("results")}>Cancel</button>
           </div>
         </>;
@@ -1833,7 +1834,7 @@
             )}
             {/* Never with only part of the file: the rest would be missing from the new list. */}
             {found.length > 0 && ranked.length > 0 && !unasked && (
-              <button className="import-btn import-btn-secondary" onClick={() => setStep("replace")}>Replace all</button>
+              <button className="import-btn import-btn-secondary" onClick={() => { askedAt.current = Date.now(); setStep("replace"); }}>Replace all</button>
             )}
             {!found.length && !unasked && <button className="import-btn import-btn-secondary" onClick={() => setStep("upload")}>Choose another file</button>}
             <button className="import-btn import-btn-cancel" onClick={onClose}>Cancel</button>
@@ -2908,7 +2909,7 @@
       const [justRanked, setJustRanked] = useState(null);
       // Non-null while the share modal is open; same shape as justRanked.
       const [shareCard, setShareCard] = useState(null);
-      const [detailMovie, setDetailMovie] = useState(null);
+      const [details, setDetails] = useState(null); // { movie, isTV }, for the window about a title
       // The title whose details open straight to writing a review.
       const [reviewFor, setReviewFor] = useState(null);
       const [showImport, setShowImport] = useState(false);
@@ -3075,8 +3076,8 @@
       const isTV = titleRoute && !viewingUid ? titleRoute.isTV : mode === "tv";
       const activeList = isTV ? tvRankedList : rankedList;
       const setActiveList = isTV ? setTvRankedList : setRankedList;
-      const activeSession = isTV ? tvSession : session;
-      const setActiveSession = isTV ? setTvSession : setSession;
+      const activeSession = tvSession || session; // whatever page is behind it
+      const openDetails = movie => setDetails({ movie, isTV });
       const rankedIds = new Set(rankedList.map(m => m.id));
       const tvRankedIds = new Set(tvRankedList.map(m => m.id));
       const activeIds = isTV ? tvRankedIds : rankedIds;
@@ -3174,19 +3175,30 @@
 
       // Back and Forward: to a profile, a title's page, or the lists, as they were.
       const scrollTo = useRef(null);
+      const here = useRef(null); // this page's own place in the browser's history
+      const keepPlace = () => { here.current = { state: window.history.state, url: window.location.href }; };
+      useEffect(keepPlace);
+      const moved = useRef(null);
+      moved.current = e => {
+        const state = e.state || {}, route = readTitleRoute();
+        const samePage = !titleRoute || (!!route && titleRoute.id === route.id && titleRoute.isTV === route.isTV);
+        if ((details && !mayLeaveReview(".movie-detail-box")) || (!samePage && !mayLeaveReview(".title-page"))) {
+          // They'd rather keep writing. The browser has already moved, so put this page back on top.
+          window.history.pushState(here.current.state, "", here.current.url);
+          return;
+        }
+        setDetails(null);
+        setReviewFor(null);
+        setTitleRoute(titleRoute && samePage ? titleRoute : route);
+        if (state.mode) setMode(state.mode);
+        else if (route) setMode(route.isTV ? "tv" : "movies");
+        scrollTo.current = state.scroll || 0;
+        readProfileAddress(state);
+      };
       useEffect(() => {
-        const moved = e => {
-          const state = e.state || {}, route = readTitleRoute();
-          setDetailMovie(null);
-          setReviewFor(null);
-          setTitleRoute(had => (had && route && had.id === route.id && had.isTV === route.isTV ? had : route));
-          if (state.mode) setMode(state.mode);
-          else if (route) setMode(route.isTV ? "tv" : "movies");
-          scrollTo.current = state.scroll || 0;
-          readProfileAddress(state);
-        };
-        window.addEventListener("popstate", moved);
-        return () => window.removeEventListener("popstate", moved);
+        const heard = e => moved.current(e);
+        window.addEventListener("popstate", heard);
+        return () => window.removeEventListener("popstate", heard);
       }, []);
       const ownProfile = !!user && viewingUid === user.uid;
       const viewing = !!finding || (!!viewingUid && !ownProfile);
@@ -3197,8 +3209,10 @@
         else if (scrollTo.current !== null) { window.scrollTo(0, scrollTo.current); scrollTo.current = null; }
       }, [viewing, viewingUid]);
       // The lists behind a profile stay as they were, once they've been shown.
-      const listsShown = useRef(false);
+      const listsShown = useRef(false), listsBox = useRef(null);
       if (!viewing) listsShown.current = true;
+      // A window of theirs left open would hold this page still without being seen.
+      useEffect(() => { if (viewing && listsBox.current) closeWindowsIn(listsBox.current); }, [viewing]);
 
       // Firebase auth listener
       const backfilledFor = useRef(null);
@@ -3320,24 +3334,39 @@
         const kept = new Set(next.map(m => String(m.id)));
         const gone = mine.filter(m => !kept.has(String(m.id))).map(m => m.id);
         if (gone.length) recordRemoved(name, gone);
+        listsNow.current = { ...listsNow.current, [name]: next }; // more news can come before this is drawn
         if (sync) sync.quietly(); // the tab it was done in says so
         setList[name](prev => prev === mine ? next : joinTabs(mine, prev, next));
+      }
+
+      // The last list this tab has in common with the one stored now, or null when
+      // whoever stored it may not have read it. See markOf.
+      const markKey = key => key + "-mark";
+      function sharedList(name, stored) {
+        const before = storedTexts.current[name];
+        if (looseTexts.current[name] || browserStore.get(markKey(LIST_KEYS[name])) !== markOf(stored)) return null;
+        return before === null ? [] : parseList(before);
       }
 
       function saveList(name, list) {
         const key = LIST_KEYS[name], before = storedTexts.current[name], stored = browserStore.get(key);
         let text = JSON.stringify(list);
         if (text === (before ?? "[]") && !looseTexts.current[name]) return;
-        if (lastUid.current) looseTexts.current[name] = true;
-        else {
+        if (lastUid.current) {
+          // Another account has this browser's lists now, and this tab is about to hear of it.
+          const owner = storedOwner();
+          if (owner && owner !== lastUid.current && recorded.current) return;
+          looseTexts.current[name] = true;
+        } else {
           const theirs = stored !== before && parseList(stored);
           if (theirs) {
-            const joined = joinTabs(looseTexts.current[name] ? null : parseList(before), list, theirs);
+            const joined = joinTabs(sharedList(name, stored), list, theirs);
             const joinedText = JSON.stringify(joined);
             if (joinedText !== text) takeList(name, list, joined);
             text = joinedText;
           }
           looseTexts.current[name] = false;
+          browserStore.set(markKey(key), markOf(text)); // first, so it's there when the list is read
         }
         if (browserStore.set(key, text)) {
           storedTexts.current[name] = text;
@@ -3360,6 +3389,7 @@
         const now = {};
         Object.entries(LIST_KEYS).forEach(([name, key]) => {
           let text = stands ? browserStore.get(key) : JSON.stringify(next[name]);
+          if (!stands) browserStore.set(markKey(key), markOf(text));
           if (!stands && !browserStore.set(key, text)) {
             // No room. None is safer than the lists of whoever was here before.
             browserStore.remove(key);
@@ -3376,7 +3406,7 @@
         setIsPrivate(elsewhere ? browserStore.get("movi-private") === "true" : next.isPrivate);
         setSession(null);
         setTvSession(null);
-        setDetailMovie(null);
+        setDetails(null);
         setRemoving(null);
         setGoingPublic(false);
         setShowImport(false);
@@ -3400,9 +3430,10 @@
         if (e.key === IMPORT_KEY) return setLastImport(readImport());
         if (e.key === "movi-sync" && sync) {
           const owner = storedOwner(), signedIn = auth.currentUser;
-          // Signed out there. Firebase can take a while to say so here, and until it did, a
-          // save under way would put the account's name back on this browser's lists.
-          if (owner === null && lastUid.current && recorded.current) return authChanged(null);
+          // Signed out there, and maybe in to another account since. Firebase can take a
+          // while to say so here, and until it did, a save under way would put the old
+          // account's name back on this browser's lists.
+          if (owner !== undefined && owner !== lastUid.current && lastUid.current && recorded.current) return authChanged(null);
           // And in again, before Firebase had noticed that anyone left.
           if (owner && !lastUid.current && signedIn && signedIn.uid === owner) return authChanged(signedIn);
           if (!lastUid.current) sync.signOut();
@@ -3410,14 +3441,17 @@
         }
         if (lastUid.current) return; // the account brings it
         const name = Object.keys(LIST_KEYS).find(n => LIST_KEYS[n] === e.key);
-        const theirs = name && parseList(e.newValue);
+        if (!name) return;
+        // What is stored now, not what the news says: a tab that was asleep or busy hears
+        // it late, one change after another, and some of those lists are long gone.
+        const stored = browserStore.get(e.key);
+        if (stored === storedTexts.current[name]) return;
+        const theirs = parseList(stored);
         if (!theirs || (storedOwner() ?? null) !== (sync ? sync._state().saved.owner : null)) return;
         const mine = listsNow.current[name];
-        const next = joinTabs(e.oldValue === null ? [] : parseList(e.oldValue), mine, theirs);
-        if (browserStore.get(e.key) === e.newValue) {
-          storedTexts.current[name] = e.newValue;
-          looseTexts.current[name] = false;
-        }
+        const next = joinTabs(sharedList(name, stored), mine, theirs);
+        storedTexts.current[name] = stored;
+        looseTexts.current[name] = false;
         if (JSON.stringify(next) !== JSON.stringify(mine)) takeList(name, mine, next);
       };
       useEffect(() => {
@@ -3426,10 +3460,7 @@
         const woken = () => {
           if (document.visibilityState !== "visible" || lastUid.current === undefined) return;
           heard({ key: "movi-sync" });
-          Object.entries(LIST_KEYS).forEach(([name, key]) => {
-            const newValue = browserStore.get(key), oldValue = storedTexts.current[name];
-            if (newValue !== oldValue) heard({ key, oldValue, newValue });
-          });
+          Object.values(LIST_KEYS).forEach(key => heard({ key }));
         };
         window.addEventListener("storage", heard);
         window.addEventListener("pageshow", woken);
@@ -3461,7 +3492,7 @@
         setRankedList(next);
         const there = new Set([...next, ...watchlist].map(m => String(m.id)));
         const back = (importToUndo.watch || []).filter(m => !there.has(String(m.id)));
-        if (back.length) setWatchlist(prev => [...prev, ...back]);
+        if (back.length) setWatchlist(prev => putBack(prev, back, importToUndo.watchOrder));
         keepImport(null);
         showToast("Import undone.");
       }
@@ -3477,7 +3508,7 @@
         // Ranking a title takes it off the watchlist.
         const ranked = new Set(next.map(m => String(m.id)));
         const watch = watchlist.filter(m => ranked.has(String(m.id)));
-        keepImport({ uid: user.uid, at: Date.now(), imported: put.map(m => m.id), watch, ...(replace ? { before: rankedList } : {}) });
+        keepImport({ uid: user.uid, at: Date.now(), imported: put.map(m => m.id), watch, ...(watch.length ? { watchOrder: watchlist.map(m => m.id) } : {}), ...(replace ? { before: rankedList } : {}) });
         if (replace) recordRemoved("movies", idsNotIn(rankedList, next));
         setRankedList(next);
         if (watch.length) {
@@ -3544,7 +3575,7 @@
         var list = evIsTV ? tvRankedList : rankedList;
         var mine = list.find(function(m) { return m.id === evMovie.id; });
         if (evIsTV !== isTV) setMode(evIsTV ? "tv" : "movies");
-        setDetailMovie(mine || evMovie);
+        setDetails({ movie: mine || evMovie, isTV: !!evIsTV });
       }
 
       // Builds the same payload for a title that was ranked earlier.
@@ -3802,6 +3833,7 @@
         try { if (!await createEraser({ db, firebase, uid: target.uid }).isErased()) return; } catch { return; }
         if (deletingRef.current || auth.currentUser !== target) return;
         sync.signOut();
+        sync.disown(target.uid); // the lists here stay, and are nobody's
         afterDeletion("unfinished", false);
       }
 
@@ -3916,8 +3948,8 @@
         // Add the movie being compared to watchlist instead of ranking
         const s = activeSession;
         if (!s) return;
-        setActiveSession(null);
-        handleAddToWatchlist(s.newMovie);
+        handleCancelSession();
+        handleAddToWatchlist(s.newMovie, s._isTV ? "tv" : "movies");
       }
 
       function handleAddToWatchlist(movie, forceType) {
@@ -3995,8 +4027,7 @@
         showToast(`${title.title} ${had ? "re-ranked" : "ranked"} #${index + 1} (${getScore(index, next.length).toFixed(1)}).`, 6000, rankPayload(had || title, next, index, useTV));
       }
 
-      function handleRerank(movie) {
-        const useTV = isTV;
+      function handleRerank(movie, useTV = isTV) {
         // Build the session against the list minus this title, but deliberately
         // do NOT commit that removal to state. A transient shorter list gets
         // picked up by the debounced profile save, and the later re-insert then
@@ -4015,7 +4046,8 @@
       function handleCancelSession() {
         // Nothing was ever removed, so cancelling a re-rank needs no restore.
         setJustRanked(null);
-        setActiveSession(null);
+        setSession(null);
+        setTvSession(null);
       }
 
       function handleChoice(preferNew) {
@@ -4033,15 +4065,17 @@
         }
       }
 
-      function handleRemove(id) {
-        const title = activeList.find(m => m.id === id);
-        if (title) setRemoving({ title, isTV });
+      function handleRemove(id, useTV = isTV) {
+        const title = (useTV ? tvRankedList : rankedList).find(m => m.id === id);
+        // Only a ranked title can have a review, so one being written goes with it.
+        if (title && mayLeaveReview(".movie-detail-box")) setRemoving({ title, isTV: useTV });
       }
       function removeRanked({ title, isTV: fromTV }) {
         setRemoving(null);
         recordRemoved(fromTV ? "tvShows" : "movies", [title.id]);
         (fromTV ? setTvRankedList : setRankedList)(prev => prev.filter(m => m.id !== title.id));
-        closeDetail();
+        setDetails(null);
+        setReviewFor(null);
       }
       function handleClear() {
         recordRemoved(isTV ? "tvShows" : "movies", activeList.map(m => m.id));
@@ -4075,14 +4109,14 @@
 
       function closeDetail() {
         if (!mayLeaveReview(".movie-detail-box")) return false;
-        setDetailMovie(null);
+        setDetails(null);
         setReviewFor(null);
         return true;
       }
 
       function handleViewProfile(uid) {
-        if (detailMovie && !mayLeaveReview(".movie-detail-box")) return;
-        setDetailMovie(null);
+        if (details && !mayLeaveReview(".movie-detail-box")) return;
+        setDetails(null);
         setReviewFor(null);
         setShowAccount(false);
         if (user && uid === user.uid) return handleGoHome();
@@ -4099,6 +4133,7 @@
       function profileReady(card) {
         if (card && card.username && new URLSearchParams(window.location.search).get("u") === card.uid) {
           window.history.replaceState(window.history.state, "", "/u/" + card.username);
+          keepPlace();
         }
         if (scrollTo.current) window.scrollTo(0, scrollTo.current);
         scrollTo.current = null;
@@ -4192,8 +4227,10 @@
         )}
       </>;
       const sessionId = activeSession && activeSession.newMovie.id;
+      const isTaken = !!activeSession && (activeSession._isTV ? [tvRankedIds, tvWatchlistIds] : [rankedIds, watchlistIds]).some(ids => ids.has(sessionId));
+      const detailsTV = !!details && details.isTV;
       const matchup = <ComparisonView session={activeSession} onChoice={handleChoice} onCancel={handleCancelSession}
-        onWatchlist={activeSession && !activeIds.has(sessionId) && !activeWatchlistIds.has(sessionId) ? handleAddToWatchlistFromComparison : null} />;
+        onWatchlist={activeSession && !isTaken ? handleAddToWatchlistFromComparison : null} />;
 
       return (
         <div className={`app-theme ${isTV ? "tv-mode" : ""} ${nightMode ? "night-mode" : ""}`}>
@@ -4238,12 +4275,12 @@
               defaultTab={isTV ? "tv" : "movies"}
               isAdmin={!!user && user.uid === ADMIN_UID}
               onTabChange={(tab) => setMode(tab === "tv" ? "tv" : "movies")}
-              onMovieClick={setDetailMovie}
+              onMovieClick={openDetails}
               ctx={ctx} myMovies={rankedList} myTv={tvRankedList} onToast={showToast} />
           ))}
 
           {/* Kept while a profile is open, so Back finds everything as it was. */}
-          {listsShown.current && <div style={{ display: viewing ? "none" : undefined }}>
+          {listsShown.current && <div ref={listsBox} style={{ display: viewing ? "none" : undefined }}>
           {titleRoute && (
             <TitlePage id={titleRoute.id} isTV={titleRoute.isTV} rankedList={activeList}
               watchlistIds={activeWatchlistIds}
@@ -4271,12 +4308,12 @@
             <>
               <SearchBar key={"search" + isTV} isTV={isTV} onSelect={handleSelectMovie} onBookmark={handleAddToWatchlist}
                 onRerank={handleRerank} rankedIds={activeIds} watchlistIds={activeWatchlistIds} />
-              <Recommendations key={"lists" + isTV} isTV={isTV} onSelect={handleSelectMovie} onOpen={setDetailMovie}
+              <Recommendations key={"lists" + isTV} isTV={isTV} onSelect={handleSelectMovie} onOpen={openDetails}
                 rankedIds={activeIds} watchlistIds={activeWatchlistIds} rankedList={activeList} />
               <RankedList list={activeList} onRemove={handleRemove} onClear={handleClear}
                 onMove={handleMove} onShare={handleShare} user={user}
                 onShareCard={(m) => openShareCardFor(m, isTV)}
-                onMovieClick={setDetailMovie}
+                onMovieClick={openDetails}
                 isPrivate={isPrivate} onTogglePrivate={handleTogglePrivate} canTogglePrivate={canTogglePrivate}
                 loading={isLoading} unreached={isUnreached}
                 onImport={!isTV ? () => setShowImport(true) : undefined}
@@ -4314,13 +4351,13 @@
                 </div>
               ) : (
                 <>
-                  <div className="ranked-header"><h2>Watchlist ({activeWatchlist.length})</h2></div>
+                  <div className="ranked-header"><h2 tabIndex={-1} data-focus-home>Watchlist ({activeWatchlist.length})</h2></div>
                   <p className="watchlist-intro">{isTV ? "TV shows" : "Movies"} you want to see. Once you’ve seen one, rank it.</p>
                   <div className="watchlist-list">
                     {/* Newest first, so a title just added is in view. Stored oldest first, as in the app. */}
                     {[...activeWatchlist].reverse().map(movie => (
                       <div key={movie.id} className="watchlist-item">
-                        <button type="button" className="watchlist-open" onClick={() => setDetailMovie(movie)}>
+                        <button type="button" className="watchlist-open" onClick={() => openDetails(movie)}>
                           <Poster poster={movie.poster} title={movie.title}
                             className={movie.poster ? "ranked-poster" : "ranked-poster-ph poster-placeholder"} />
                           <span className="ranked-item-info">
@@ -4355,11 +4392,12 @@
           </div>}
 
           {matchup}
-          <MovieDetail movie={detailMovie} onClose={closeDetail}
-            onRank={handleSelectMovie} onWatchlist={handleAddToWatchlist}
-            onRerank={handleRerank} onRemove={handleRemove} rankedList={activeList} watchlistIds={activeWatchlistIds} isTV={isTV}
+          <MovieDetail movie={details && details.movie} isTV={detailsTV} onClose={closeDetail}
+            onRank={movie => handleSelectMovie(movie, detailsTV ? "tv" : "movies")} onWatchlist={movie => handleAddToWatchlist(movie, detailsTV ? "tv" : "movies")}
+            onRerank={movie => handleRerank(movie, detailsTV)} onRemove={id => handleRemove(id, detailsTV)}
+            rankedList={detailsTV ? tvRankedList : rankedList} watchlistIds={detailsTV ? tvWatchlistIds : watchlistIds}
             onShareCard={openShareCardFor} onToast={showToast}
-            ctx={ctx} writeReview={!!detailMovie && reviewFor === detailMovie.id} />
+            ctx={ctx} writeReview={!!details && reviewFor === details.movie.id} />
           <ShareCard item={shareCard} user={user} card={account.card} isPrivate={isPrivate}
             onClose={() => setShareCard(null)} onToast={showToast}
             onMakePublic={isPrivate ? handleTogglePrivate : null} />
@@ -4372,7 +4410,7 @@
           )}
           <Toast message={toast}
             actionLabel={justRanked ? "Share" : null}
-            onAction={() => setShareCard(justRanked)}
+            onAction={() => { setShareCard(justRanked); setToast(""); setJustRanked(null); }}
             secondLabel={justRanked && account.uid ? "Review" : null}
             onSecond={() => reviewJustRanked(justRanked)} />
           <AppStoreLink />
