@@ -9,7 +9,7 @@ What was found in a full check of the website and the iPhone app, and what becam
 - **Severity**: data loss or privacy; broken (something doesn’t work); mismatch (it says something untrue, or the website and the app differ); polish.
 - **Status**: *fixed* means the change is in the code on the branch `qa-pass-2026-12`, not that people have it yet. *Partly fixed* says what is left. *Left for the owner* needs a decision. *Not a problem* was looked into and dropped.
 - “Not tried” in a note means the fix was read and built, or tested without a screen, but nobody saw it work.
-- 259 rows: 248 fixed, 5 partly fixed, 3 left for the owner, 3 not a problem or left on purpose. The last 44 were found by reviewing the fixes themselves and by the last full passes.
+- 267 rows: 255 fixed, 5 partly fixed, 4 left for the owner, 3 not a problem or left on purpose. The last 52 were found by reviewing the fixes themselves and by the last full passes.
 
 ## How to pick it up again
 
@@ -282,6 +282,14 @@ What was found in a full check of the website and the iPhone app, and what becam
 | 257 | both | Sign in | a sign-in the owner has switched off | It said “Something went wrong. Please try again.” | polish | fixed | It says the account was removed and where to ask. The app’s was not tried on a screen. |
 | 258 | website | Any page, signing in | several tabs, shared browser | A tab that missed one person signing in could pass their lists on to the next, if the first one’s session had ended by itself. | data loss or privacy | fixed | Came in with the fixes on this branch, so it never went live. Checked in Chromium and in a model of many tabs. |
 | 259 | website | Sign out | browser storage full | It said “Signed out.” but the lists stayed on the page, and went to the next account to sign in. | data loss or privacy | fixed | It says there was no room, and the next account gets nothing. Checked in Chromium. |
+| 260 | website | Any page, signing in | several tabs, shared browser | Titles ranked signed out, and since taken into one account, could also join the next account from a tab that had slept. | data loss or privacy | fixed | The live website does it too. Checked in Chromium. |
+| 261 | website | Any page, signing in | several tabs, shared browser | After a private person, the next person’s public account could turn private, or a private one public. | data loss or privacy | fixed | Came in with the fixes on this branch. Checked in Chromium. |
+| 262 | website | Any page, signing in again | a tab that slept | The last change made offline, such as going private or removing a title, was dropped. | data loss or privacy | fixed | The live website does it too. Checked in Chromium. |
+| 263 | website | Sign out | browser storage nearly full | The lists stayed on the page, or came back once there was room, and the next account got them. | data loss or privacy | fixed | Checked in Chromium. |
+| 264 | website | Any page | a tab that slept while its account was deleted in another | A change there could undo what the next person had ranked offline. | data loss or privacy | fixed | Checked in a model of many tabs. |
+| 265 | website | Sign out | a page left open from the older version | It could put the lists back a moment after signing out in a new page. | data loss or privacy | fixed | Can only happen around the release. Checked in a model of many tabs. |
+| 266 | website | Any page | two tabs, shared browser | A film taken off, then ranked again in one tab just as another tab signed in, was dropped. | data loss or privacy | fixed | Came in with the fixes on this branch. Checked in Chromium. |
+| 267 | website | Sign out | any | Take a film off, sign out within about 2 seconds, rank it again signed out, then sign in: it can disappear. | data loss or privacy | left for the owner | Rare, and the live website does it too. The likely fix changes every sign-in, so it needs its own testing. |
 
 ## Seen but not explained
 
@@ -296,7 +304,7 @@ What was found in a full check of the website and the iPhone app, and what becam
 - **Rules both sides share** (placing, scores, genres, joining lists, search, names, reviews, diary, stats): compared by running the same cases through both.
 - **Words**: every string in the website’s code and the app’s, read next to each other.
 - **Speed**: page loads, reads and the app’s main steps were measured on a Mac, partly with a slowed connection.
-- **Tests on the final code**: website 267 of 267, the app’s shared logic 124 of 124, database rules 87 of 87, the app’s own tests 121 of 121.
+- **Tests on the final code**: website 271 of 271, the app’s shared logic 124 of 124, database rules 87 of 87, the app’s own tests 121 of 121.
 
 ## What was not
 
