@@ -35,3 +35,13 @@ export function watchRegion(locale) {
   const match = /[-_]([A-Za-z]{2})(?:$|[-_])/.exec(String(locale || ""));
   return match ? match[1].toUpperCase() : "US";
 }
+
+// Countries whose names take "the".
+const WITH_THE = new Set(["AE", "BS", "CD", "CF", "DO", "FK", "GB", "GM", "IM", "KM", "KY", "MH", "MP", "MV", "NL", "PH", "SB", "SC", "TC", "US", "VG", "VI"]);
+
+// "the United States", from "US". Empty for a code that isn't a country's.
+export function countryName(region) {
+  let name;
+  try { name = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" }).of(region); } catch { /* not a code */ }
+  return name ? (WITH_THE.has(region) ? "the " : "") + name.replace(" SAR China", "") : "";
+}
