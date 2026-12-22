@@ -6,7 +6,7 @@
     import { mergeImported, orderMatches, parseLetterboxdRatings, ratingsFileName, undoImport } from "./core/letterboxd.mjs";
     import { mergeLists } from "./core/merge.mjs";
     import { joinTabs } from "./core/tabs.mjs";
-    import { backupName, isBeforeRemoval } from "./core/backups.mjs";
+    import { backupNames, isBeforeRemoval } from "./core/backups.mjs";
     import { countryName, watchOptions, watchRegion } from "./core/watch.mjs";
     import { ENOUGH_TO_SUGGEST, createBrowse, favorites, mixed } from "./core/browse.mjs";
     import { searchTitles } from "./core/search.mjs";
@@ -1821,7 +1821,7 @@
               <div className="import-failed-list">{missed.map((name, i) => <div key={i}>{name}</div>)}</div>
             )}
             {found.length > 0 && ranked.length > 0 && (
-              <p>{added === 0 ? "All of them are already in your ranking." : <>
+              <p>{added === 0 ? (already === 1 ? "It’s already in your ranking." : "All of them are already in your ranking.") : <>
                 Merge adds {added === 1 ? "1 new movie" : `${added} new movies`}.
                 {already === 1 ? " 1 you’ve ranked already stays where it is." : already > 1 ? ` ${already} you’ve ranked already stay where they are.` : ""}</>}</p>
             )}
@@ -2216,7 +2216,8 @@
         return () => { live = false; };
       }, [uid]);
       useEffect(load, [load]);
-      const nameOf = ({ label, data }) => backupName(label, data.savedAt && data.savedAt.toDate ? data.savedAt.toDate() : null);
+      const names = useMemo(() => backupNames((items || []).map(({ label, data }) => ({ label, savedAt: data.savedAt && data.savedAt.toDate ? data.savedAt.toDate() : null }))), [items]);
+      const nameOf = ({ label }) => names.get(label);
       const holds = ({ movies = [], tvShows = [] }) => [
         movies.length && movieCount(movies.length),
         tvShows.length && `${tvShows.length} ${tvShows.length === 1 ? "show" : "shows"}`,
@@ -2752,8 +2753,9 @@
               </div>
             </div>
           </article>
-          {ctx && <TitleDiary ctx={ctx} movie={movie} isTV={isTV} />}
-          {ctx && <TitleReviews ctx={ctx} movie={movie} isTV={isTV} myRank={isRanked ? rankIndex + 1 : null} timeAgo={timeAgo} />}
+          {/* Afresh for each account: what one could see isn't for the next. */}
+          {ctx && <TitleDiary key={"d" + ctx.uid + (isTV ? "t" : "m") + movie.id} ctx={ctx} movie={movie} isTV={isTV} />}
+          {ctx && <TitleReviews key={ctx.uid + (isTV ? "t" : "m") + movie.id} ctx={ctx} movie={movie} isTV={isTV} myRank={isRanked ? rankIndex + 1 : null} timeAgo={timeAgo} />}
         </main>
       );
     }
@@ -2812,8 +2814,8 @@
             )}
             {ctx && (
               <div className="movie-detail-reviews">
-                <TitleDiary key={"d" + (isTV ? "t" : "m") + movie.id} ctx={ctx} movie={movie} isTV={isTV} />
-                <TitleReviews key={(isTV ? "t" : "m") + movie.id} ctx={ctx} movie={movie} isTV={isTV} myRank={isRanked ? rankIndex + 1 : null}
+                <TitleDiary key={"d" + ctx.uid + (isTV ? "t" : "m") + movie.id} ctx={ctx} movie={movie} isTV={isTV} />
+                <TitleReviews key={ctx.uid + (isTV ? "t" : "m") + movie.id} ctx={ctx} movie={movie} isTV={isTV} myRank={isRanked ? rankIndex + 1 : null}
                   startWriting={writeReview} timeAgo={timeAgo} />
               </div>
             )}

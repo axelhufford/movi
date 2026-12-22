@@ -9,10 +9,15 @@ export function backupDate(label, savedAt) {
 
 export const isBeforeRemoval = label => label.length > 10;
 
-// "December 4, 2026", with the time for one made before a removal: there can be
-// several of those in a day.
-export function backupName(label, savedAt, locale, timeZone) {
-  const date = backupDate(label, savedAt);
-  const day = date.toLocaleDateString(locale, { month: "long", day: "numeric", year: "numeric", timeZone });
-  return isBeforeRemoval(label) ? `${day}, ${date.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit", timeZone })}` : day;
+// Each copy's name by its label: "December 4, 2026", with the time for one made before
+// a removal, and for any others from the same day here. Two UTC days can be one day here.
+export function backupNames(copies, locale, timeZone) {
+  const named = copies.map(({ label, savedAt }) => {
+    const date = backupDate(label, savedAt);
+    return { label, date, day: date.toLocaleDateString(locale, { month: "long", day: "numeric", year: "numeric", timeZone }) };
+  });
+  const onDay = new Map();
+  named.forEach(({ day }) => onDay.set(day, (onDay.get(day) || 0) + 1));
+  return new Map(named.map(({ label, date, day }) => [label, isBeforeRemoval(label) || onDay.get(day) > 1
+    ? `${day}, ${date.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit", timeZone })}` : day]));
 }

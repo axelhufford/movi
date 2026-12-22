@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { joinTabs } from "../src/core/tabs.mjs";
-import { backupName } from "../src/core/backups.mjs";
+import { backupNames } from "../src/core/backups.mjs";
 
 const asList = ids => ids.map(id => ({ id, title: "T" + id, year: "2000", genre: "Drama", poster: null, rating: null }));
 const ids = list => list.map(m => m.id);
@@ -19,8 +19,12 @@ test("tabs keep each other's titles", () => {
 });
 
 test("a backup shows the day it was made here", () => {
-  const evening = new Date("2026-12-05T03:15:00Z"), name = (label, savedAt) => backupName(label, savedAt, "en-US", "America/New_York").replace(/\u202f/g, " ");
+  const evening = new Date("2026-12-05T03:15:00Z"), names = (...copies) => [...backupNames(copies, "en-US", "America/New_York").values()].map(n => n.replace(/\u202f/g, " "));
+  const name = (label, savedAt) => names({ label, savedAt })[0];
   assert.equal(name("2026-12-05", evening), "December 4, 2026");
   assert.equal(name("2026-12-05T03-15-00", evening), "December 4, 2026, 10:15 PM");
   assert.equal(name("2026-12-05T03-15-00", null), "December 4, 2026, 10:15 PM");
+  // Two days in UTC, one here.
+  assert.deepEqual(names({ label: "2026-12-04", savedAt: new Date("2026-12-04T13:00:00Z") }, { label: "2026-12-05", savedAt: evening }, { label: "2026-12-03", savedAt: new Date("2026-12-03T13:00:00Z") }),
+    ["December 4, 2026, 8:00 AM", "December 4, 2026, 10:15 PM", "December 3, 2026"]);
 });

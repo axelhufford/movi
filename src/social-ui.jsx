@@ -305,12 +305,17 @@ export function UsernameModal({ ctx, user, library, isPrivate, onDone, onLater, 
         <label><input type="radio" name="privacy" checked={hidden} onChange={() => setChoice(true)} /><span><b>Followers you approve</b><small>Only they see your lists and activity.</small></span></label>
         <small>Your name, username, photo and how many titles you’ve ranked are always visible. You can change this later.</small>
       </fieldset>
-      <p><small>Others see your name, username and photo. By saving you agree to <a href="/support#rules" target="_blank" rel="noopener noreferrer">Movirank’s rules</a>: no harassment, hateful or sexual content, or pretending to be someone else. Accounts that break them are removed.</small></p>
+      <RulesNote />
       {error && <div className="auth-error" role="alert">{error}</div>}
       <button className="import-btn import-btn-primary social-wide" disabled={!ok || busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
     </Modal>
   );
 }
+
+// Said wherever a name is chosen.
+const RulesNote = () => (
+  <p><small>Others see your name, username and photo. By saving you agree to <a href="/support#rules" target="_blank" rel="noopener noreferrer">Movirank’s rules</a>: no harassment, hateful or sexual content, or pretending to be someone else. Accounts that break them are removed.</small></p>
+);
 
 // ─── Account settings ───────────────────────────────────────
 export function AccountModal({ ctx, user, card, isPrivate, canTogglePrivate, onTogglePrivate, onInvite, onBackups, onDelete, onAddMethod, onClose, onToast, onCard }) {
@@ -350,6 +355,7 @@ export function AccountModal({ ctx, user, card, isPrivate, canTogglePrivate, onT
       <UsernameField value={name} onChange={setName} social={social} uid={user.uid} current={card.username} onState={setOk} />
       <label className="social-field"><span>Name</span><input className="auth-input" value={shown} maxLength={50} onChange={e => setShown(e.target.value)} /></label>
       {error && <div className="auth-error" role="alert">{error}</div>}
+      {changed && <RulesNote />}
       <button className="import-btn import-btn-primary social-wide" disabled={!changed || !ok || busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
       <label className="social-switch">
         <span><b>Private account</b><small>{isPrivate ? "Only followers you approve see your lists and activity." : "Anyone can follow you and see your lists and activity."}</small></span>
@@ -369,11 +375,14 @@ export function AccountModal({ ctx, user, card, isPrivate, canTogglePrivate, onT
 
 function BlockedModal({ ctx, onClose }) {
   const { people, failed, retry } = usePeople(ctx, [...ctx.connections.blocked].sort());
+  // Everyone's card was asked for; whoever has none has deleted their account.
+  const gone = people ? [...ctx.connections.blocked].filter(uid => !people.some(p => p.uid === uid)).sort().map(uid => ({ uid, displayName: "Deleted account" })) : [];
   return (
     <Modal title="Blocked people" onClose={onClose} closeLabel="Back">
       <p>They can’t follow you or see your rankings while signed in, and aren’t told.</p>
-      {failed ? <Failed what="these people" onRetry={retry} /> : !people ? <Loading /> : people.length === 0 ? <p>You haven’t blocked anyone.</p>
-        : <div className="person-list">{[...people].sort(byName).map(p => <PersonRow key={p.uid} person={p} ctx={ctx} />)}</div>}
+      {failed ? <Failed what="these people" onRetry={retry} /> : !people ? <Loading /> : !people.length && !gone.length ? <p>You haven’t blocked anyone.</p>
+        : <div className="person-list">{[...people].sort(byName).map(p => <PersonRow key={p.uid} person={p} ctx={ctx} />)}
+          {gone.map(p => <div key={p.uid} className="person-row"><div className="person-info"><div className="person-name">{p.displayName}</div></div><FollowButton person={p} ctx={ctx} /></div>)}</div>}
     </Modal>
   );
 }
@@ -749,7 +758,7 @@ function WatchForm({ entry, rewatch, onSave, onCancel, onRemove }) {
       <label className="watch-form-day">Watched <input className="auth-input" type="date" value={day} min="1888-01-01" max={today} required onChange={e => setDay(e.target.value)} /></label>
       <label className="review-spoiler-check"><input type="checkbox" checked={again} onChange={e => setAgain(e.target.checked)} /> Seen it before</label>
       <div className="review-editor-row">
-        {onRemove && <button type="button" className="title-page-btn" disabled={busy} onClick={() => run(onRemove)}>Remove</button>}
+        {onRemove && <button type="button" className="title-page-btn" disabled={busy} onClick={() => run(onRemove)}>Remove from diary</button>}
         <button type="button" className="title-page-btn" disabled={busy} onClick={onCancel}>Cancel</button>
         <button type="submit" className="title-page-btn primary" disabled={busy || !ok}>{busy ? "Saving…" : "Save"}</button>
       </div>
@@ -1129,7 +1138,7 @@ function Following({ ctx, myMovies, myTv, watchlistCounts, me, tools, onFind }) 
   if (failed) return <Failed what="the people you follow" onRetry={retry} />;
   if (!connections.ready || !people) return <Loading />;
   const shown = people.filter(p => connections.following.has(p.uid));
-  if (!shown.length) return <Empty><p>Not following anyone yet.</p><button className="import-btn import-btn-primary" onClick={onFind}>Find people</button></Empty>;
+  if (!shown.length) return <Empty><p>You aren’t following anyone yet.</p><button className="import-btn import-btn-primary" onClick={onFind}>Find people</button></Empty>;
   const score = p => (extra && extra.scores.get(p.uid) != null ? extra.scores.get(p.uid) : null);
   const sorted = [...shown].sort((a, b) => (score(b) ?? -1) - (score(a) ?? -1) || byName(a, b));
   return (
