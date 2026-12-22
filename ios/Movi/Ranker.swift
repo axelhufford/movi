@@ -82,7 +82,7 @@ final class Ranker {
             if Self.askForRatingAfter.contains(count) { ratingMoments += 1 }
         }
         let value = score(index: index, total: store.ranked(kind).count)
-        withAnimation { notice = "\(title.title) \(isNew ? "ranked" : "re-ranked") #\(index + 1) (\(String(format: "%.1f", value)))." }
+        withAnimation { notice = "\(title.title) \(isNew ? "ranked" : "re-ranked") #\(index + 1) (\(formatScore(value)))." }
         shareable = ShareItem(title.id, in: store.ranked(kind), isTV: kind == .tv)
         reviewable = ReviewTarget(title: title, kind: kind)
         if isNew { loggable = ReviewTarget(title: title, kind: kind) }

@@ -52,7 +52,7 @@ struct TitlePage: View {
                 heading(title)
                 if let index { standing(index, of: ranked.count) }
                 if !isGlance { actions(title, whole: whole, isRanked: index != nil) }
-                if !isGlance, social.state == .ready || social.state == .needsUsername, let whole { TitleDiary(title: whole, kind: kind) }
+                if !isGlance, social.keepsDiary, let whole { TitleDiary(title: whole, kind: kind) }
                 if !isGlance, let options = info?.watch[WhereToWatch.region] { WhereToWatch(options: options, region: WhereToWatch.region, theme: theme) }
                 description
                 if !isGlance { TitleReviews(title: title, kind: kind, isRanked: index != nil).padding(.top, 8) }
@@ -101,9 +101,9 @@ struct TitlePage: View {
             let facts = [title.year, title.genre, info?.length, info?.seasons.map { "\($0) season\($0 == 1 ? "" : "s")" }]
             Text(facts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(theme.muted)
             if let rating = info?.title.rating {
-                Label("\(rating.formatted(.number.precision(.fractionLength(1))))/10 on TMDB", systemImage: "star.fill")
+                Label("\(formatScore(rating))/10 on TMDB", systemImage: "star.fill")
                     .font(.subheadline).foregroundStyle(theme.scoreMid)
-                    .accessibilityLabel("Rated \(rating.formatted(.number.precision(.fractionLength(1)))) out of 10 on TMDB")
+                    .accessibilityLabel("Rated \(formatScore(rating)) out of 10 on TMDB")
             }
         }
         .multilineTextAlignment(.center)
@@ -114,12 +114,12 @@ struct TitlePage: View {
         return HStack(spacing: 10) {
             Text("#\(index + 1)").font(.system(.title2, design: .serif, weight: .bold)).foregroundStyle(theme.accentText)
             Text("of \(total) in your ranking").font(.subheadline)
-            Text(value, format: .number.precision(.fractionLength(1))).font(.title3.bold().monospacedDigit()).foregroundStyle(theme.score(value))
+            Text(formatScore(value)).font(.title3.bold().monospacedDigit()).foregroundStyle(theme.score(value))
         }
         .padding(.horizontal, 18).padding(.vertical, 10)
         .background(theme.surface, in: .rect(cornerRadius: 14))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Number \(index + 1) of \(total) in your ranking, score \(value.formatted(.number.precision(.fractionLength(1))))")
+        .accessibilityLabel("Number \(index + 1) of \(total) in your ranking, score \(formatScore(value))")
     }
 
     private func actions(_ title: Title, whole: Title?, isRanked: Bool) -> some View {

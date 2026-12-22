@@ -118,7 +118,7 @@ private struct PushOffer: View {
         if push.permission == .notDetermined && !isDismissed {
             VStack(alignment: .leading, spacing: 10) {
                 Label("Get notified", systemImage: "bell.badge").font(.headline)
-                Text("When someone follows you or likes your posts, and when people you follow review something you’ve ranked.")
+                Text("When someone follows you or likes your posts, and when the people you follow review something you’ve ranked.")
                     .font(.subheadline).foregroundStyle(theme.muted)
                 HStack {
                     Button { Task { await push.ask() } } label: { Text("Turn on").foregroundStyle(.white) }.prominent(theme)
@@ -558,6 +558,10 @@ private struct FollowingList: View {
                 return mine != other ? mine > other : byName(a, b)
             }
         List {
+            if social.followingFailed && !people.isEmpty {
+                Label("Couldn’t refresh. Pull down to try again.", systemImage: "wifi.slash").font(.footnote).foregroundStyle(theme.muted)
+                    .listRowBackground(theme.background)
+            }
             if let awards, !awards.trophies.isEmpty, !people.isEmpty { shelf(awards.trophies) }
             ForEach(people) { person in
                 PersonRow(person: person, theme: theme, badge: awards?.badges[person.uid]) {
@@ -585,7 +589,7 @@ private struct FollowingList: View {
         .overlay {
             if social.following.isEmpty {
                 ContentUnavailableView {
-                    Label("Not following anyone yet", systemImage: "person.2")
+                    Label("You aren’t following anyone yet", systemImage: "person.2")
                 } actions: {
                     Button(action: find) { Text("Find people").foregroundStyle(.white) }.prominent(theme)
                 }
@@ -603,7 +607,7 @@ private struct FollowingList: View {
 private extension FollowingList {
     @ViewBuilder func shelf(_ trophies: [Awards.Trophy]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("🏆 Awards among people you follow").font(.system(.headline, design: .serif, weight: .bold)).accessibilityAddTraits(.isHeader).padding(.horizontal)
+            Text("🏆 Awards among the people you follow").font(.system(.headline, design: .serif, weight: .bold)).accessibilityAddTraits(.isHeader).padding(.horizontal)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 10) {
                     ForEach(trophies) { trophy in

@@ -25,7 +25,7 @@ final class Push: NSObject {
         }
 
         var detail: String? {
-            self == .reviews ? "From people you follow." : nil
+            self == .reviews ? "From the people you follow." : nil
         }
     }
 

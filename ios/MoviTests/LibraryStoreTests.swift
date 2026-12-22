@@ -68,6 +68,16 @@ struct LibraryStoreTests {
         #expect(LibraryStore(file: file).ranked(.movies).count == 4)
     }
 
+    @Test func aRestoredShowIsCountedWhateverMovieHasItsNumber() {
+        let store = LibraryStore(file: file)
+        store.place(title(1), at: 0, in: .movies)
+        var backup = Library()
+        backup.movies = [title(1), title(2)]
+        backup.tvShows = [title(1), title(2)]
+        #expect(store.restore(backup) == 3)
+        #expect(store.ranked(.tv).map(\.id) == [1, 2])
+    }
+
     /// Signed in, with these ranked in the account and every announcement noted.
     private func syncing(_ ids: [Int]) -> (store: LibraryStore, cloud: FakeSync, news: () -> [SyncEdits]) {
         final class News { var edits: [SyncEdits] = [] }

@@ -7,7 +7,8 @@ const cases = JSON.parse(readFileSync(new URL("../shared/fixtures/watch.json", i
 
 test("where to watch still matches the fixtures the app replays", () => {
   for (const c of cases) {
-    if ("locale" in c) assert.equal(watchRegion(c.locale), c.region);
+    if ("country" in c) assert.equal(countryName(c.country), c.name);
+    else if ("locale" in c) assert.equal(watchRegion(c.locale), c.region);
     else assert.deepEqual(watchOptions(c.results, c.region), c.expected);
   }
 });

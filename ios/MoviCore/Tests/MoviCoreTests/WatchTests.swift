@@ -10,8 +10,13 @@ import Testing
     func providers(_ list: Any?) -> [WatchOptions.Provider] {
         (list as! [[String: Any]]).map { .init(id: $0["id"] as! Int, name: $0["name"] as! String, logo: $0["logo"] as? String) }
     }
-    var options = 0, regions = 0
+    var options = 0, regions = 0, countries = 0
     for c in cases {
+        if let country = c["country"] as? String {
+            #expect(countryName(country) ?? "" == c["name"] as? String, "\(country)")
+            countries += 1
+            continue
+        }
         if let locale = c["locale"] as? String {
             #expect(watchRegion(locale) == c["region"] as? String, "\(locale)")
             regions += 1
@@ -29,7 +34,7 @@ import Testing
         }
         options += 1
     }
-    #expect(options == 9 && regions == 8)
+    #expect(options == 9 && regions == 8 && countries > 25)
 }
 
 @Test func titleDetailsCarryWhereToWatch() throws {

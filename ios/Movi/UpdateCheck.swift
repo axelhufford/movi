@@ -70,8 +70,8 @@ struct UpdateBanner: View {
                     .accessibilityHidden(true)
                 Text("Movirank \(update.version) is out.")
                     .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
-                Button("Update") { openURL(update.url) }
-                    .font(.subheadline.bold()).buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                Button { openURL(update.url) } label: { Text("Update").foregroundStyle(.white) }
+                    .prominent(theme).font(.subheadline.bold()).buttonBorderShape(.capsule)
                     .accessibilityLabel("Update Movirank on the App Store")
                 Button { withAnimation { updates.dismiss() } } label: {
                     Label("Not now", systemImage: "xmark").labelStyle(.iconOnly).font(.subheadline.bold()).foregroundStyle(theme.muted)

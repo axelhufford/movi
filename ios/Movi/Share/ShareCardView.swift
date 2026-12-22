@@ -84,7 +84,7 @@ struct ShareCardView: View {
             if let card {
                 Image(uiImage: card.image).resizable().scaledToFit()
                     .clipShape(.rect(cornerRadius: 14)).shadow(color: .black.opacity(0.2), radius: 12, y: 6)
-                    .accessibilityLabel("Card: \(item.title.title), number \(item.rank) of \(item.total), score \(item.score.formatted(.number.precision(.fractionLength(1))))")
+                    .accessibilityLabel("Card: \(item.title.title), number \(item.rank) of \(item.total), score \(formatScore(item.score))")
             } else {
                 RoundedRectangle(cornerRadius: 14).fill(theme.surface).overlay { ProgressView("Building your card…") }
             }
@@ -147,7 +147,7 @@ struct ShareCardView: View {
         do { return try await PhotoSaver.save(data) } catch PhotoSaver.Problem.notAllowed {
             say("Allow Movirank to add photos in Settings")
         } catch {
-            say("Couldn’t save the image")
+            say("Couldn’t save the image. Please try again.")
         }
         return nil
     }

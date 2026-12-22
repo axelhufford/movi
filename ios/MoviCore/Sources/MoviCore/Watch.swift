@@ -71,3 +71,13 @@ public func watchRegion(_ locale: String) -> String {
     let region = parts.dropFirst().first { $0.count == 2 && $0.allSatisfy { $0.isASCII && $0.isLetter } }
     return region.map { $0.uppercased() } ?? "US"
 }
+
+/// Countries whose names take "the".
+private let withThe: Set = ["AE", "BS", "CD", "CF", "DO", "FK", "GB", "GM", "IM", "KM", "KY", "MH", "MP", "MV", "NL", "PH", "SB", "SC", "TC", "US", "VG", "VI"]
+
+/// "the United States", from "US": in English, like the rest of the app. Nil for a code
+/// that isn't a country's.
+public func countryName(_ region: String) -> String? {
+    guard Locale.Region(region).isISORegion, let name = Locale(identifier: "en_US").localizedString(forRegionCode: region) else { return nil }
+    return (withThe.contains(region) ? "the " : "") + name.replacing(" SAR China", with: "")
+}

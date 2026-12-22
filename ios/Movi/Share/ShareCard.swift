@@ -223,7 +223,7 @@ nonisolated struct ShareCard {
         write(label, font, Self.paper, x: frame.midX, baseline: frame.midY + (layout.rankSize * 0.34).rounded(), .center)
     }
 
-    private var scoreText: String { String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), item.score) }
+    private var scoreText: String { formatScore(item.score) }
     private var scoreFont: UIFont { serif(layout.scoreSize, .bold) }
     private var suffixFont: UIFont { serif((layout.scoreSize * 0.36).rounded(), .semibold) }
     private var pillPad: CGFloat { (layout.scoreSize * 0.4).rounded() }

@@ -12,14 +12,9 @@ struct WhereToWatch: View {
     /// The phone's country.
     static var region: String { Locale.current.region?.identifier.uppercased() ?? "US" }
 
-    /// Countries whose names need "the" in a sentence.
-    private static let withArticle: Set = ["AE", "BS", "CD", "CF", "CG", "DO", "GB", "GM", "KM", "MV", "NL", "PH", "PS", "SC", "US"]
-
     /// "Where to watch in the United States".
     static func heading(_ region: String) -> String {
-        // English, like the rest of the app.
-        guard let name = Locale(identifier: "en_US").localizedString(forRegionCode: region) else { return "Where to watch" }
-        return "Where to watch in \(withArticle.contains(region) || name.hasSuffix("Islands") ? "the " : "")\(name)"
+        countryName(region).map { "Where to watch in \($0)" } ?? "Where to watch"
     }
 
     var body: some View {
