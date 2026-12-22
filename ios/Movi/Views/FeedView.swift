@@ -24,9 +24,9 @@ struct FeedView: View {
                     message("See what friends are ranking", "person.2", "Sign in with the account button above to see the people you follow.")
                 case .loading: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .needsUsername:
-                    message("Pick a username", "at", "It's how friends find and follow you.", "Pick a username") { isPicking = true }
+                    message("Pick a username", "at", "It’s how friends find and follow you.", "Pick a username") { isPicking = true }
                 case .failed:
-                    message("Couldn't load your feed", "wifi.slash", "Check your connection and try again.", "Try Again") { social.retry() }
+                    message("Couldn’t load your feed", "wifi.slash", "Check your connection and try again.", "Try again") { social.retry() }
                 case .ready:
                     switch page {
                     case .feed: FeedList(theme: theme) { page = .find }
@@ -51,7 +51,7 @@ struct FeedView: View {
                                 .overlay(alignment: .topTrailing) {
                                     if social.activityBadge > 0 {
                                         Text("\(min(social.activityBadge, 99))").font(.caption2.bold().monospacedDigit()).foregroundStyle(.white)
-                                            .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16).background(theme.accent, in: .capsule)
+                                            .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16).background(theme.fill, in: .capsule)
                                             .offset(x: 10, y: -8)
                                     }
                                 }
@@ -75,7 +75,7 @@ struct FeedView: View {
         } description: {
             Text(text)
         } actions: {
-            if let action { Button(action, action: run).buttonStyle(.borderedProminent) }
+            if let action { Button(action: run) { Text(action).foregroundStyle(.white) }.prominent(theme) }
         }
     }
 }
@@ -118,11 +118,11 @@ private struct PushOffer: View {
         if push.permission == .notDetermined && !isDismissed {
             VStack(alignment: .leading, spacing: 10) {
                 Label("Get notified", systemImage: "bell.badge").font(.headline)
-                Text("When someone follows you or likes your posts, and when people you follow review something you've ranked.")
+                Text("When someone follows you or likes your posts, and when people you follow review something you’ve ranked.")
                     .font(.subheadline).foregroundStyle(theme.muted)
                 HStack {
-                    Button { Task { await push.ask() } } label: { Text("Turn On").foregroundStyle(.white) }.buttonStyle(.borderedProminent)
-                    Button("Not Now") { withAnimation { isDismissed = true } }.buttonStyle(.bordered)
+                    Button { Task { await push.ask() } } label: { Text("Turn on").foregroundStyle(.white) }.prominent(theme)
+                    Button("Not now") { withAnimation { isDismissed = true } }.buttonStyle(.bordered)
                 }
                 .padding(.top, 2)
             }
@@ -140,18 +140,26 @@ private struct FeedList: View {
     @State private var opened: TitleRef?
     @State private var likersOf: Post?
 
+    /// No posts, and nobody to suggest above them.
+    private var isBare: Bool { social.posts?.isEmpty == true && social.feedSuggestions.isEmpty }
+    private var explanation: String { social.following.isEmpty ? "Follow people to see what they’re ranking." : "Nothing yet from the people you follow." }
+
     var body: some View {
         List {
             if social.feedFailed {
-                Label("Couldn't refresh. Pull down to try again.", systemImage: "wifi.slash").font(.footnote).foregroundStyle(theme.muted)
+                Label("Couldn’t refresh. Pull down to try again.", systemImage: "wifi.slash").font(.footnote).foregroundStyle(theme.muted)
                     .listRowBackground(theme.background)
             }
             PushOffer(theme: theme)
             NewConnections(theme: theme)
             SuggestedForYou(theme: theme, seeAll: find)
-            if social.posts?.isEmpty == true && !social.feedSuggestions.isEmpty {
-                Text(social.following.isEmpty ? "Follow people to see what they're ranking." : "Nothing yet from the people you follow.")
-                    .foregroundStyle(theme.muted).listRowBackground(theme.background).listRowSeparator(.hidden)
+            // With only your own posts to show, too.
+            if let posts = social.posts, !isBare, !posts.contains(where: { $0.uid != social.uid }) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(explanation).foregroundStyle(theme.muted)
+                    if social.following.isEmpty { Button("Find people", action: find).buttonStyle(.bordered) }
+                }
+                .listRowBackground(theme.background).listRowSeparator(.hidden)
             }
             ForEach(social.posts ?? []) { post in
                 PostRow(post: post, theme: theme, open: { opened = $0 }, showLikers: { likersOf = post }).listRowBackground(theme.surface)
@@ -171,13 +179,13 @@ private struct FeedList: View {
         .overlay {
             if social.posts == nil && !social.feedFailed {
                 ProgressView()
-            } else if social.posts?.isEmpty == true && social.feedSuggestions.isEmpty {
+            } else if isBare {
                 ContentUnavailableView {
                     Label("Nothing here yet", systemImage: "person.2")
                 } description: {
-                    Text(social.following.isEmpty ? "Follow people to see what they're ranking." : "Nothing yet from the people you follow.")
+                    Text(explanation)
                 } actions: {
-                    if social.following.isEmpty { Button("Find people", action: find).buttonStyle(.borderedProminent) }
+                    if social.following.isEmpty { Button(action: find) { Text("Find people").foregroundStyle(.white) }.prominent(theme) }
                 }
             }
         }
@@ -200,6 +208,7 @@ private struct PostRow: View {
     let open: (TitleRef) -> Void
     let showLikers: () -> Void
     @Environment(Social.self) private var social
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         let person = social.people[post.uid], name = person?.displayName ?? post.displayName
@@ -212,7 +221,9 @@ private struct PostRow: View {
     }
 
     private func heading(_ person: Person?, _ name: String) -> some View {
-        HStack(spacing: 12) {
+        // The buttons go underneath when the words are large.
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
             NavigationLink(value: post.uid) {
                 HStack(spacing: 12) {
                     Avatar(name: name, photo: person?.photo ?? post.photo, size: 38)
@@ -225,14 +236,18 @@ private struct PostRow: View {
                 }
             }
             .navigationLinkIndicatorVisibility(.hidden)
-            .accessibilityHint("Shows \(name)'s rankings")
-            LikeControl(post: post, theme: theme, showLikers: showLikers)
-            if let title = post.aboutTitle {
-                // A button rather than a second link: a link in a list row takes over the whole row.
-                Button { open(TitleRef(title: title, kind: post.isTV ? .tv : .movies, isWhole: false)) } label: { Poster(title: title, size: "w154").frame(width: 34) }
+            .accessibilityHint("Shows \(name)’s rankings")
+            HStack(spacing: 12) {
+                LikeControl(post: post, theme: theme, showLikers: showLikers)
+                if let title = post.aboutTitle {
+                    // A button rather than a second link: a link in a list row takes over the whole row.
+                    Button { open(TitleRef(title: title, kind: post.isTV ? .tv : .movies, isWhole: false)) } label: {
+                        Poster(title: title, size: "w154").frame(width: 34).tapArea(5, 0)
+                    }
                     .buttonStyle(.plain)
                     .accessibilityLabel(title.title)
-                if post.uid != social.uid { TitleMenu(title: title, kind: post.isTV ? .tv : .movies, isWhole: false, theme: theme) }
+                    if post.uid != social.uid { TitleMenu(title: title, kind: post.isTV ? .tv : .movies, isWhole: false, theme: theme) }
+                }
             }
         }
     }
@@ -240,8 +255,8 @@ private struct PostRow: View {
     private func text(_ name: String) -> Text {
         let who = Text(name).bold()
         return switch post.event {
-        case .joined: Text("\(who) joined Movirank!")
-        case .milestone(let count): Text("🎉 \(who) ranked their \(ordinal(count)) \(post.isTV ? "TV show" : "movie")!")
+        case .joined: Text("\(who) joined Movirank")
+        case .milestone(let count): Text("🎉 \(who) ranked their \(ordinal(count)) \(post.isTV ? "TV show" : "movie")")
         case .topTen: Text("\(who)’s top 10 \(post.isTV ? "TV shows" : "movies") changed")
         case .ranked(let title, let rank): Text("\(who) ranked \(Text(title.title).bold()) at #\(rank)\(post.isTV ? " (TV)" : "")")
         case .review(let title, let review):
@@ -261,6 +276,7 @@ private struct LikeControl: View {
 
     var body: some View {
         let likers = social.likers(of: post.id), isMine = post.uid == social.uid, isLiked = social.isLiked(post.id)
+        // Drawn close together, but each is easy to tap: the heart reaches up, the number down.
         VStack(spacing: 0) {
             if !isMine {
                 Button {
@@ -268,18 +284,20 @@ private struct LikeControl: View {
                 } label: {
                     Image(systemName: isLiked ? "heart.fill" : "heart").font(.title3)
                         .foregroundStyle(isLiked ? theme.accent : theme.muted)
-                        .frame(width: 34, height: 30).contentShape(.rect)
+                        .frame(width: 34, height: 30).contentShape(LikeReach(up: likers.isEmpty ? 7 : 14, down: likers.isEmpty ? 7 : 0))
                 }
                 .buttonStyle(.plain)
                 .sensoryFeedback(.selection, trigger: isLiked)
                 .accessibilityLabel(isLiked ? "Unlike" : "Like")
-            } else if !likers.isEmpty {
-                Image(systemName: "heart.fill").font(.caption).foregroundStyle(theme.muted).frame(height: 20).accessibilityHidden(true)
             }
             if !likers.isEmpty {
                 Button(action: showLikers) {
-                    Text("\(likers.count)").font(.caption.monospacedDigit()).foregroundStyle(theme.muted)
-                        .frame(minWidth: 34, minHeight: 22).contentShape(.rect)
+                    VStack(spacing: 0) {
+                        if isMine { Image(systemName: "heart.fill").font(.caption).foregroundStyle(theme.muted).frame(height: 20) }
+                        Text("\(likers.count)").font(.caption.monospacedDigit()).foregroundStyle(theme.muted)
+                            .frame(minWidth: 34, minHeight: 22)
+                    }
+                    .contentShape(LikeReach(up: isMine ? 2 : 0, down: isMine ? 2 : 16))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(likers.count) \(likers.count == 1 ? "like" : "likes")")
@@ -290,11 +308,20 @@ private struct LikeControl: View {
     }
 }
 
+/// The room to tap a heart or its number, which sit one above the other.
+private nonisolated struct LikeReach: Shape {
+    let up, down: CGFloat
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX - 5, y: rect.minY - up, width: rect.width + 10, height: rect.height + up + down))
+    }
+}
+
 /// Everyone who liked a post, newest first.
 private struct LikersView: View {
     let post: Post
     let theme: Theme
     @Environment(Social.self) private var social
+    @State private var isLoaded = false
 
     var body: some View {
         let uids = social.likers(of: post.id), people = uids.compactMap { social.people[$0] }
@@ -307,9 +334,15 @@ private struct LikersView: View {
         .navigationTitle("Liked by")
         .overlay {
             if uids.isEmpty { ContentUnavailableView("No likes yet", systemImage: "heart") }
-            else if people.isEmpty { ProgressView() }
+            else if people.isEmpty {
+                if isLoaded { LoadFailed { await social.load(uids) } } else { ProgressView() }
+            }
         }
-        .task(id: uids) { await social.load(uids) }
+        .noticeBar()
+        .task(id: uids) {
+            await social.load(uids)
+            if !Task.isCancelled { isLoaded = true }
+        }
     }
 }
 
@@ -319,14 +352,25 @@ private struct ActivityView: View {
     @Environment(Social.self) private var social
     @Environment(Ranker.self) private var ranker
     @State private var opened: TitleRef?
+    @State private var isLoaded = false
+    @Environment(\.dynamicTypeSize) private var textSize
+    /// Coming back from a person or title is the same visit, so what's new stays marked.
+    @State private var hasSeen = false
 
     var body: some View {
         let theme = Theme.of(ranker.kind), posts = social.likedPosts, since = social.activityShownSince
+        let uids = Set(social.activity.map(\.uid))
         let items = social.activity.filter { social.people[$0.uid] != nil }
-        List(items) { item in
+        List {
+          if social.received != nil && social.activityFailed {
+              Label("Couldn’t refresh. Pull down to try again.", systemImage: "wifi.slash").font(.footnote).foregroundStyle(theme.muted)
+                  .listRowBackground(theme.background)
+          }
+          ForEach(items) { item in
             if let person = social.people[item.uid] {
                 let post = item.post.flatMap { posts[$0] }
-                HStack(spacing: 12) {
+                let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+                layout {
                     NavigationLink(value: item.uid) {
                         HStack(spacing: 12) {
                             Avatar(name: person.displayName, photo: person.photo, size: 38)
@@ -353,27 +397,40 @@ private struct ActivityView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityHint(item.at > since ? "New" : "")
             }
+          }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(theme.background)
         .navigationTitle("Activity")
         .navigationDestination(item: $opened) { TitlePage(ref: $0) }
-        .refreshable { await social.loadActivity() }
+        .refreshable { await load() }
         .overlay {
             if social.received == nil && social.activityFailed {
-                ContentUnavailableView("Couldn't load", systemImage: "wifi.slash", description: Text("Check your connection and pull down to try again."))
+                LoadFailed { await load() }
             } else if social.received == nil {
                 ProgressView()
             } else if social.activity.isEmpty {
-                ContentUnavailableView("Nothing yet", systemImage: "heart", description: Text("When people like your posts or follow you, you'll see it here."))
+                ContentUnavailableView("Nothing yet", systemImage: "heart", description: Text("When people like your posts or follow you, you’ll see it here."))
+            } else if items.isEmpty {
+                if isLoaded { LoadFailed { await load() } } else { ProgressView() }
             }
         }
-        .task {
-            await social.loadActivity()
-            await social.load(Set(social.activity.map(\.uid)))
+        .noticeBar()
+        .task { await load() }
+        // Someone may turn up who hasn't been seen before.
+        .task(id: uids) { await social.load(uids) }
+        .onAppear {
+            guard !hasSeen else { return }
+            hasSeen = true
+            social.seeActivity()
         }
-        .onAppear { social.seeActivity() }
+    }
+
+    private func load() async {
+        await social.loadActivity()
+        await social.load(Set(social.activity.map(\.uid)))
+        if !Task.isCancelled { isLoaded = true }
     }
 }
 
@@ -391,16 +448,16 @@ struct TitleMenu: View {
     var body: some View {
         let isRanked = ranker.isRanked(title.id, in: kind), isWaiting = ranker.isOnWatchlist(title.id, in: kind)
         if isRanked {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.muted).accessibilityLabel("You've ranked this").frame(width: 32)
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.muted).accessibilityLabel("You’ve ranked this").frame(width: 32)
         } else {
             Menu {
                 Button("Rank it", systemImage: "list.number") { act { ranker.start($0, in: kind) } }
-                Button(isWaiting ? "Remove from Watchlist" : "Add to Watchlist", systemImage: isWaiting ? "bookmark.slash" : "bookmark") {
+                Button(isWaiting ? "Remove from watchlist" : "Add to watchlist", systemImage: isWaiting ? "bookmark.slash" : "bookmark") {
                     if isWaiting { ranker.toggleWatchlist(title, in: kind) } else { act { ranker.toggleWatchlist($0, in: kind) } }
                 }
             } label: {
                 Image(systemName: isWaiting ? "bookmark.fill" : "plus.circle").font(.title3).foregroundStyle(theme.accentText)
-                    .frame(width: 32, height: 44).contentShape(.rect)
+                    .frame(width: 32, height: 44).tapArea(6, 0)
             }
             .disabled(isBusy)
             .accessibilityLabel("\(title.title): rank it or add it to your watchlist")
@@ -411,7 +468,7 @@ struct TitleMenu: View {
         if isWhole { return run(title) }
         isBusy = true
         Task {
-            if let whole = await details.find(title.id, kind) { run(whole) } else { ranker.notice = "Couldn't load \(title.title). Check your connection." }
+            if let whole = await details.find(title.id, kind) { run(whole) } else { ranker.notice = "Couldn’t load \(title.title). Check your connection and try again." }
             isBusy = false
         }
     }
@@ -436,7 +493,7 @@ private struct FollowersList: View {
             PersonRow(person: person, theme: theme) { FollowButton(person: person, theme: theme) }
                 .disabled(busy.contains(person.uid))
                 .swipeActions { Button("Remove", role: .destructive) { removing = person } }
-                .contextMenu { Button("Remove Follower", systemImage: "person.badge.minus", role: .destructive) { removing = person } }
+                .contextMenu { Button("Remove follower", systemImage: "person.badge.minus", role: .destructive) { removing = person } }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -446,7 +503,7 @@ private struct FollowersList: View {
             Button("Remove", role: .destructive) { remove(person) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("They won't be told. They can follow you again.")
+            Text("They won’t be told. They can follow you again.")
         }
         .overlay {
             if uids.isEmpty {
@@ -455,16 +512,15 @@ private struct FollowersList: View {
                 } description: {
                     Text("Invite friends to follow you.")
                 } actions: {
-                    Button("Find people", action: find).buttonStyle(.borderedProminent)
+                    Button(action: find) { Text("Find people").foregroundStyle(.white) }.prominent(theme)
                 }
             } else if people.isEmpty {
-                if isLoaded { ContentUnavailableView("Couldn't load", systemImage: "wifi.slash", description: Text("Check your connection and try again.")) }
-                else { ProgressView() }
+                if isLoaded { LoadFailed { await social.load(uids) } } else { ProgressView() }
             }
         }
         .task(id: uids) {
             await social.load(uids)
-            isLoaded = true
+            if !Task.isCancelled { isLoaded = true }
         }
         // Looking here counts as seeing everyone, so the Feed stops calling them new.
         .onAppear { social.seeAllFollowers() }
@@ -488,6 +544,7 @@ private struct FollowingList: View {
     @State private var awards: Awards?
     @State var trophy: Awards.Trophy?
     @State private var opened: Opened?
+    @State private var isLoaded = false
 
     private struct Opened: Hashable { let uid: String }
     private struct Entrants: Equatable { let rankings: [String: Rankings]?, mine: Rankings }
@@ -496,7 +553,10 @@ private struct FollowingList: View {
         let library = store.library
         let scores = (social.rankings ?? [:]).compactMapValues { Social.match(library, $0) }
         let people = social.following.compactMap { social.people[$0] }
-            .sorted { (scores[$0.uid] ?? -1, $1.displayName, $1.uid) > (scores[$1.uid] ?? -1, $0.displayName, $0.uid) }
+            .sorted { a, b in
+                let mine = scores[a.uid] ?? -1, other = scores[b.uid] ?? -1
+                return mine != other ? mine > other : byName(a, b)
+            }
         List {
             if let awards, !awards.trophies.isEmpty, !people.isEmpty { shelf(awards.trophies) }
             ForEach(people) { person in
@@ -527,13 +587,16 @@ private struct FollowingList: View {
                 ContentUnavailableView {
                     Label("Not following anyone yet", systemImage: "person.2")
                 } actions: {
-                    Button("Find people", action: find).buttonStyle(.borderedProminent)
+                    Button(action: find) { Text("Find people").foregroundStyle(.white) }.prominent(theme)
                 }
             } else if people.isEmpty {
-                ProgressView()
+                if isLoaded { LoadFailed { await social.loadFollowing(force: true) } } else { ProgressView() }
             }
         }
-        .task(id: social.following) { await social.loadFollowing() }
+        .task(id: social.following) {
+            await social.loadFollowing()
+            if !Task.isCancelled { isLoaded = true }
+        }
     }
 }
 
@@ -586,7 +649,7 @@ struct MatchBadge: View {
         Button { isShown = true } label: {
             Text("\(score)%").font(.subheadline.bold().monospacedDigit())
                 .foregroundStyle(score >= 70 ? theme.scoreHigh : score >= 40 ? theme.scoreMid : theme.muted)
-                .padding(.vertical, 4).contentShape(.rect)
+                .padding(.vertical, 4).tapArea(6, 8)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel("\(score) percent match with your rankings")
@@ -608,6 +671,6 @@ struct MatchBadge: View {
     /// Matches `computeCompatibility`: mostly how alike the shared titles are placed,
     /// partly how many titles are shared.
     static func explanation(_ name: String?) -> String {
-        "How alike \(name.map { "your rankings and \($0)'s" } ?? "your rankings") are. It looks at the movies and shows you've both ranked: mostly whether you put them in similar places, and partly how many you have in common."
+        "How alike \(name.map { "your rankings and \($0)’s" } ?? "your rankings") are. It looks at the movies and shows you’ve both ranked: mostly whether you put them in similar places, and partly how many you have in common."
     }
 }
