@@ -1,6 +1,7 @@
 // The Firestore side of the sync engine (src/core/sync.mjs). `firebase` and the
 // database are passed in, so tests can point this at the emulator.
 import { cardFields, nameKeys } from "./core/people.mjs";
+import { LISTS, sameList } from "./core/sync.mjs";
 
 const KEEP_BACKUPS = 30;
 
@@ -8,7 +9,9 @@ const KEEP_BACKUPS = 30;
 // step with its lists and privacy.
 // documents: where Firestore's REST API keeps this database's documents.
 // token(uid): that account's sign-in token.
-export function createCloud({ db, firebase, identity, documents, token, hasCard = () => false }) {
+// onCard(card): the public card, as a save has just written it.
+// onElsewhere(uid): the profile was changed by something other than this page.
+export function createCloud({ db, firebase, identity, documents, token, hasCard = () => false, onCard = () => {}, onElsewhere = () => {} }) {
   const profile = uid => db.collection("profiles").doc(uid);
   const backups = uid => profile(uid).collection("backups");
 
@@ -31,41 +34,68 @@ export function createCloud({ db, firebase, identity, documents, token, hasCard 
     return rows.filter(row => row.document).map(row => row.document.name.split("/").pop());
   }
 
+  // The last save seen, and the one being made here, which the listener can hear of
+  // before it's known to have worked.
+  let seen = { uid: null, rev: null }, making = null;
+  function noteRev(uid, rev) {
+    if (seen.uid === uid && seen.rev !== rev) onElsewhere(uid);
+    seen = { uid, rev };
+  }
+
   return {
     watch(uid, onProfile, onError) {
       return profile(uid).onSnapshot({ includeMetadataChanges: true }, snap => {
         // Only what the server has confirmed. A cached "no profile" while
         // offline must never be mistaken for an account with nothing in it.
         if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
-        onProfile(snap.exists ? snap.data() : null);
+        const profile = snap.exists ? snap.data() : null, rev = (profile && profile.rev) || 0;
+        if (rev !== making) noteRev(uid, rev);
+        onProfile(profile);
       }, onError);
     },
 
     async transact(uid, update) {
+      const withItsCard = hasCard(uid);
+      let written = null;
       const run = withCard => db.runTransaction(async tx => {
+        written = making = null;
         const snap = await tx.get(profile(uid));
         const card = withCard ? await tx.get(db.collection("users").doc(uid)) : null;
-        const fields = update(snap.exists ? snap.data() : null);
+        const stored = snap.exists ? snap.data() : null;
+        noteRev(uid, (stored && stored.rev) || 0);
+        const fields = update(stored);
         if (!fields) return;
+        making = fields.rev;
+        // Lists the account already holds as they are needn't be sent again. Judged by
+        // the copy read here, which nothing can change before this is saved.
+        const sent = { ...fields };
+        LISTS.forEach(name => { if (stored && Array.isArray(stored[name]) && sameList(stored[name], fields[name])) delete sent[name]; });
         tx.set(profile(uid), {
           ...identity(),
-          ...fields,
+          ...sent,
           updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
         }, { merge: true });
         if (card && card.exists) {
           const { displayName, username } = card.data();
-          tx.set(card.ref, { ...cardFields(fields, fields.isPrivate), nameKeys: nameKeys(displayName, username), photoURL: identity().photoURL }, { merge: true });
+          const shown = { ...cardFields(fields, fields.isPrivate), nameKeys: nameKeys(displayName, username), photoURL: identity().photoURL };
+          tx.set(card.ref, shown, { merge: true });
+          written = { uid, ...card.data(), ...shown };
         }
       });
-      if (!hasCard(uid)) return run(false);
       try {
-        await run(true);
-      } catch (e) {
-        if (e.code !== "permission-denied") throw e;
-        // Never let a card that can't be written hold up someone's rankings. (It
-        // may also have been another device saving first; either way, go again.)
-        await run(false);
+        try {
+          await run(withItsCard);
+        } catch (e) {
+          if (e.code !== "permission-denied" || !withItsCard) throw e;
+          // Never let a card that can't be written hold up someone's rankings. (It
+          // may also have been another device saving first; either way, go again.)
+          await run(false);
+        }
+        if (making !== null) seen = { uid, rev: making };
+      } finally {
+        making = null;
       }
+      if (written) onCard(written);
     },
 
     // Labels are dates, or dates with a time, so they sort oldest first. The

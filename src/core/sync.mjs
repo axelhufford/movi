@@ -34,7 +34,7 @@ function toLibrary(source) {
   return library;
 }
 
-const sameList = (a, b) => JSON.stringify(a.map(storedTitle)) === JSON.stringify(b.map(storedTitle));
+export const sameList = (a, b) => JSON.stringify(a.map(storedTitle)) === JSON.stringify(b.map(storedTitle));
 const isEmpty = library => LISTS.every(name => library[name].length === 0);
 
 // Moves edits made since `seen` onto `next`, for when something changed while a
