@@ -17,6 +17,7 @@ export function createSocial({ db, firebase }) {
   const users = db.collection("users"), usernames = db.collection("usernames"), follows = db.collection("follows");
   const blocks = db.collection("blocks"), activity = db.collection("activity"), profiles = db.collection("profiles");
   const cards = new Map(); // uid -> { card, at }
+  const asking = new Map(); // uid -> the request bringing its card
   const FRESH = 5 * 60 * 1000;
   // A transaction fails without a connection; a plain write would wait for one.
   const commit = work => db.runTransaction(async tx => { work(tx); });
@@ -26,15 +27,46 @@ export function createSocial({ db, firebase }) {
     cards.set(snap.id, { card, at: Date.now() });
     return card;
   };
+  // After a change: whatever was known, or is on its way, may be from before it.
+  const drop = uid => { cards.delete(uid); asking.delete(uid); };
 
+  // Brings these cards: a promise of a Map of uid -> card, null for someone without one.
+  function askCards(part) {
+    const request = users.where(firebase.firestore.FieldPath.documentId(), "in", part).get(SERVER).then(snap => {
+      const got = new Map(part.map(uid => [uid, null]));
+      snap.docs.forEach(d => got.set(d.id, { uid: d.id, ...d.data() }));
+      // Only what nobody has changed or asked for again since.
+      got.forEach((card, uid) => { if (asking.get(uid) === request) cards.set(uid, { card, at: Date.now() }); });
+      return got;
+    }).finally(() => part.forEach(uid => { if (asking.get(uid) === request) asking.delete(uid); }));
+    part.forEach(uid => asking.set(uid, request));
+    return request;
+  }
+
+  // Someone being asked for already isn't asked for twice, unless it has to be `fresh`.
   async function getCards(uids, { fresh = false } = {}) {
-    const want = [...new Set(uids)].filter(uid => fresh || !cards.has(uid) || Date.now() - cards.get(uid).at > FRESH);
-    await Promise.all(chunks(want, IN).map(async part => {
-      const snap = await users.where(firebase.firestore.FieldPath.documentId(), "in", part).get(SERVER);
-      part.forEach(uid => cards.set(uid, { card: null, at: Date.now() }));
-      snap.docs.forEach(keep);
-    }));
-    return new Map(uids.map(uid => [uid, (cards.get(uid) || {}).card]).filter(([, card]) => card));
+    const found = new Map(), want = [], waits = new Set();
+    new Set(uids).forEach(uid => {
+      const held = cards.get(uid);
+      if (!fresh && held && Date.now() - held.at <= FRESH) found.set(uid, held.card);
+      else if (!fresh && asking.has(uid)) waits.add(asking.get(uid));
+      else want.push(uid);
+    });
+    const answers = await Promise.all([...waits, ...chunks(want, IN).map(askCards)]);
+    answers.forEach(got => got.forEach((card, uid) => { if (!found.has(uid)) found.set(uid, card); }));
+    return new Map([...new Set(uids)].map(uid => [uid, found.get(uid)]).filter(([, card]) => card));
+  }
+
+  // My card as a save has just written it. onCard(fn) hears of each one.
+  const listeners = new Set();
+  function cardSaved(card) {
+    drop(card.uid);
+    cards.set(card.uid, { card, at: Date.now() });
+    listeners.forEach(tell => tell(card));
+  }
+  function onCard(tell) {
+    listeners.add(tell);
+    return () => listeners.delete(tell);
   }
 
   // Claims `name`, and makes the account's card (and an empty profile, for a new
@@ -66,7 +98,7 @@ export function createSocial({ db, firebase }) {
       tx.set(cardRef, fields);
       if (old && old !== name) tx.delete(usernames.doc(old));
     });
-    cards.delete(user.uid);
+    drop(user.uid);
     // The name is theirs by now, even if the card can't be read back.
     const card = await getCards([user.uid]).then(m => m.get(user.uid), () => null);
     return { card: card || written, created };
@@ -80,7 +112,7 @@ export function createSocial({ db, firebase }) {
       && JSON.stringify(card.top || []) === JSON.stringify(next.top) && JSON.stringify(card.nameKeys || []) === JSON.stringify(next.nameKeys);
     if (same) return false;
     await users.doc(card.uid).update(next);
-    cards.delete(card.uid);
+    drop(card.uid);
     return true;
   }
 
@@ -98,7 +130,7 @@ export function createSocial({ db, firebase }) {
   async function setDisplayName(uid, name, username) {
     const shown = name.trim();
     await commit(tx => tx.update(users.doc(uid), { displayName: shown, nameLower: shown.toLowerCase(), nameKeys: nameKeys(shown, username) }));
-    cards.delete(uid);
+    drop(uid);
   }
 
   // ─── Connections ──────────────────────────────────────────
@@ -205,12 +237,14 @@ export function createSocial({ db, firebase }) {
 
   // The newest posts from these people, newest first. Public posts need no
   // lookup, so they're asked for at once (one query per 30 people), alongside the
-  // cards that say who is private; then one query for each private person.
+  // cards that say who is private; then one query for each private person, no further
+  // back than the public posts that will show.
   async function feed(uids, limit = 30, me = null) {
     let problem = null, worked = false;
-    const read = async query => {
+    const read = async (query, oldest) => {
       try {
-        const snap = await query.orderBy("timestamp", "desc").limit(limit).get(SERVER);
+        const newest = query.orderBy("timestamp", "desc");
+        const snap = await (oldest ? newest.endAt(oldest) : newest).limit(limit).get(SERVER);
         worked = true;
         return snap.docs.map(d => { const post = readablePost(d.data(), me); return post && { ...post, _id: d.id }; }).filter(Boolean);
       } catch (e) {
@@ -226,9 +260,10 @@ export function createSocial({ db, firebase }) {
       ...chunks(uids, IN).map(part => read(activity.where("uid", "in", part).where("visibility", "==", "public"))),
     ]);
     const closed = uids.filter(uid => known.get(uid) && known.get(uid).isPrivate);
-    const shut = await Promise.all(closed.map(uid => read(activity.where("uid", "==", uid))));
-    if (problem && !worked) throw problem;
     const time = e => (e.timestamp && e.timestamp.toMillis ? e.timestamp.toMillis() : 0);
+    const last = open.flat().sort((a, b) => time(b) - time(a))[limit - 1];
+    const shut = await Promise.all(closed.map(uid => read(activity.where("uid", "==", uid), last && time(last) ? last.timestamp : null)));
+    if (problem && !worked) throw problem;
     const byId = new Map([...open, ...shut].flat().map(e => [e._id, e]));
     return [...byId.values()].sort((a, b) => time(b) - time(a)).slice(0, limit);
   }
@@ -289,27 +324,72 @@ export function createSocial({ db, firebase }) {
     const ref = activity.doc(reviewId(me, movie.id, isTV));
     const who = { displayName: identity.displayName, photoURL: identity.photoURL || null };
     const at = Number.isInteger(rank) ? rank : null;
-    if (had) return commit(tx => tx.update(ref, { text, spoilers: !!spoilers, rank: at, editedAt: now(), ...who }));
-    return commit(tx => tx.set(ref, {
+    return commit(tx => (had ? tx.update(ref, { text, spoilers: !!spoilers, rank: at, editedAt: now(), ...who }) : tx.set(ref, {
       uid: me, ...who, timestamp: now(), type: "review", movie: { id: movie.id, title: movie.title, poster: movie.poster || null },
       rank: at, count: null, isTV: !!isTV, visibility: isPrivate ? "followers" : "public", text, spoilers: !!spoilers,
-    }));
+    }))).finally(forgetReviews);
+  }
+
+  // My reviews and the ranks on them, kept so that ranking a title doesn't read them all
+  // again: { me, at, newest, list }. `newest` is when I last posted anything, for asking
+  // whether another device has posted since.
+  let myReviews = null, reviewChanges = 0;
+  // Something may have changed them. A check under way won't put its older list back.
+  function forgetReviews() {
+    myReviews = null;
+    reviewChanges++;
+  }
+  const RECENT = 20;
+
+  async function readMyReviews(me) {
+    const posts = activity.where("uid", "==", me).orderBy("timestamp", "desc");
+    const reviewsIn = snap => snap.docs.map(d => ({ _id: d.id, ...d.data() })).filter(p => p.type === "review")
+      .map(p => ({ _id: p._id, movieId: p.movie && p.movie.id, isTV: !!p.isTV, rank: p.rank }));
+    // A post still being sent has no time yet.
+    const newestIn = snap => snap.docs.map(d => d.data().timestamp).find(Boolean) || null;
+    const held = myReviews;
+    if (held && held.me === me && Date.now() - held.at <= FRESH) {
+      const since = await (held.newest ? posts.endBefore(held.newest) : posts).limit(RECENT).get(SERVER);
+      if (since.docs.length < RECENT) {
+        const found = reviewsIn(since), ids = new Set(found.map(r => r._id));
+        return { ...held, newest: newestIn(since) || held.newest, list: [...held.list.filter(r => !ids.has(r._id)), ...found] };
+      }
+    }
+    const newest = newestIn(await posts.limit(1).get(SERVER));
+    const list = reviewsIn(await activity.where("uid", "==", me).where("type", "==", "review").get(SERVER));
+    return { me, at: Date.now(), newest, list };
   }
 
   // Moves the rank on my reviews to where their titles stand in my lists now. Safe to
-  // run again: it only touches reviews that are wrong. Returns how many moved.
-  async function moveReviewRanks(me, { movies, tvShows }) {
-    const snap = await activity.where("uid", "==", me).where("type", "==", "review").get(SERVER);
-    const mine = snap.docs.map(d => {
-      const data = d.data();
-      return { _id: d.id, movieId: data.movie && data.movie.id, isTV: !!data.isTV, rank: data.rank };
-    });
-    const changes = reviewRankChanges(mine, movies, tvShows);
-    for (let i = 0; i < changes.length; i += 400) {
-      const batch = db.batch();
-      changes.slice(i, i + 400).forEach(c => batch.update(activity.doc(c.id), { rank: c.rank }));
-      await batch.commit();
+  // run again: it only touches reviews that are wrong. Returns how many moved. One at a
+  // time, as each starts from the ranks the one before left; only the newest lists count.
+  let checks = { me: null, asked: 0, last: Promise.resolve() };
+  function moveReviewRanks(me, lists) {
+    if (checks.me !== me) checks = { me, asked: 0, last: Promise.resolve() };
+    const queue = checks, turn = ++queue.asked;
+    const check = queue.last.then(() => (turn === queue.asked ? checkReviewRanks(me, lists) : 0));
+    queue.last = check.catch(() => {});
+    return check;
+  }
+
+  async function checkReviewRanks(me, { movies, tvShows }) {
+    const before = reviewChanges, kept = !!myReviews;
+    const mine = await readMyReviews(me);
+    const changes = reviewRankChanges(mine.list, movies, tvShows);
+    try {
+      for (const part of chunks(changes, 400)) {
+        const batch = db.batch();
+        part.forEach(c => batch.update(activity.doc(c.id), { rank: c.rank }));
+        await batch.commit();
+      }
+    } catch (e) {
+      forgetReviews();
+      // A review kept here may have been deleted on another device.
+      if (kept) return checkReviewRanks(me, { movies, tvShows });
+      throw e;
     }
+    const moved = new Map(changes.map(c => [c.id, c.rank]));
+    if (before === reviewChanges) myReviews = { ...mine, list: mine.list.map(r => (moved.has(r._id) ? { ...r, rank: moved.get(r._id) } : r)) };
     return changes.length;
   }
 
@@ -350,7 +430,9 @@ export function createSocial({ db, firebase }) {
   async function deleteReview(review) {
     const ref = activity.doc(review._id);
     const liked = await ref.collection("likes").get(SERVER);
-    for (const part of chunks([...liked.docs.map(d => d.ref), ref], 400)) await commit(tx => part.forEach(doc => tx.delete(doc)));
+    try {
+      for (const part of chunks([...liked.docs.map(d => d.ref), ref], 400)) await commit(tx => part.forEach(doc => tx.delete(doc)));
+    } finally { forgetReviews(); }
   }
 
   // Who may see my older posts follows my privacy. Safe to run again: it only
@@ -440,6 +522,6 @@ export function createSocial({ db, firebase }) {
     getCards, claimUsername, refreshCard, usernameFree, uidFor, setDisplayName,
     watchConnections, follow, unfollow, removeFollower, approve, approveAll, block, unblock, report, people,
     feed, likes, like, unlike, likesOnMine, reviewsOf, saveReview, deleteReview, moveReviewRanks, diary, watchesOfTitle, logWatch, changeWatch, deleteWatch, matchPostsToPrivacy, search, suggestFriends, suggestTaste, suggestFollowBack, suggestAlike, suggestNew, visibleProfiles,
-    forget: uid => cards.delete(uid),
+    forget: drop, cardSaved, onCard, reviewsChanged: forgetReviews,
   };
 }
