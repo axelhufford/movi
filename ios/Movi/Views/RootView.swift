@@ -25,6 +25,9 @@ struct RootView: View {
     /// From a movirank.com link: a profile or title to show.
     @Binding private var webLink: WebLink?
     @State private var opened: Opened?
+    /// Waits for a matchup, card or review that's already open.
+    @State private var arrived: Opened?
+    @Environment(\.accessibilityVoiceOverEnabled) private var isReadAloud
 
     init(store: LibraryStore, link: Binding<WidgetLink?>, webLink: Binding<WebLink?> = .constant(nil)) {
         _ranker = State(initialValue: Ranker(store: store))
@@ -61,25 +64,25 @@ struct RootView: View {
             // Lists that couldn't be read aren't empty.
             if store.loadError == nil { WidgetFeed.update(store.library) }
         }
-        .tint(Theme.of(ranker.kind).accent)
         // Load the catalog before the first search needs it.
         .task { await Catalog.warmUp() }
-        .fullScreenCover(item: $ranker.matchup) { matchup in
-            let title = matchup.session.newTitle
-            let canWait = !ranker.isRanked(title.id, in: matchup.kind) && !ranker.isOnWatchlist(title.id, in: matchup.kind)
-            MatchupView(session: matchup.session, kind: matchup.kind,
-                        onWatchLater: canWait ? { ranker.watchLater(title, in: matchup.kind) } : nil) { session in
-                ranker.finish(session, in: matchup.kind)
-            }
-        }
-        .sheet(item: $ranker.sharing) { ShareCardView(item: $0) }
-        .sheet(item: $ranker.reviewing) { ReviewEditor(title: $0.title, kind: $0.kind, mine: nil, lookUp: true) }
+        // A page opened from a link shows these itself, over it.
+        .modifier(RankerScreens(ranker: ranker, isOnTop: opened == nil))
         .onChange(of: webLink, initial: true) {
             guard let webLink else { return }
             self.webLink = nil
             Task { await open(webLink) }
         }
+        .onChange(of: arrived != nil && !ranker.isShowingScreen) { _, isReady in
+            guard isReady else { return }
+            opened = arrived
+            arrived = nil
+        }
         .sheet(item: $opened) { OpenedView(opened: $0) }
+        // Signed out without asking to be, as when the account was deleted on another device.
+        .onChange(of: account.uid == nil ? account.notice : nil) { _, notice in
+            if let notice { withAnimation { ranker.notice = notice } }
+        }
         // Once the matchup has closed and its new place has shown.
         .task(id: ranker.ratingMoments) {
             guard ranker.ratingMoments > 0 else { return }
@@ -87,6 +90,8 @@ struct RootView: View {
             guard !Task.isCancelled, ranker.matchup == nil else { return }
             requestReview()
         }
+        // Outside the sheets, so what they show has it too.
+        .tint(Theme.of(ranker.kind).accent)
         .environment(ranker)
         .task(id: store.status) {
             switch store.status {
@@ -108,7 +113,14 @@ struct RootView: View {
         }
         .sensoryFeedback(.success, trigger: ranker.said)
         .task(id: ranker.said) {
-            guard ranker.notice != nil, (try? await Task.sleep(for: .seconds(ranker.shareable == nil ? 4 : 6))) != nil else { return }
+            guard let notice = ranker.notice else { return }
+            announce(notice)
+            // With VoiceOver, one with buttons stays until it's used or closed: there's no
+            // finding them in a few seconds.
+            if ranker.offersMore && isReadAloud { return }
+            // Longer for longer words.
+            let seconds = max(ranker.offersMore ? 6 : 4, Double(notice.count) / 14)
+            guard (try? await Task.sleep(for: .seconds(seconds))) != nil else { return }
             withAnimation { ranker.notice = nil }
         }
     }
@@ -137,22 +149,54 @@ extension RootView {
     private func open(_ link: WebLink) async {
         switch link {
         case .title(let id, let isTV):
-            opened = .title(TitleRef(title: Title(id: .tmdb(id)), kind: isTV ? .tv : .movies, isWhole: false))
+            arrived = .title(TitleRef(title: Title(id: .tmdb(id)), kind: isTV ? .tv : .movies, isWhole: false))
         case .profile(let username):
             do {
-                if let uid = try await social.uid(of: username) { opened = .profile(uid) }
-                else { withAnimation { ranker.notice = "There's no @\(username) on Movirank." } }
+                if let uid = try await social.uid(of: username) { arrived = .profile(uid) }
+                else { withAnimation { ranker.notice = "There’s no @\(username) on Movirank." } }
             } catch {
-                withAnimation { ranker.notice = "Couldn't open @\(username). Check your connection." }
+                withAnimation { ranker.notice = "Couldn’t open @\(username). Check your connection and try again." }
             }
         }
+    }
+}
+
+private extension Ranker {
+    /// Whether the notice comes with something to do next.
+    var offersMore: Bool { shareable != nil || reviewable != nil || loggable != nil }
+    var isShowingScreen: Bool { matchup != nil || sharing != nil || reviewing != nil }
+}
+
+/// The matchup, share card and review, wherever they were asked for. Only the screen on
+/// top shows them: one underneath can't.
+private struct RankerScreens: ViewModifier {
+    @Bindable var ranker: Ranker
+    let isOnTop: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .fullScreenCover(item: Binding { isOnTop ? ranker.matchup : nil } set: { ranker.matchup = $0 }) { matchup in
+                let title = matchup.session.newTitle
+                let canWait = !ranker.isRanked(title.id, in: matchup.kind) && !ranker.isOnWatchlist(title.id, in: matchup.kind)
+                MatchupView(session: matchup.session, kind: matchup.kind,
+                            onWatchLater: canWait ? { ranker.watchLater(title, in: matchup.kind) } : nil) { session in
+                    ranker.finish(session, in: matchup.kind)
+                }
+            }
+            .sheet(item: Binding { isOnTop ? ranker.sharing : nil } set: { ranker.sharing = $0 }) { ShareCardView(item: $0) }
+            .sheet(item: Binding { isOnTop ? ranker.reviewing : nil } set: { ranker.reviewing = $0 }) {
+                ReviewEditor(title: $0.title, kind: $0.kind, mine: nil, lookUp: true)
+            }
     }
 }
 
 /// A profile or title from a link, with everything it can open from there.
 private struct OpenedView: View {
     let opened: RootView.Opened
+    @Environment(Ranker.self) private var ranker
     @Environment(\.dismiss) private var dismiss
+
+    private var kind: MediaKind { if case .title(let ref) = opened { ref.kind } else { ranker.kind } }
 
     var body: some View {
         NavigationStack {
@@ -165,6 +209,8 @@ private struct OpenedView: View {
             .titlePages()
             .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } } }
         }
+        .modifier(RankerScreens(ranker: ranker, isOnTop: true))
+        .tint(Theme.of(kind).accent)
     }
 }
 
@@ -232,6 +278,7 @@ private struct MainToolbar<Switcher: View>: ViewModifier {
 private struct NoticeBar: ViewModifier {
     @Environment(Ranker.self) private var ranker
     @Environment(Social.self) private var social
+    @Environment(\.accessibilityVoiceOverEnabled) private var isReadAloud
 
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom) {
@@ -244,56 +291,73 @@ private struct NoticeBar: ViewModifier {
                         Text(notice).fixedSize()
                         if hasActions { actions }
                     }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(notice)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(notice).padding(.top, hasActions ? 10 : 0)
                         if hasActions { actions }
                     }
                 }
                 .font(.subheadline.bold()).foregroundStyle(.white)
-                .padding(.leading, 18).padding(.trailing, hasActions ? 10 : 18).padding(.vertical, hasActions ? 8 : 12)
-                .background(Theme.of(ranker.kind).accent, in: .rect(cornerRadius: 22))
+                .buttonStyle(.plain)
+                .padding(.leading, 18).padding(.trailing, hasActions ? 10 : 18).padding(.vertical, hasActions ? 2 : 12)
+                .background(Theme.of(ranker.kind).fill, in: .rect(cornerRadius: 22))
                 .padding(.horizontal).padding(.bottom, 8)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
     }
 
-    /// What can be done next with the title just ranked.
+    /// What can be done next with the title just ranked: in a row, with less said when
+    /// there isn't the width, or one under another when the words are large.
     private var actions: some View {
-        HStack(spacing: 10) {
-            if let item = ranker.shareable {
-                Button("Share", systemImage: "square.and.arrow.up") {
-                    withAnimation { ranker.notice = nil }
-                    ranker.sharing = item
-                }
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(.white.opacity(0.22), in: .capsule)
-            }
-            if let target = ranker.reviewable, social.state == .ready {
-                Button("Review", systemImage: "text.bubble") {
-                    withAnimation { ranker.notice = nil }
-                    ranker.reviewing = target
-                }
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(.white.opacity(0.22), in: .capsule)
-                .accessibilityLabel("Review \(target.title.title)")
-            }
-            if let target = ranker.loggable, social.state == .ready {
-                Button("Watched today", systemImage: "calendar.badge.plus") {
-                    let seen = seenBefore(social.diary ?? [], title: target.title.id, isTV: target.kind == .tv, wasRanked: false)
-                    withAnimation { ranker.notice = nil }
-                    Task {
-                        let said = await social.logWatch(target.title, isTV: target.kind == .tv, day: dayOf(.now), rewatch: seen)
-                        withAnimation { ranker.notice = said ?? "Added to your diary" }
-                    }
-                }
-                .labelStyle(.iconOnly)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(.white.opacity(0.22), in: .capsule)
-                .accessibilityLabel("Log \(target.title.title) as watched today")
-            }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { buttons() }
+            HStack(spacing: 10) { buttons(isShort: true) }
+            VStack(alignment: .leading, spacing: 0) { buttons() }
         }
-        .fixedSize()
+    }
+
+    @ViewBuilder private func buttons(isShort: Bool = false) -> some View {
+        if let item = ranker.shareable {
+            Button {
+                withAnimation { ranker.notice = nil }
+                ranker.sharing = item
+            } label: { pill("Share", "square.and.arrow.up") }
+        }
+        if let target = ranker.reviewable, social.state == .ready {
+            Button {
+                withAnimation { ranker.notice = nil }
+                ranker.reviewing = target
+            } label: { pill("Review", "text.bubble") }
+                .accessibilityLabel("Review \(target.title.title)")
+        }
+        if let target = ranker.loggable, social.state == .ready {
+            Button {
+                withAnimation { ranker.notice = nil }
+                Task {
+                    // Whether it was watched before takes the diary to know.
+                    if social.diary == nil { await social.loadDiary() }
+                    let seen = seenBefore(social.diary ?? [], title: target.title.id, isTV: target.kind == .tv, wasRanked: false)
+                    let said = await social.logWatch(target.title, isTV: target.kind == .tv, day: dayOf(.now), rewatch: seen)
+                    withAnimation { ranker.notice = said ?? "Added to your diary" }
+                }
+            } label: { pill(isShort ? nil : "Watched today", "calendar.badge.plus") }
+                .accessibilityLabel("Log \(target.title.title) as watched today")
+        }
+        if isReadAloud {
+            Button { withAnimation { ranker.notice = nil } } label: { pill(nil, "xmark") }.accessibilityLabel("Close")
+        }
+    }
+
+    /// Darker than the bar rather than lighter, so its words stand out. Taller to the touch
+    /// than it's drawn.
+    private func pill(_ label: String?, _ image: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: image)
+            if let label { Text(label).lineLimit(1) }
+        }
+        .padding(.horizontal, label == nil ? 10 : 12).padding(.vertical, 6)
+        .background(.black.opacity(0.18), in: .capsule)
+        .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
     }
 }
 
@@ -309,16 +373,56 @@ struct ProblemLabel: View {
 struct TitleRow: View {
     let title: Title
     let theme: Theme
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         HStack(spacing: 12) {
             Poster(title: title, size: "w154").frame(width: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title.title).font(.system(.body, design: .serif, weight: .semibold)).lineLimit(2)
+                Text(title.title).font(.system(.body, design: .serif, weight: .semibold)).lineLimit(textSize.isAccessibilitySize ? nil : 2)
                 Text([title.year, title.genre].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(theme.muted)
             }
             Spacer(minLength: 0)
         }
+    }
+}
+
+/// A title in someone's ranking: its place, what it is and its score.
+struct RankedRow: View {
+    let index: Int
+    let total: Int
+    let title: Title
+    let theme: Theme
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        // Large words need the whole width for the title.
+        if textSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    place
+                    Spacer()
+                    points
+                }
+                TitleRow(title: title, theme: theme)
+            }
+        } else {
+            HStack(spacing: 12) {
+                place.frame(minWidth: 28)
+                TitleRow(title: title, theme: theme)
+                points
+            }
+        }
+    }
+
+    private var value: Double { score(index: index, total: total) }
+    private var place: some View { Text("\(index + 1)").font(.headline.monospacedDigit()).foregroundStyle(theme.muted) }
+    private var points: some View {
+        Text(value, format: .number.precision(.fractionLength(1))).font(.headline.monospacedDigit()).foregroundStyle(theme.score(value))
+    }
+
+    static func spoken(_ index: Int, of total: Int, _ title: Title) -> String {
+        "Number \(index + 1), \(title.title), score \(score(index: index, total: total).formatted(.number.precision(.fractionLength(1))))"
     }
 }
