@@ -1349,7 +1349,7 @@
     }
 
     // ─── Ranked List (with optional read-only mode) ─────────────
-    function RankedList({ list, onRemove, onClear, onShare, onShareCard, onMove, readOnly, user, onAddMovie, onBookmark, rankedIds, watchlistIds, itemLabel, onMovieClick, isPrivate, onTogglePrivate, canTogglePrivate = true, onImport, importToUndo, onUndoImport, loading }) {
+    function RankedList({ list, onRemove, onClear, onShare, onShareCard, onMove, readOnly, user, onAddMovie, onBookmark, rankedIds, watchlistIds, itemLabel, onMovieClick, isPrivate, onTogglePrivate, canTogglePrivate = true, onImport, importToUndo, onUndoImport, loading, unreached }) {
       const [confirmClear, setConfirmClear] = useState(false);
       const [confirmUndo, setConfirmUndo] = useState(false);
       const [chosenGenre, setGenreFilter] = useState(null);
@@ -1559,8 +1559,10 @@
             <div className="ranked-header"><h2>{heading}</h2></div>
             <div className="ranked-empty">
               <p aria-hidden="true">{isTV ? "\uD83D\uDCFA" : "\uD83C\uDFAC"}</p>
-              {loading ? <p>Loading your ranking…</p> : <p>Nothing ranked yet. Choose a {noun} you’ve seen to start your list.</p>}
-              {user && !loading && (onImport || importToUndo) && (
+              {loading ? <p role="status">Loading your ranking…</p>
+                : unreached ? <p role="status">Couldn’t load your ranking. Check your connection. It will show here as soon as it arrives.</p>
+                : <p>Nothing ranked yet. Choose a {noun} you’ve seen to start your list.</p>}
+              {user && !loading && !unreached && (onImport || importToUndo) && (
                 <div className="ranked-empty-btns">
                   {onImport && <button className="share-btn" onClick={onImport}><span aria-hidden="true">&#x1F4E5;</span> Import from Letterboxd</button>}
                   {undoButton}
@@ -1576,8 +1578,8 @@
         return (
           <div className="ranked-section">
             <div className="ranked-empty">
-              <p>{itemLabel === "TV show" ? "\uD83D\uDCFA" : "\uD83C\uDFAC"}</p>
-              <p>No {itemLabel || "movie"}s ranked yet.</p>
+              <p aria-hidden="true">{itemLabel === "TV show" ? "\uD83D\uDCFA" : "\uD83C\uDFAC"}</p>
+              <p>Nothing ranked yet.</p>
             </div>
           </div>
         );
@@ -1665,7 +1667,8 @@
                     <button className={`bookmark-btn ${watchlistIds && watchlistIds.has(movie.id) ? "bookmarked" : ""}`}
                       disabled={watchlistIds && watchlistIds.has(movie.id) || (rankedIds && rankedIds.has(movie.id))}
                       onClick={(e) => { e.stopPropagation(); onBookmark(movie); }}
-                      title={watchlistIds && watchlistIds.has(movie.id) ? "On watchlist" : "Add to watchlist"}>
+                      title={watchlistIds && watchlistIds.has(movie.id) ? "On your watchlist" : "Add to watchlist"}
+                      aria-label={watchlistIds && watchlistIds.has(movie.id) ? `${movie.title} is on your watchlist` : `Add ${movie.title} to watchlist`}>
                       {watchlistIds && watchlistIds.has(movie.id) ? "\u2605" : "\u2606"}
                     </button>
                   )}
@@ -1673,8 +1676,8 @@
                     <button className="profile-add-btn"
                       disabled={rankedIds && rankedIds.has(movie.id)}
                       onClick={(e) => { e.stopPropagation(); onAddMovie(movie); }}
-                      title="Add to your rankings">
-                      {rankedIds && rankedIds.has(movie.id) ? "Ranked" : "+ Add"}
+                      aria-label={rankedIds && rankedIds.has(movie.id) ? `${movie.title} is in your ranking` : `Rank ${movie.title}`}>
+                      {rankedIds && rankedIds.has(movie.id) ? "Ranked" : "Rank"}
                     </button>
                   )}
                 </div>
@@ -2055,7 +2058,7 @@
             {heading}
             {card && <ProfileHeader person={card} ctx={ctx} onToast={onToast}
               score={ctx.uid && ctx.uid !== uid ? computeCompatibility(myMovies, myTv, movieList, tvList) : null} />}
-            {isAdmin && <div style={{color:"var(--gold)",fontSize:"0.75rem",fontWeight:600,marginBottom:4}}>ADMIN MODE{profile.isPrivate ? " \uD83D\uDD12 Private" : ""}</div>}
+            {isAdmin && <div style={{color:"var(--gold)",fontSize:"0.75rem",fontWeight:600,marginBottom:4}}>Admin mode{profile.isPrivate ? " \uD83D\uDD12 Private" : ""}</div>}
             {counts.length > 0 && <div className="profile-count">{counts.join(" · ")} ranked</div>}
             <div className="profile-subtabs" role="tablist">
               {[["movies", `Movies (${movieList.length})`], ["tv", `TV Shows (${tvList.length})`], ["diary", "Diary"]].map(([id, label]) => (
@@ -2749,15 +2752,9 @@
 
     function MovieDetail({ movie: opened, onClose, onRank, onWatchlist, onRerank, onRemove, rankedList, watchlistIds, isTV, onShareCard, onToast, ctx, writeReview }) {
       var tmdb = useTmdbDetail(opened ? opened.id : null, isTV);
-      // The review box, once something is typed in it.
-      var draft = useRef(null);
-      function close() {
-        var box = draft.current;
-        if (box && box.isConnected && box.value.trim() && !window.confirm("Discard your review?")) return;
-        draft.current = null;
-        onClose();
-      }
-      var dialog = useDialog(!!opened, close, opened ? opened.title : "");
+      var dialog = useDialog(!!opened, onClose, opened ? opened.title : "");
+      // onClose asks before dropping an unsaved review, and says whether it closed.
+      function leaveTo(next) { if (onClose()) next(); }
 
       if (!opened) return null;
       var detail = tmdb.detail;
@@ -2769,9 +2766,8 @@
       var onWatchlistAlready = watchlistIds.has(movie.id);
       return (
         <div className="movie-detail-overlay" {...dialog.backdrop}>
-          <div className="movie-detail-box" {...dialog.box}
-            onInput={e => { if (e.target.closest(".review-editor") && e.target.tagName === "TEXTAREA") draft.current = e.target; }}>
-            <button className="movie-detail-close" aria-label="Close" onClick={close}>&#x2715;</button>
+          <div className="movie-detail-box" {...dialog.box}>
+            <button className="movie-detail-close" aria-label="Close" onClick={onClose}>&#x2715;</button>
             <Poster poster={poster} title={movie.title} className="movie-detail-poster" />
             <div className="movie-detail-info">
               <h2 className="movie-detail-title">{movie.title}</h2>
@@ -2787,23 +2783,20 @@
             )}
             {isRanked ? (
               <div className="movie-detail-actions">
-                <button className="movie-detail-sharecard" onClick={function() { onShareCard(movie, isTV); onClose(); }}>
+                <button className="movie-detail-sharecard" onClick={function() { leaveTo(function() { onShareCard(movie, isTV); }); }}>
                   Share card
                 </button>
-                <button className="movie-detail-rerank" onClick={function() { onRerank(movie); onClose(); }}>
+                <button className="movie-detail-rerank" onClick={function() { leaveTo(function() { onRerank(movie); }); }}>
                   Re-rank
                 </button>
-                <button className="movie-detail-remove" onClick={function() {
-                  if (!window.confirm("Remove " + movie.title + "? It leaves your ranking. You can rank it again later.")) return;
-                  onRemove(movie.id);
-                  onClose();
-                }}>
+                {/* onRemove asks first, and closes this if the answer is yes. */}
+                <button className="movie-detail-remove" onClick={function() { onRemove(movie.id); }}>
                   Remove
                 </button>
               </div>
             ) : (
               <div className="movie-detail-actions">
-                <button className="movie-detail-rerank" disabled={!whole} onClick={function() { onRank(whole); onClose(); }}>Rank it</button>
+                <button className="movie-detail-rerank" disabled={!whole} onClick={function() { leaveTo(function() { onRank(whole); }); }}>Rank it</button>
                 <button className="movie-detail-sharecard" disabled={!whole || onWatchlistAlready} onClick={function() { onWatchlist(whole); }}>
                   {onWatchlistAlready ? "On your watchlist" : "Add to watchlist"}
                 </button>
@@ -3206,9 +3199,9 @@
             console.error("Sync is waiting:", error);
             stopIfDeleted();
           }
-          if (syncStatus !== "waiting") showToast("Can't reach the cloud. Your changes are safe on this device and will sync when it connects.", 5000);
+          if (syncStatus !== "waiting") showToast("Couldn’t connect. Your changes are safe on this device and will sync when it connects.", 5000);
         }
-        if (state === "blocked") showToast("This browser's storage is full, so syncing is off.", 5000);
+        if (state === "blocked") showToast("This browser’s storage is full, so syncing is off. Free up some space, then reload the page.", 5000);
         // Once the account's lists have arrived, fill in missing ratings
         const uid = auth.currentUser && auth.currentUser.uid;
         if (state === "synced" && uid && backfilledFor.current !== uid) {
@@ -3807,14 +3800,14 @@
         const url = URL.createObjectURL(new Blob([copy], { type: "application/json" }));
         const link = document.createElement("a");
         link.href = url;
-        link.download = "movi-rankings.json";
+        link.download = "Movirank rankings.json";
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 10000);
       }
 
       async function handleForgotPassword() {
         setAuthError("");
-        if (!authEmail.trim()) return setAuthError("Enter your email above first.");
+        if (!authEmail.trim()) return setAuthError("Enter your email first.");
         try {
           await auth.sendPasswordResetEmail(authEmail.trim());
         } catch (e) {
@@ -3929,7 +3922,7 @@
           return;
         }
         if (targetRankedIds.has(movie.id)) {
-          showToast(`${movie.title} is already ranked.`);
+          showToast(`${movie.title} is already in your ranking.`);
           return;
         }
         if (forceType && forceType !== mode) {
@@ -4038,6 +4031,7 @@
         setRemoving(null);
         recordRemoved(fromTV ? "tvShows" : "movies", [title.id]);
         (fromTV ? setTvRankedList : setRankedList)(prev => prev.filter(m => m.id !== title.id));
+        closeDetail();
       }
       function handleClear() {
         recordRemoved(isTV ? "tvShows" : "movies", activeList.map(m => m.id));
@@ -4070,9 +4064,10 @@
       }
 
       function closeDetail() {
-        if (!mayLeaveReview(".movie-detail-box")) return;
+        if (!mayLeaveReview(".movie-detail-box")) return false;
         setDetailMovie(null);
         setReviewFor(null);
+        return true;
       }
 
       function handleViewProfile(uid) {
@@ -4171,6 +4166,8 @@
             onDelete={account.card === null ? () => { setShowBackups(false); setShowDelete(true); } : null} />
         )}
       </>;
+      // The account's lists, not here yet or out of reach.
+      const isLoading = !!user && syncStatus === "loading", isUnreached = !!user && syncStatus === "waiting" && !sync._state().ready;
       const waitingRequests = connections.requests.size;
       const questions = <>
         {removing && (
@@ -4271,7 +4268,7 @@
                 onShareCard={(m) => openShareCardFor(m, isTV)}
                 onMovieClick={setDetailMovie}
                 isPrivate={isPrivate} onTogglePrivate={handleTogglePrivate} canTogglePrivate={canTogglePrivate}
-                loading={!!user && syncStatus === "loading"}
+                loading={isLoading} unreached={isUnreached}
                 onImport={!isTV ? () => setShowImport(true) : undefined}
                 importToUndo={!isTV ? importToUndo : null} onUndoImport={undoLastImport}
                 itemLabel={isTV ? "TV show" : "movie"} />
@@ -4295,9 +4292,13 @@
             <div className="watchlist-section">
               <SearchBar key={"add" + isTV} isTV={isTV} forWatchlist onSelect={handleAddToWatchlist}
                 rankedIds={activeIds} watchlistIds={activeWatchlistIds} />
-              {activeWatchlist.length === 0 ? (
+              {activeWatchlist.length === 0 && (isLoading || isUnreached) ? (
+                <div className="watchlist-empty" role="status">
+                  <p>{isLoading ? "Loading your watchlist…" : "Couldn’t load your watchlist. Check your connection. It will show here as soon as it arrives."}</p>
+                </div>
+              ) : activeWatchlist.length === 0 ? (
                 <div className="watchlist-empty">
-                  <p>&#x1F4D6;</p>
+                  <p aria-hidden="true">&#x1F4D6;</p>
                   <p>Nothing on your watchlist</p>
                   <p style={{fontSize:"0.85rem",marginTop:8}}>Search above for a {isTV ? "TV show" : "movie"} you want to see.</p>
                 </div>
