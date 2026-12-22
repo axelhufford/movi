@@ -303,7 +303,7 @@ export function UsernameModal({ ctx, user, library, isPrivate, onDone, onLater, 
         <legend>Who can see your rankings?</legend>
         <label><input type="radio" name="privacy" checked={!hidden} onChange={() => setChoice(false)} /><span><b>Everyone</b><small>Anyone can follow you and see your lists and activity.</small></span></label>
         <label><input type="radio" name="privacy" checked={hidden} onChange={() => setChoice(true)} /><span><b>Followers you approve</b><small>Only they see your lists and activity.</small></span></label>
-        <small>Your name and photo are always visible. You can change this later.</small>
+        <small>Your name, username, photo and how many titles you’ve ranked are always visible. You can change this later.</small>
       </fieldset>
       <p><small>Others see your name, username and photo. By saving you agree to <a href="/support#rules" target="_blank" rel="noopener noreferrer">Movirank’s rules</a>: no harassment, hateful or sexual content, or pretending to be someone else. Accounts that break them are removed.</small></p>
       {error && <div className="auth-error" role="alert">{error}</div>}
@@ -358,7 +358,7 @@ export function AccountModal({ ctx, user, card, isPrivate, canTogglePrivate, onT
       <div className="social-links">
         <button onClick={onInvite}>Invite friends</button>
         {!methods.includes("apple.com") && <button onClick={() => add("apple")}>Add Sign in with Apple</button>}
-        {!methods.includes("google.com") && <button onClick={() => add("google")}>Add Google sign-in</button>}
+        {!methods.includes("google.com") && <button onClick={() => add("google")}>Add Sign in with Google</button>}
         <button onClick={() => setView("blocked")}>Blocked people{ctx.connections.blocked.size ? ` (${ctx.connections.blocked.size})` : ""}</button>
         <button onClick={onBackups}>Restore an earlier version</button>
         <button className="social-danger" onClick={onDelete}>Delete account</button>
@@ -522,7 +522,7 @@ export function ReportModal({ person, ctx, onClose, onToast, post }) {
   );
 }
 
-const confirmRemove = p => window.confirm(`Remove ${p.displayName} from your followers? They won’t be told, and can follow you again.`);
+const confirmRemove = p => window.confirm(`Remove ${p.displayName} from your followers? They won’t be told. They can follow you again.`);
 
 // ─── Profile header ─────────────────────────────────────────
 export function ProfileHeader({ person, ctx, score, onToast }) {
@@ -555,7 +555,7 @@ export function ProfileHeader({ person, ctx, score, onToast }) {
   // A count that couldn't load shows a dash; tapping it tries again.
   const show = side => (lists[side] ? setOpen(side) : setAttempt(n => n + 1));
   const shut = side => !lists[side] && !(failed && lists[side] === undefined);
-  const count = list => (list === undefined ? "–" : list === null ? <span role="img" aria-label="Only for approved followers">🔒</span> : list.length >= 200 ? "200+" : list.length);
+  const count = list => (list === undefined ? "–" : list === null ? <span role="img" aria-label="Only approved followers can see this">🔒</span> : list.length >= 200 ? "200+" : list.length);
   const followsMe = connections.followers.has(person.uid);
   const blocked = connections.blocked.has(person.uid);
   return (
@@ -929,7 +929,7 @@ function Feed({ ctx, onMovieClick, timeAgo, onFind, onLoaded }) {
     } catch (e) {
       console.error(e);
       setLikes(m => new Map(m).set(ev._id, before));
-      ctx.toast(liked ? "Couldn’t take the like back. Try again." : "Couldn’t like that. Check your connection and try again.");
+      ctx.toast(liked ? "Couldn’t take the like back. Check your connection and try again." : "Couldn’t like that. Check your connection and try again.");
     }
     sending.current.delete(ev._id);
   }
@@ -1129,7 +1129,7 @@ function Following({ ctx, myMovies, myTv, watchlistCounts, me, tools, onFind }) 
   if (failed) return <Failed what="the people you follow" onRetry={retry} />;
   if (!connections.ready || !people) return <Loading />;
   const shown = people.filter(p => connections.following.has(p.uid));
-  if (!shown.length) return <Empty><p>You aren’t following anyone yet.</p><button className="import-btn import-btn-primary" onClick={onFind}>Find people</button></Empty>;
+  if (!shown.length) return <Empty><p>Not following anyone yet.</p><button className="import-btn import-btn-primary" onClick={onFind}>Find people</button></Empty>;
   const score = p => (extra && extra.scores.get(p.uid) != null ? extra.scores.get(p.uid) : null);
   const sorted = [...shown].sort((a, b) => (score(b) ?? -1) - (score(a) ?? -1) || byName(a, b));
   return (
@@ -1274,7 +1274,7 @@ export function FeedTab({ ctx, user, account, library, tools, activity, onMovieC
   if (!user) return <div className="community-section"><Empty><p>Sign in to follow friends and see what they’re ranking.</p><button className="import-btn import-btn-primary" onClick={() => onSignIn("Sign in to follow friends and see what they’re ranking.")}>Sign in</button></Empty></div>;
   if (account.failed) return <div className="community-section"><Failed what="your feed" onRetry={account.retry} /></div>;
   if (account.card === undefined) return <div className="community-section"><Loading /></div>;
-  if (account.card === null) return <div className="community-section"><Empty><p>Pick a username to follow friends and be found.</p><button className="import-btn import-btn-primary" onClick={onPickUsername}>Pick a username</button></Empty></div>;
+  if (account.card === null) return <div className="community-section"><Empty><p>Pick a username so friends can find and follow you.</p><button className="import-btn import-btn-primary" onClick={onPickUsername}>Pick a username</button></Empty></div>;
   const n = ctx.connections;
   const fresh = view !== "activity" ? activity.fresh : 0;
   const tabs = [["feed", "Feed"], ["activity", <>Activity{fresh > 0 && <span className="tab-count" aria-label={`, ${fresh} new`}>{fresh}</span>}</>], ["following", `Following${n.ready ? ` (${n.following.size})` : ""}`], ["followers", `Followers${n.ready ? ` (${n.followers.size})` : ""}`], ["find", "Find people"]];
