@@ -47,6 +47,10 @@
     function storedOwner() {
       try { return JSON.parse(browserStore.get("movi-sync")).owner; } catch { return undefined; }
     }
+    // Whether they were cleared because their account was deleted here.
+    function wasCleared() {
+      try { return !!JSON.parse(browserStore.get("movi-sync")).cleared; } catch { return false; }
+    }
 
     // What the last Letterboxd import changed, kept for a day: { uid, at, imported,
     // watch } and, if it replaced the list, `before`. See undoImport.
@@ -3013,11 +3017,16 @@
         setPickUsername("");
       }, [account.card, user, syncStatus]);
 
+      // Whether the lists here are the account's, all saved. Not once syncing has stopped,
+      // as when signing out or deleting: the page is emptied then, and that says nothing
+      // about the account.
+      const isSettled = () => syncStatus === "synced" && sync._state().ready && !sync.pending();
+
       // Once saved: the card matches the lists, older posts match the privacy
       // setting, and going public lets waiting requests in.
       const settledRef = useRef("");
       useEffect(() => {
-        if (!user || account.card === undefined || !connections.ready || syncStatus !== "synced" || sync.pending()) return;
+        if (!user || account.card === undefined || !connections.ready || !isSettled()) return;
         const key = user.uid + isPrivate;
         const library = { movies: rankedList, tvShows: tvRankedList };
         if (account.card) social.refreshCard(account.card, library, isPrivate).then(changed => { if (changed) account.reloadCard(); }, e => console.error("Card not updated:", e));
@@ -3030,7 +3039,7 @@
       // Reviews show where I rank their titles now, so once the lists are saved the
       // ranks on my reviews follow them.
       useEffect(() => {
-        if (!user || !account.card || syncStatus !== "synced" || sync.pending()) return;
+        if (!user || !account.card || !isSettled()) return;
         const timer = setTimeout(() => {
           social.moveReviewRanks(user.uid, { movies: rankedList, tvShows: tvRankedList }).catch(e => console.error("Review ranks not updated:", e));
         }, 4000);
@@ -3198,6 +3207,7 @@
       const holdRef = useRef((() => { try { return sessionStorage.getItem("movi-apple-redirect") === "1"; } catch { return false; } })());
       const [undecided, setUndecided] = useState(null);
       const lastUid = useRef(undefined);
+      const recorded = useRef(false); // whether the browser had room to note who is signed in
 
       function authChanged(signedIn) {
           if (holdRef.current) return;
@@ -3215,7 +3225,10 @@
           if (firebaseUser) {
             setAuthMode(null);
             setAskedToSignIn(null);
-            sync.signIn(firebaseUser.uid);
+            const held = heldElsewhere(uid);
+            sync.signIn(uid);
+            if (held) joinLists(held);
+            recorded.current = storedOwner() === uid;
             finishDeleting(firebaseUser);
           } else {
             sync.signOut();
@@ -3319,29 +3332,58 @@
       // no other tab finds the old ones under the new owner. When another tab made the
       // change, what it has saved since stands, and is shown here.
       function changeLists(next, stands) {
+        const now = {};
         Object.entries(LIST_KEYS).forEach(([name, key]) => {
-          const text = stands ? browserStore.get(key) : JSON.stringify(next[name]);
-          if (!stands) browserStore.set(key, text);
+          let text = stands ? browserStore.get(key) : JSON.stringify(next[name]);
+          if (!stands && !browserStore.set(key, text)) {
+            // No room. None is safer than the lists of whoever was here before.
+            browserStore.remove(key);
+            text = null;
+          }
           storedTexts.current[name] = text;
           looseTexts.current[name] = false;
-          setList[name](stands ? parseList(text) || [] : next[name]);
+          now[name] = stands ? parseList(text) || [] : next[name];
+          setList[name](now[name]);
         });
+        listsNow.current = now; // another tab's news can come before this is drawn
         if (stands) sync.quietly(); // the tab it was done in says so
-        setIsPrivate(stands ? browserStore.get("movi-private") === "true" : next.isPrivate);
+        const elsewhere = stands && storedOwner(); // another account, signed in there already
+        setIsPrivate(elsewhere ? browserStore.get("movi-private") === "true" : next.isPrivate);
         setSession(null);
         setTvSession(null);
         setDetailMovie(null);
         setRemoving(null);
         setGoingPublic(false);
         setShowImport(false);
-        if (stands && !lastUid.current) showToast("You signed out in another tab.");
+        setShareCard(null);
+        if (stands && !elsewhere) showToast(wasCleared() ? "This account has been deleted." : "You signed out in another tab.");
+      }
+
+      // This account's lists as another tab has them, if it signed in first. It may have
+      // closed since, with changes the account hasn't had.
+      function heldElsewhere(uid) {
+        if (storedOwner() !== uid || sync._state().saved.owner === uid) return null;
+        return Object.fromEntries(Object.entries(LIST_KEYS).map(([name, key]) => [name, parseList(browserStore.get(key)) || []]));
+      }
+      function joinLists(held) {
+        sync.quietly(); // the tab they were made in says so
+        Object.entries(held).forEach(([name, theirs]) => setList[name](mine => joinTabs(null, mine, theirs)));
       }
 
       const otherTab = useRef(null);
       otherTab.current = e => {
         if (e.key === IMPORT_KEY) return setLastImport(readImport());
+        if (e.key === "movi-sync" && sync) {
+          const owner = storedOwner(), signedIn = auth.currentUser;
+          // Signed out there. Firebase can take a while to say so here, and until it did, a
+          // save under way would put the account's name back on this browser's lists.
+          if (owner === null && lastUid.current && recorded.current) return authChanged(null);
+          // And in again, before Firebase had noticed that anyone left.
+          if (owner && !lastUid.current && signedIn && signedIn.uid === owner) return authChanged(signedIn);
+          if (!lastUid.current) sync.signOut();
+          return;
+        }
         if (lastUid.current) return; // the account brings it
-        if (e.key === "movi-sync") return sync && sync.signOut();
         const name = Object.keys(LIST_KEYS).find(n => LIST_KEYS[n] === e.key);
         const theirs = name && parseList(e.newValue);
         if (!theirs || (storedOwner() ?? null) !== (sync ? sync._state().saved.owner : null)) return;
@@ -3356,7 +3398,14 @@
       useEffect(() => {
         const heard = e => otherTab.current(e);
         // A tab that was asleep isn't told what it missed.
-        const woken = () => { if (document.visibilityState === "visible" && lastUid.current === null) otherTab.current({ key: "movi-sync" }); };
+        const woken = () => {
+          if (document.visibilityState !== "visible" || lastUid.current === undefined) return;
+          heard({ key: "movi-sync" });
+          Object.entries(LIST_KEYS).forEach(([name, key]) => {
+            const newValue = browserStore.get(key), oldValue = storedTexts.current[name];
+            if (newValue !== oldValue) heard({ key, oldValue, newValue });
+          });
+        };
         window.addEventListener("storage", heard);
         window.addEventListener("pageshow", woken);
         document.addEventListener("visibilitychange", woken);
@@ -3621,8 +3670,9 @@
         // this account's next sign-in.
         if (sync) await Promise.race([sync.flush(), new Promise(r => setTimeout(r, 3000))]);
         await auth.signOut();
+        authChanged(null); // before the page is emptied, if Firebase hasn't said so yet
         // Another account's lists, kept to undo an import.
-        ["movi-import-backup", "movi-import-backup-time"].forEach(k => localStorage.removeItem(k));
+        [IMPORT_KEY, "movi-import-backup-time"].forEach(browserStore.remove);
         // The lists wait here, put away, for this account's next sign-in.
         if (sync && !sync.putAway()) return showToast("Signed out. Your lists stay on this page: the browser had no room to put them away.");
         showToast("Signed out.");
