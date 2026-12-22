@@ -10,8 +10,17 @@ function gone(before, after) {
 }
 
 // `base` is what both tabs last had in common, or null if that isn't known, when
-// every title of both is kept. A tab never saves over what it hasn't read, so what one
-// has taken off since `base` was taken off on purpose.
+// every title of both is kept. What one has taken off since `base` was taken off on
+// purpose, as long as it had read the other's changes first: see `markOf`.
 export function joinTabs(base, mine, theirs) {
   return mergeLists(base, mine, theirs, gone(base, mine), gone(base, theirs));
+}
+
+// A tab that read a stored list before saving over it leaves this mark beside it. Tabs
+// that are signed in, or opened before marks existed, save without looking, so a title
+// missing from what they saved says nothing.
+export function markOf(text) {
+  let hash = 5381;
+  for (let i = 0; i < text.length; i++) hash = (hash * 33 ^ text.charCodeAt(i)) | 0;
+  return text.length + "." + (hash >>> 0).toString(36);
 }

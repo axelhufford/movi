@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { joinTabs } from "../src/core/tabs.mjs";
+import { joinTabs, markOf } from "../src/core/tabs.mjs";
 import { backupNames } from "../src/core/backups.mjs";
 
 const asList = ids => ids.map(id => ({ id, title: "T" + id, year: "2000", genre: "Drama", poster: null, rating: null }));
@@ -16,6 +16,13 @@ test("tabs keep each other's titles", () => {
   assert.deepEqual(join([1, 2], [9, 1, 2], [9, 1, 2]), [9, 1, 2], "already heard");
   assert.deepEqual(join([], [7], [8]).sort(), [7, 8]);
   assert.deepEqual(join(null, [1, 2], [2, 3]).sort(), [1, 2, 3], "nothing in common known: keep everything");
+});
+
+test("a mark fits only the list it was made for", () => {
+  const one = JSON.stringify(asList([1, 2, 3])), other = JSON.stringify(asList([1, 3, 2]));
+  assert.equal(markOf(one), markOf(JSON.stringify(asList([1, 2, 3]))));
+  assert.notEqual(markOf(one), markOf(other));
+  assert.notEqual(markOf(one), markOf("[]"));
 });
 
 test("a backup shows the day it was made here", () => {

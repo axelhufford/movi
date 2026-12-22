@@ -244,6 +244,18 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     } catch { return false; }
   }
 
+  // Another tab found that this account was deleted elsewhere, and let its lists go: they
+  // are nobody's here too, so the next account to sign in keeps them.
+  function letGoElsewhere() {
+    if (!saved.owner) return;
+    try {
+      const stored = JSON.parse(storage.get(KEY));
+      if (!stored || stored.owner !== null || stored.cleared || putAwayFor(saved.owner)) return;
+    } catch { return; }
+    saved = nobodys();
+    edits = noEdits();
+  }
+
   // Puts this account's lists away until it signs in here again. If another tab
   // already did, edits made only in this one join them. False if there's no room.
   function storeAway() {
@@ -251,7 +263,15 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     if (leftElsewhere()) {
       const theirs = putAwayFor(saved.owner);
       if (!theirs) return true; // cleared, so there is nothing to keep
-      const merged = mergeProfiles(saved.base, local, { ...theirs.local, removed: theirs.saved.removed }, saved.removed);
+      // What this tab knew the account to have, and the copy lacks, was taken off there.
+      // If this tab only knew of a newer title, the account still has it to give back.
+      const pending = { ...noRemovals(), ...theirs.saved.removed }, removed = {};
+      LISTS.forEach(name => { removed[name] = [...pending[name], ...notIn(saved.base ? saved.base[name] || [] : [], theirs.local[name] || [])]; });
+      const merged = mergeProfiles(saved.base, local, { ...theirs.local, removed }, saved.removed);
+      LISTS.forEach(name => {
+        const real = new Set([...pending[name], ...saved.removed[name]].map(String));
+        merged.removed[name] = merged.removed[name].filter(id => real.has(String(id)));
+      });
       copy = { saved: { ...theirs.saved, removed: merged.removed }, local: toLibrary(merged) };
     }
     try { storage.set(KEY + "-" + saved.owner, JSON.stringify(copy)); } catch (error) {
@@ -335,6 +355,7 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     signIn(nextUid) {
       if (uid === nextUid) return;
       stop();
+      letGoElsewhere();
       if (saved.owner && saved.owner !== nextUid) {
         // These lists are another account's. Put them away, unsaved edits and
         // all, rather than mixing them into this one.
@@ -375,6 +396,7 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     // cleared it. Then this tab lets go of them too.
     signOut() {
       stop();
+      letGoElsewhere();
       if (leftElsewhere() && storeAway()) empty();
     },
 

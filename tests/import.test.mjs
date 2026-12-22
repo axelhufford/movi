@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mergeImported, orderMatches, undoImport } from "../src/core/letterboxd.mjs";
+import { mergeImported, orderMatches, putBack, undoImport } from "../src/core/letterboxd.mjs";
 
 const asList = ids => ids.map(id => ({ id }));
 const ids = list => list.map(m => m.id);
@@ -29,4 +29,12 @@ test("undoing one that replaced the list brings it back, and keeps what was rank
 test("a film listed twice in the file is imported once", () => {
   const twice = [{ movie: { id: 5, rating: 8 }, lbRating: 3 }, { movie: { id: 6, rating: 8 }, lbRating: 4 }, { movie: { id: 5, rating: 8 }, lbRating: 5 }];
   assert.deepEqual(orderMatches(twice).map(m => m.movie.id), [5, 6]);
+});
+
+test("undoing an import puts watchlist titles back where they were", () => {
+  const back = (now, taken, order) => ids(putBack(asList(now), asList(taken), order));
+  assert.deepEqual(back([22, 23], [20, 21], [20, 21, 22, 23]), [20, 21, 22, 23]);
+  assert.deepEqual(back([23, 30, 20], [21, 22], [20, 21, 22, 23]), [23, 30, 20, 21, 22], "after the one above it, wherever that is now");
+  assert.deepEqual(back([30], [22], [20, 21, 22, 23]), [22, 30], "nothing above it is left");
+  assert.deepEqual(back([22], [20, 21]), [22, 20, 21], "from before the order was kept");
 });

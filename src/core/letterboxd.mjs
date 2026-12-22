@@ -85,3 +85,12 @@ export function undoImport(ranked, { imported, before }) {
   const joined = mergeLists(null, ranked, before);
   return joined.filter(m => had.has(String(m.id)) || !put.has(String(m.id)));
 }
+
+// Puts watchlist titles an import took off back where they were: each after the nearest
+// title above it in `order`, the ids as they were before, that is still there.
+export function putBack(list, titles, order) {
+  const byId = new Map(titles.map(m => [String(m.id), m]));
+  const before = order ? order.map(id => byId.get(String(id)) || { id }) : [...list, ...titles];
+  const there = new Set(list.map(m => String(m.id)));
+  return mergeLists(null, before.filter(m => byId.has(String(m.id)) || there.has(String(m.id))), list);
+}

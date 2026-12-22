@@ -442,6 +442,38 @@ test("deleting an account clears it from every tab here, and none can put it bac
   assert.equal(JSON.parse(b.store["movi-sync-ann"]), null);
 });
 
+test("signing out while another tab is behind doesn't bring back what was removed", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2, 3, 4].map(T) };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  b.setOnline(false); // asleep: it hears nothing more
+  a.remove(2);
+  a.add(5);
+  await w.run(5000);
+  assert.deepEqual(ids(w.docs.ann.movies), [5, 1, 3, 4]);
+  a.sync.putAway();
+  b.sync.signOut();
+  a.sync.signIn("ann");
+  await w.run(20000);
+  assert.deepEqual(ids(a.ui.movies), [5, 1, 3, 4]);
+  assert.deepEqual(ids(w.docs.ann.movies), [5, 1, 3, 4]);
+});
+
+test("a second tab lets go of a deleted account's lists too", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T), rev: 3 };
+  w.docs.bob = { movies: [7].map(T), rev: 1 };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  a.sync.disown("ann");
+  b.sync.signOut();
+  b.sync.signIn("bob");
+  await w.run(20000);
+  assert.deepEqual(ids(b.ui.movies).sort(), [1, 2, 7]);
+  assert.deepEqual(ids(w.docs.bob.movies).sort(), [1, 2, 7]);
+});
+
 test("lists of an account deleted elsewhere belong to nobody and join the next one", async () => {
   const w = makeWorld();
   w.docs.ann = { movies: [1, 2].map(T), rev: 3 };
