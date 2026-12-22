@@ -130,9 +130,19 @@ test("stats read years and genres as the website always has", () => {
   assert.equal(s.topGenre, "Drama");
   assert.equal(s.watchlist, 4);
   assert.deepEqual(s.insights.map(i => i.icon), ["🎬", "📅", "🔮"]);
-  assert.equal(s.insights[1].text, "Most of your movies are from the 2010s");
+  assert.equal(s.insights[1].text, "Your biggest decade is the 2010s");
   assert.equal(s.insights[2].text, "33% of your list is from the 21st century");
   assert.deepEqual(computeStats([]).insights, []);
+});
+
+test("stats count one title as one, and say nothing of an unknown genre", () => {
+  const said = (list, options) => computeStats(list, options).insights[0].text;
+  assert.equal(said([{ year: "", genre: "Drama" }]), "Your #1 genre is Drama with 1 movie");
+  assert.equal(said([{ year: "", genre: "Drama" }], { isTV: true }), "Your #1 genre is Drama with 1 TV show");
+  assert.equal(said([{ year: "", genre: "Drama" }, { year: "", genre: "Drama" }], { isTV: true }), "Your #1 genre is Drama with 2 TV shows");
+  assert.equal(said([{ year: "", genre: "" }]), "0% of your list is from the 21st century");
+  // Older lists hold the longer name for the same genre.
+  assert.deepEqual(computeStats([{ year: "2019", genre: "Science Fiction" }, { year: "1999", genre: "Sci-Fi" }]).genres, [["Sci-Fi", 2]]);
 });
 
 test("Letterboxd imports match the fixtures", () => {
