@@ -1,16 +1,23 @@
 (() => {
   // src/core/compatibility.mjs
+  var known = /* @__PURE__ */ new WeakMap();
+  function placesIn(list) {
+    let places2 = known.get(list);
+    if (!places2) {
+      const map = {};
+      list.forEach((m, i) => {
+        map[m.id] = i / list.length;
+      });
+      places2 = { map, ids: Object.keys(map) };
+      known.set(list, places2);
+    }
+    return places2;
+  }
   function computeListCompatibility(myList, theirList) {
     if (!myList || !theirList || myList.length < 2 || theirList.length < 2) return null;
-    const myMap = {};
-    myList.forEach((m, i) => {
-      myMap[m.id] = i / myList.length;
-    });
-    const theirMap = {};
-    theirList.forEach((m, i) => {
-      theirMap[m.id] = i / theirList.length;
-    });
-    const sharedIds = Object.keys(myMap).filter((id) => id in theirMap);
+    const { map: myMap, ids } = placesIn(myList);
+    const { map: theirMap } = placesIn(theirList);
+    const sharedIds = ids.filter((id) => id in theirMap);
     if (sharedIds.length < 2) return { score: null, shared: 0 };
     const rankDiffs = sharedIds.map((id) => Math.abs(myMap[id] - theirMap[id]));
     const avgSimilarity = 1 - rankDiffs.reduce((a, b) => a + b, 0) / rankDiffs.length;

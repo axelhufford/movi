@@ -58,6 +58,15 @@ test("compatibility matches the fixtures", () => {
   }
 });
 
+test("a list compared again gives the same answer", () => {
+  const lists = fixture("compatibility").slice(0, 12).flatMap(c => [c.myMovies, c.theirMovies]), kept = lists.map(asList);
+  for (let again = 0; again < 2; again++) {
+    lists.forEach((a, i) => lists.forEach((b, j) => {
+      assert.deepEqual(computeListCompatibility(kept[i], kept[j]), computeListCompatibility(asList(a), asList(b)));
+    }));
+  }
+});
+
 test("merges match the fixtures", () => {
   for (const c of fixture("merge")) assert.deepEqual(mergeLists(c.base, c.local, c.remote, c.removed, c.remoteRemoved), c.expected, c.name);
   for (const c of fixture("profiles")) assert.deepEqual(mergeProfiles(c.base, c.local, c.remote, c.removed), c.expected, c.name);

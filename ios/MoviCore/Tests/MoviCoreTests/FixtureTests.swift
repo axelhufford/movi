@@ -53,9 +53,25 @@ func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
     let cases = try fixture("compatibility", as: [Case].self)
     #expect(cases.count > 100)
     for c in cases {
-        #expect(listCompatibility(c.myMovies, c.theirMovies) == c.movies.map { ListCompatibility(score: $0.score, shared: $0.shared) })
+        #expect(listCompatibility(ListPlaces(c.myMovies), ListPlaces(c.theirMovies)) == c.movies.map { ListCompatibility(score: $0.score, shared: $0.shared) })
         #expect(compatibility(myMovies: c.myMovies, myTV: c.myTv, theirMovies: c.theirMovies, theirTV: c.theirTv) == c.overall)
     }
+}
+
+/// Plain English text takes a shorter way to its words, and must get the same ones.
+@Test func wordsOfPlainTextAreTheSameTheLongWay() {
+    var random = SystemRandomNumberGenerator()
+    for _ in 0..<3000 {
+        let text = String(decoding: (0..<Int.random(in: 0...14, using: &random)).map { _ in UInt8.random(in: 0..<128, using: &random) }, as: UTF8.self)
+        #expect(searchWords(text) + ["e"] == searchWords(text + " é"), "\(text.debugDescription)")
+    }
+}
+
+@Test func titlesOpenWithWhateverIsMissing() throws {
+    let list = try JSONDecoder().decode([Title].self, from: Data(#"""
+    [{"id":1,"title":"A","year":1999,"genre":"Drama","poster":"/a.jpg","rating":7.5}, {"id":2}, {"id":3,"poster":null,"rating":null}, {"id":"custom_4","poster":4,"rating":"9"}]
+    """#.utf8))
+    #expect(list == [Title(id: 1, title: "A", year: "1999", genre: "Drama", poster: "/a.jpg", rating: 7.5), Title(id: 2), Title(id: 3), Title(id: "custom_4")])
 }
 
 @Test func mergesMatch() throws {

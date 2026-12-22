@@ -1,11 +1,23 @@
 // ─── Compatibility Score ──────────────────────────────────
+// Where each title sits, as a share of the list's length. Kept with the list, which is
+// never changed in place: the awards compare every list with every other.
+const known = new WeakMap();
+function placesIn(list) {
+  let places = known.get(list);
+  if (!places) {
+    const map = {};
+    list.forEach((m, i) => { map[m.id] = i / list.length; });
+    places = { map, ids: Object.keys(map) };
+    known.set(list, places);
+  }
+  return places;
+}
+
 export function computeListCompatibility(myList, theirList) {
   if (!myList || !theirList || myList.length < 2 || theirList.length < 2) return null;
-  const myMap = {};
-  myList.forEach((m, i) => { myMap[m.id] = i / myList.length; });
-  const theirMap = {};
-  theirList.forEach((m, i) => { theirMap[m.id] = i / theirList.length; });
-  const sharedIds = Object.keys(myMap).filter(id => id in theirMap);
+  const { map: myMap, ids } = placesIn(myList);
+  const { map: theirMap } = placesIn(theirList);
+  const sharedIds = ids.filter(id => id in theirMap);
   if (sharedIds.length < 2) return { score: null, shared: 0 };
   const rankDiffs = sharedIds.map(id => Math.abs(myMap[id] - theirMap[id]));
   const avgSimilarity = 1 - rankDiffs.reduce((a, b) => a + b, 0) / rankDiffs.length;
