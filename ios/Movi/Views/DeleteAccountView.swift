@@ -22,9 +22,9 @@ struct DeleteAccountView: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("This can't be undone.").font(.headline)
-                    Text("It removes your \(count) ranked \(count == 1 ? "title" : "titles"), your watchlists, backups, posts, reviews, likes, followers and who you follow\(username.map { ", and frees @\($0)" } ?? ""). They go from this phone too.")
-                    Text("Copies on your other devices stay there until you clear them, but can't be uploaded again.").font(.footnote).foregroundStyle(.secondary)
+                    Text("This can’t be undone.").font(.headline)
+                    Text("It removes your \(count == 0 ? "" : count == 1 ? "1 ranked title, your " : "\(count) ranked titles, your ")watchlists, diary, backups, posts, reviews, likes, followers and who you follow\(username.map { ", and frees @\($0)" } ?? ""). They go from this phone too.")
+                    Text("Copies on your other devices stay there until you clear them, but can’t be uploaded again.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section {
                     ShareLink("Save a copy of my rankings first", item: RankingsCopy(store.library), preview: SharePreview("Movirank rankings"))
@@ -38,9 +38,9 @@ struct DeleteAccountView: View {
                 } header: {
                     Text("Type \(deletionPhrase(username)) to confirm").textCase(nil)
                 } footer: {
-                    if account.proof != .password { Text("You'll be asked to sign in with \(account.proof == .apple ? "Apple" : "Google") once more.") }
+                    if account.proof != .password { Text("You’ll be asked to sign in with \(account.proof == .apple ? "Apple" : "Google") once more.") }
                 }
-                if let problem { Section { Text(problem).foregroundStyle(.red) } }
+                if let problem { Section { Text(problem).foregroundStyle(Theme.problem) } }
                 Section {
                     Button(role: .destructive) { delete() } label: {
                         HStack {
@@ -58,6 +58,7 @@ struct DeleteAccountView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(isBusy) } }
         }
+        .announces(problem)
         .interactiveDismissDisabled(isBusy)
     }
 
@@ -72,13 +73,13 @@ struct DeleteAccountView: View {
                 let provider = account.proof == .apple ? "Apple" : "Google"
                 problem = switch error {
                 case .cancelled: "Sign in with \(provider) to continue. Nothing was deleted."
-                case .wrongPassword: "That password isn't right."
-                case .wrongAccount: "That's a different \(provider) account. Choose the one you use here."
+                case .wrongPassword: "That password isn’t right."
+                case .wrongAccount: "That’s a different \(provider) account. Choose the one you use here."
                 case .tooManyTries: "Too many attempts. Please try again later."
-                case .noConnection: "Couldn't confirm it's you. Check your connection and try again. Nothing was deleted."
+                case .noConnection: "Couldn’t confirm it’s you. Check your connection and try again. Nothing was deleted."
                 }
             } catch {
-                problem = "Couldn't finish. Your rankings are still here. Check your connection and try again."
+                problem = "Couldn’t finish. Your rankings are still here. Check your connection and try again."
             }
             password = ""
             isBusy = false

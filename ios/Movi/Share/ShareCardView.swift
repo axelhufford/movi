@@ -36,7 +36,7 @@ struct ShareCardView: View {
                     Picker("Shape", selection: $format) { ForEach(ShareCard.Format.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
                     preview
                     if let posters, !posters.isComplete(for: item) {
-                        Button("Some posters didn't load. Try Again", systemImage: "arrow.clockwise") { Task { await load() } }.font(.footnote)
+                        Button("Some posters didn’t load. Try again", systemImage: "arrow.clockwise") { Task { await load() } }.font(.footnote)
                     }
                     buttons
                     note
@@ -54,7 +54,7 @@ struct ShareCardView: View {
             .safeAreaInset(edge: .bottom) {
                 if let said {
                     Text(said).font(.subheadline.bold()).foregroundStyle(.white).multilineTextAlignment(.center)
-                        .padding(.horizontal, 18).padding(.vertical, 12).background(theme.accent, in: .capsule).padding(.horizontal).padding(.bottom, 8)
+                        .padding(.horizontal, 18).padding(.vertical, 12).background(theme.fill, in: .capsule).padding(.horizontal).padding(.bottom, 8)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -66,6 +66,7 @@ struct ShareCardView: View {
             guard said != nil, (try? await Task.sleep(for: .seconds(4))) != nil else { return }
             withAnimation { said = nil }
         }
+        .announces(said)
         .sensoryFeedback(.success, trigger: said) { $1 != nil }
     }
 
@@ -98,7 +99,7 @@ struct ShareCardView: View {
                 ShareLink(item: card, message: Text(caption), preview: SharePreview(item.title.title, image: Image(uiImage: card.image))) {
                     Label("Share", systemImage: "square.and.arrow.up").foregroundStyle(.white).frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .prominent(theme)
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 280 : 150), spacing: 10)], spacing: 10) {
                 if Instagram.isInstalled { choice("Instagram", "camera") { await openInstagram() } }
@@ -146,7 +147,7 @@ struct ShareCardView: View {
         do { return try await PhotoSaver.save(data) } catch PhotoSaver.Problem.notAllowed {
             say("Allow Movirank to add photos in Settings")
         } catch {
-            say("Couldn't save the image")
+            say("Couldn’t save the image")
         }
         return nil
     }
@@ -157,7 +158,7 @@ struct ShareCardView: View {
         UIPasteboard.general.string = caption
         say("Image saved and caption copied")
         try? await Task.sleep(for: .milliseconds(700))
-        if !(await Instagram.open(photo: id)) { say("Couldn't open Instagram. The image is in your photos.") }
+        if !(await Instagram.open(photo: id)) { say("Couldn’t open Instagram. The image is in your photos.") }
     }
 }
 
