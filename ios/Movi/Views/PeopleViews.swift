@@ -512,6 +512,7 @@ struct FollowListView: View {
     @State private var uids: [String]?
     @State private var isHidden = false
     @State private var failed = false
+    @State private var loaded = Loaded<Social.Standing>()
 
     var body: some View {
         let theme = Theme.of(ranker.kind)
@@ -535,17 +536,20 @@ struct FollowListView: View {
                 }
             }
             .noticeBar()
-            .task { await load() }
+            .task { if !loaded.isFresh(social.standing(with: list.uid)) { await load() } }
             .refreshable { await load() }
     }
 
     private func load() async {
+        let standing = social.standing(with: list.uid)
+        loaded.forget()
         do {
             let found = try await social.follows(of: list.uid, list.side)
             isHidden = found == nil
             failed = false
-            await social.load(found ?? [])
+            let isWhole = await social.load(found ?? [])
             uids = found ?? []
+            if isWhole { loaded.note(standing) }
         } catch { failed = uids == nil }
     }
 }

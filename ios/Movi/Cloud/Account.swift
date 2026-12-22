@@ -161,7 +161,7 @@ final class Account {
             await findCard()
             guard (try? await backend.post(news, by: uid, isPrivate: saved.library.isPrivate)) != nil else { return }
             // Your own news shows at once.
-            if social.posts != nil { await social.loadFeed(force: true) }
+            await social.loadMine()
         }
     }
 

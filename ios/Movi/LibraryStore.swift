@@ -20,9 +20,13 @@ final class LibraryStore {
     @ObservationIgnored private var waiting: String?
     /// The watchlist before the last import, and what that took off it.
     @ObservationIgnored private var lastImport: (watchlist: [Title], taken: Set<TitleID>)?
+    /// What the file holds, so the same isn't written twice. Nil when that isn't known.
+    @ObservationIgnored private var written: SavedFile?
+    /// Partway through an edit, which is written once, whole, when it ends.
+    @ObservationIgnored private var isEditing = false
 
     /// Lists and sync state are one file so they can never disagree after a crash.
-    private nonisolated struct SavedFile: Codable {
+    private nonisolated struct SavedFile: Codable, Equatable {
         var library: Library
         var sync: SyncEngine.State
     }
@@ -37,6 +41,7 @@ final class LibraryStore {
             let data = try? Data(contentsOf: file)
             if let found = data.flatMap({ try? Self.read($0) }) {
                 saved = found
+                written = found
             } else {
                 problem = "Your saved rankings couldn’t be read. They are still on this phone and won’t be changed."
                 isDamaged = data != nil
@@ -67,7 +72,12 @@ final class LibraryStore {
     private static func read(_ data: Data) throws -> SavedFile {
         struct Shape: Decodable { let library: Library? }
         let decoder = JSONDecoder()
-        if try decoder.decode(Shape.self, from: data).library != nil { return try decoder.decode(SavedFile.self, from: data) }
+        do {
+            return try decoder.decode(SavedFile.self, from: data)
+        } catch {
+            // With lists in it, it's damaged. Only without is it the first version's.
+            if try decoder.decode(Shape.self, from: data).library != nil { throw error }
+        }
         var old = try decoder.decode(Library.self, from: data)
         var sync = SyncEngine.State()
         sync.removed = old.removed
@@ -189,10 +199,14 @@ final class LibraryStore {
     private func edit(quietly: Bool = false, _ change: (inout Library) -> Void) {
         guard loadError == nil else { return }
         var next = engine.library
+        isEditing = true
         change(&next)
+        isEditing = false
         // Only if something changed, or the next edit would be the quiet one.
         if quietly, next.stored() != engine.library { engine.quietly() }
         engine.update(next)
+        // A removal recorded for a title that was already gone changes no list.
+        store()
     }
 
     // MARK: Syncing
@@ -237,11 +251,14 @@ final class LibraryStore {
     var isPending: Bool { engine.isPending }
 
     private func store() {
-        guard loadError == nil else { return }
+        guard loadError == nil, !isEditing else { return }
         if library != engine.library { library = engine.library }
+        let next = SavedFile(library: engine.library, sync: engine.state)
+        guard next != written || saveError != nil else { return }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(SavedFile(library: engine.library, sync: engine.state)).write(to: file, options: .atomic)
+            try JSONEncoder().encode(next).write(to: file, options: .atomic)
+            written = next
             saveError = nil
         } catch {
             saveError = "Couldn’t save your latest change. Check that this phone has free space."

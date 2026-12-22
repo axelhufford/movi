@@ -146,6 +146,7 @@ struct DiaryView: View {
     @Environment(Ranker.self) private var ranker
     @State private var theirs: [DiaryEntry]?
     @State private var failed = false
+    @State private var loaded = Loaded<Social.Standing>()
     @State private var editing: DiaryEntry?
     /// Its own destination, so rows open wherever the diary was pushed from.
     @State private var opened: TitleRef?
@@ -192,7 +193,7 @@ struct DiaryView: View {
         }
         .navigationDestination(item: $opened) { TitlePage(ref: $0) }
         .noticeBar()
-        .task { await load() }
+        .task { if entries == nil || !loaded.isFresh(social.standing(with: uid)) { await load() } }
         .refreshable { await load() }
         .sheet(item: $editing) { entry in
             LogWatch(title: entry.title, kind: entry.isTV ? .tv : .movies, editing: .existing(entry)).presentationDetents([.medium, .large])
@@ -232,12 +233,15 @@ struct DiaryView: View {
     }
 
     private func load() async {
+        let standing = social.standing(with: uid)
+        loaded.forget()
         failed = false
         if isMe {
             await social.loadDiary()
             failed = social.diaryFailed
-            return
+        } else {
+            do { theirs = try await social.diary(of: uid) } catch is CancellationError { return } catch { failed = true }
         }
-        do { theirs = try await social.diary(of: uid) } catch is CancellationError {} catch { failed = true }
+        if !failed { loaded.note(standing) }
     }
 }

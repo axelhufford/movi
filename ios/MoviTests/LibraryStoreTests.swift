@@ -7,7 +7,10 @@ import Testing
 private final class FakeSync: SyncBackend, SyncClock {
     var profile: CloudProfile?
     var backups: [String] = []
+    /// Says the profile again, as the listener does after a save.
+    var echo: () -> Void = {}
     func watch(_ uid: String, onProfile: @escaping @MainActor (CloudProfile?) -> Void, onError: @escaping @MainActor (any Error) -> Void) -> @MainActor () -> Void {
+        echo = { [weak self] in onProfile(self?.profile) }
         onProfile(profile)
         return {}
     }
@@ -34,6 +37,61 @@ struct LibraryStoreTests {
         let reopened = LibraryStore(file: file)
         #expect(reopened.ranked(.movies).map(\.id) == [2, 1])
         #expect(reopened.ranked(.tv).map(\.id) == [3])
+    }
+
+    /// Every save makes a new file in the old one's place.
+    private func version() throws -> Int? {
+        try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? Int
+    }
+
+    @Test func onlyChangesAreWritten() async throws {
+        var (store, cloud, _) = syncing([1, 2])
+        store.addToWatchlist(title(9), in: .movies)
+        await store.flush()
+        for _ in 0..<20 { await Task.yield() } // the day's backup is noted
+        let before = try version()
+        // Opening, signing in and hearing again what was saved change nothing.
+        store = LibraryStore(file: file, backend: cloud, clock: cloud)
+        store.signIn("ann")
+        cloud.echo()
+        #expect(store.status == .synced)
+        #expect(try version() == before)
+
+        store.place(title(9), at: 1, in: .movies)
+        #expect(try version() != before)
+        #expect(LibraryStore(file: file).ranked(.movies).map(\.id) == [1, 9, 2])
+        #expect(try savedRemovals(\.watchlist) == ["9"])
+        await store.flush()
+        #expect(try savedRemovals(\.watchlist).isEmpty)
+        // From another device.
+        cloud.profile?.library.movies.append(title(3))
+        cloud.profile?.rev += 1
+        cloud.echo()
+        #expect(LibraryStore(file: file).ranked(.movies).map(\.id) == [1, 9, 2, 3])
+    }
+
+    @Test func aFailedSaveIsTriedAgain() throws {
+        let folder = file.deletingPathExtension(), file = folder.appending(path: "library.json")
+        let store = LibraryStore(file: file)
+        store.place(title(1), at: 0, in: .movies)
+        func allow(_ writing: Bool) throws { try FileManager.default.setAttributes([.posixPermissions: writing ? 0o700 : 0o500], ofItemAtPath: folder.path) }
+        try allow(false)
+        store.place(title(2), at: 0, in: .movies)
+        #expect(store.saveError != nil)
+        #expect(store.ranked(.movies).map(\.id) == [2, 1])
+        try allow(true)
+        #expect(LibraryStore(file: file).ranked(.movies).map(\.id) == [1])
+        store.move(from: [0], to: 0, in: .movies) // changes nothing itself
+        #expect(store.saveError == nil)
+        #expect(LibraryStore(file: file).ranked(.movies).map(\.id) == [2, 1])
+        // Back to what the file holds: there's nothing left unsaved, once it can be written.
+        try allow(false)
+        store.setPrivate(true)
+        store.setPrivate(false)
+        #expect(store.saveError != nil)
+        try allow(true)
+        store.setPrivate(false)
+        #expect(store.saveError == nil)
     }
 
     private func savedRemovals(_ list: KeyPath<Library.Removals, [TitleID]> = \.movies) throws -> [String] {
@@ -259,8 +317,11 @@ struct LibraryStoreTests {
         #expect((copy?["tvShows"] as? [Any])?.isEmpty == true)
     }
 
-    @Test func aDamagedFileIsNeverOverwritten() throws {
-        let damaged = Data("not json".utf8)
+    /// Not a file at all, a title without an id, and sync state that isn't.
+    @Test(arguments: ["not json", #"{"library":{"movies":[{"title":"A"}]},"sync":{}}"#, #"{"library":{"movies":[{"id":5,"title":"A"}]},"sync":{"base":7}}"#,
+                      #"{"library":{"movies":[{"id":5,"title":"A"}]}}"#])
+    func aDamagedFileIsNeverOverwritten(_ text: String) throws {
+        let damaged = Data(text.utf8)
         try damaged.write(to: file)
         let store = LibraryStore(file: file)
         #expect(store.loadError != nil)
