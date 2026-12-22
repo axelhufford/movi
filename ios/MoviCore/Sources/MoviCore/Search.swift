@@ -11,6 +11,12 @@ private let marks: Set<Unicode.GeneralCategory> = [.nonspacingMark, .spacingMark
 /// The words of a name, for searching: lowercase, without accents, split at anything that
 /// isn't a letter or a digit. "Zoë O'Brien-Smith" is zoe, o, brien, smith.
 public func searchWords(_ text: String) -> [String] {
+    // Plain English letters, as most names and titles are, need none of the rest.
+    if text.utf8.allSatisfy({ $0 < 0x80 }) {
+        return text.utf8.split { !(0x30...0x39 ~= $0 || 0x41...0x5A ~= $0 || 0x61...0x7A ~= $0) }.map { word in
+            String(decoding: word.map { 0x41...0x5A ~= $0 ? $0 + 0x20 : $0 }, as: UTF8.self)
+        }
+    }
     var lowered = String.UnicodeScalarView()
     for scalar in text.unicodeScalars {
         for low in String(scalar).lowercased().unicodeScalars { lowered.append(low == "\u{3C2}" ? "\u{3C3}" : low) }
@@ -55,9 +61,14 @@ public func searchKey(_ text: String) -> String? {
 
 /// Whether every word typed starts a word of the person's name or username.
 public func matchesSearch(_ text: String, displayName: String, username: String) -> Bool {
-    let typed = searchWords(text).map { Array($0.unicodeScalars) }
-    let words = (searchWords(displayName) + searchWords(username)).map { Array($0.unicodeScalars) }
-    return !typed.isEmpty && typed.allSatisfy { part in words.contains { $0.starts(with: part) } }
+    matchesSearch(words: searchWords(text), displayName: displayName, username: username)
+}
+
+/// The same, with the search's own words already worked out, for a whole list.
+public func matchesSearch(words typed: [String], displayName: String, username: String = "") -> Bool {
+    guard !typed.isEmpty else { return false }
+    let words = searchWords(displayName) + searchWords(username)
+    return typed.allSatisfy { part in words.contains { $0.unicodeScalars.starts(with: part.unicodeScalars) } }
 }
 
 // Finding a title among the ones that come with Movirank, as someone types. Mirrors
