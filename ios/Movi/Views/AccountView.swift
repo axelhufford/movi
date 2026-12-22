@@ -74,10 +74,16 @@ struct AccountView: View {
             if store.loadError != nil {
                 ProblemLabel()
             } else {
-                HStack {
-                    Text("Rankings")
-                    Spacer()
-                    SyncLabel(status: store.status)
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        Text("Rankings")
+                        Spacer()
+                        SyncLabel(status: store.status)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Rankings")
+                        SyncLabel(status: store.status)
+                    }
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -258,9 +264,11 @@ struct AccountView: View {
         } header: {
             Text("Sign-in methods")
         } footer: {
-            VStack(alignment: .leading, spacing: 6) {
-                if let problem { Text(problem).foregroundStyle(Theme.problem) }
-                if let notice = account.notice { Text(notice) }
+            if problem != nil || account.notice != nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let problem { Text(problem).foregroundStyle(Theme.problem) }
+                    if let notice = account.notice { Text(notice) }
+                }
             }
         }
         .disabled(isBusy)

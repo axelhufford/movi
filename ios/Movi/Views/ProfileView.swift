@@ -129,29 +129,15 @@ struct ProfileView: View {
     private func header(_ person: Person, _ rankings: Rankings?, _ theme: Theme) -> some View {
         VStack(spacing: 6) {
             Avatar(name: person.displayName, photo: person.photo, size: 84)
-            Text(person.displayName).font(.system(.title2, design: .serif, weight: .bold))
+            Text(person.displayName).font(.system(.title2, design: .serif, weight: .bold)).multilineTextAlignment(.center)
             HStack(spacing: 8) {
                 Text("@\(person.username)").foregroundStyle(theme.muted)
                 if social.connections.followers[uid] != nil { Text("Follows you").font(.caption.bold()).padding(.horizontal, 8).padding(.vertical, 3).background(.quaternary, in: .capsule) }
             }
             .font(.subheadline)
-            HStack(spacing: 20) {
-                // Nobody signed out may see who follows whom.
-                if social.state != .signedOut {
-                    count(.followers, counts[.followers] == 1 ? "follower" : "followers")
-                    count(.following, "following")
-                }
-                // The diary is seen by whoever can see the lists.
-                if rankings != nil, !isBlocked {
-                    Button { showDiary = true } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "calendar").accessibilityHidden(true)
-                            Text("Diary")
-                        }
-                        .bold().tapArea(8, 12)
-                    }
-                    .buttonStyle(.plain)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 20) { stats(rankings) }
+                VStack(spacing: 14) { stats(rankings) }
             }
             .font(.subheadline).padding(.vertical, 2)
             if !isMe, !isBlocked, let rankings, let score = Social.match(store.library, rankings) {
@@ -164,6 +150,25 @@ struct ProfileView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
+    }
+
+    @ViewBuilder private func stats(_ rankings: Rankings?) -> some View {
+        // Nobody signed out may see who follows whom.
+        if social.state != .signedOut {
+            count(.followers, counts[.followers] == 1 ? "follower" : "followers")
+            count(.following, "following")
+        }
+        // The diary is seen by whoever can see the lists.
+        if rankings != nil, !isBlocked {
+            Button { showDiary = true } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "calendar").accessibilityHidden(true)
+                    Text("Diary")
+                }
+                .bold().tapArea(8, 12)
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     /// A button rather than a link: a link in a list row takes over the whole row.

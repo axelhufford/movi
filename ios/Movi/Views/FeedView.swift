@@ -379,7 +379,7 @@ private struct ActivityView: View {
                                     if item.kind == .like { Text("\(Text(person.displayName).bold()) liked \(likedWhat(post))") }
                                     else { Text("\(Text(person.displayName).bold()) started following you") }
                                 }
-                                .font(.subheadline)
+                                .font(.subheadline).fixedSize(horizontal: false, vertical: true)
                                 Text(timeAgo(item.at)).font(.caption).foregroundStyle(theme.muted)
                             }
                             Spacer(minLength: 0)
