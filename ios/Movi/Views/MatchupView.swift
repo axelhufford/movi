@@ -33,6 +33,8 @@ struct MatchupView: View {
                         .accessibilityLabel("Matchup \(min(session.step + 1, max(session.maxSteps, 1))) of \(max(session.maxSteps, 1))")
                 }
             }
+            // The logo keeps its size, so larger words than this would run into it.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             filmStrip
             // Scrolls only when large text makes the cards too tall to fit.
             ScrollView {
@@ -73,9 +75,9 @@ struct MatchupView: View {
     }
 
     @ViewBuilder private var otherChoices: some View {
-        Button("Can't decide", systemImage: "dice") { choose(Bool.random()) }
+        Button("Can’t decide", systemImage: "dice") { choose(Bool.random()) }
         if let onWatchLater {
-            Button("Add to Watchlist", systemImage: "bookmark") {
+            Button("Add to watchlist", systemImage: "bookmark") {
                 settling?.cancel()
                 onWatchLater()
             }
@@ -97,7 +99,7 @@ struct MatchupView: View {
         Button { choose(preferNew) } label: {
             VStack(spacing: 8) {
                 Poster(title: title, size: "w500")
-                Text(title.title).font(.system(.headline, design: .serif)).multilineTextAlignment(.center).lineLimit(3)
+                Text(title.title).font(.system(.headline, design: .serif)).multilineTextAlignment(.center).lineLimit(5)
                 Text([title.year, title.genre].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(theme.muted).multilineTextAlignment(.center)
                 if let score {

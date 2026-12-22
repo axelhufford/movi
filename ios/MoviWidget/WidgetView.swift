@@ -4,6 +4,7 @@ import WidgetKit
 struct WidgetView: View {
     let entry: Entry
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var rendering
 
     private var theme: Theme { .of(entry.kind) }
     private var items: [WidgetSnapshot.Item] { entry.part.items }
@@ -60,11 +61,12 @@ struct WidgetView: View {
                         rank(item)
                         Text(item.title).font(.system(.footnote, design: .serif, weight: .semibold)).lineLimit(1)
                     }
+                    .accessibilityElement(children: .ignore).accessibilityLabel(spoken(item))
                 }
                 Spacer(minLength: 0)
             } else if let next = items.first {
                 HStack(alignment: .top, spacing: 8) {
-                    poster(next).frame(width: 54, height: 81)
+                    poster(next).frame(width: 54, height: 81).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(next.title).font(.system(.footnote, design: .serif, weight: .semibold)).lineLimit(4)
                             .fixedSize(horizontal: false, vertical: true)
@@ -111,7 +113,7 @@ struct WidgetView: View {
                         Text(score, format: .number.precision(.fractionLength(1))).font(.subheadline.bold().monospacedDigit()).foregroundStyle(theme.score(score))
                     }
                 }
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .ignore).accessibilityLabel(spoken(item))
             }
             Spacer(minLength: 0)
         }
@@ -123,10 +125,39 @@ struct WidgetView: View {
         Text("\(item.rank ?? 0)").font(.footnote.bold().monospacedDigit()).foregroundStyle(theme.accentText).widgetAccentable()
     }
 
-    private func badge(_ item: WidgetSnapshot.Item) -> some View {
-        Text("\(item.rank ?? 0)").font(.caption2.bold().monospacedDigit()).foregroundStyle(.white)
-            .frame(minWidth: 18, minHeight: 18).background(theme.accent, in: .circle).padding(3)
-            .accessibilityHidden(true)
+    @ViewBuilder private func badge(_ item: WidgetSnapshot.Item) -> some View {
+        let number = Text("\(item.rank ?? 0)").font(.caption2.bold().monospacedDigit()).foregroundStyle(.white)
+            .frame(minWidth: 18, minHeight: 18)
+        Group {
+            if rendering == .fullColor {
+                number.background(theme.fill, in: .circle)
+            } else {
+                // A tinted Home Screen paints everything but images one color, which would
+                // leave the number lost in its circle.
+                Image(uiImage: Self.numeral(item.rank ?? 0)).widgetAccentedRenderingMode(.fullColor)
+            }
+        }
+        .padding(3)
+        .accessibilityHidden(true)
+    }
+
+    private static func numeral(_ rank: Int) -> UIImage {
+        let size = CGSize(width: 18, height: 18)
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            UIColor.black.withAlphaComponent(0.75).setFill()
+            UIBezierPath(ovalIn: CGRect(origin: .zero, size: size)).fill()
+            let words = NSAttributedString(string: "\(rank)", attributes: [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold), .foregroundColor: UIColor.white
+            ])
+            let drawn = words.size()
+            words.draw(at: CGPoint(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2))
+        }
+    }
+
+    /// "Number 1, Alien, score 9.5".
+    private func spoken(_ item: WidgetSnapshot.Item) -> String {
+        let score = item.score.map { "score " + $0.formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: "en_US"))) }
+        return [item.rank.map { "Number \($0)" }, item.title, score ?? (item.year.isEmpty ? nil : item.year)].compactMap(\.self).joined(separator: ", ")
     }
 
     private func poster(_ item: WidgetSnapshot.Item) -> some View {
@@ -140,6 +171,7 @@ struct WidgetView: View {
             }
         }
         .clipShape(.rect(cornerRadius: 6))
-        .accessibilityLabel("\(item.rank.map { "Number \($0), " } ?? "")\(item.title)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken(item))
     }
 }

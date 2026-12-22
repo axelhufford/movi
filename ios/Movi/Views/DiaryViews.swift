@@ -10,10 +10,10 @@ private func shown(_ day: String) -> String {
 struct TitleDiary: View {
     let title: Title
     let kind: MediaKind
-    let isRanked: Bool
     @Environment(Social.self) private var social
-    @Environment(Ranker.self) private var ranker
     @State private var editing: LogWatch.Editing?
+    @State private var failed = false
+    @State private var isPickingName = false
 
     private var theme: Theme { .of(kind) }
 
@@ -24,11 +24,21 @@ struct TitleDiary: View {
                 Text("Diary").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Log a watch", systemImage: "calendar.badge.plus") {
-                    editing = .new(rewatch: seenBefore(social.diary ?? [], title: title.id, isTV: kind == .tv, wasRanked: isRanked))
+                    if needsUsername { return isPickingName = true }
+                    editing = .new(rewatch: seenBefore(social.diary ?? [], title: title.id, isTV: kind == .tv, wasRanked: false))
                 }
                 .font(.subheadline.bold())
+                // Whether it was watched before takes the diary to know.
+                .disabled(social.diary == nil && !failed && !needsUsername)
             }
-            if watches.isEmpty {
+            if needsUsername {
+                Text("Pick a username to keep a diary.").font(.subheadline).foregroundStyle(theme.muted)
+            } else if social.diary == nil && failed {
+                Text("Couldn’t load your diary. Check your connection and try again.").font(.subheadline).foregroundStyle(theme.muted)
+                Button("Try again") { Task { await load() } }.font(.subheadline).buttonStyle(.bordered)
+            } else if social.diary == nil {
+                ProgressView()
+            } else if watches.isEmpty {
                 Text("Keep track of when you watched it.").font(.subheadline).foregroundStyle(theme.muted)
             }
             ForEach(watches.prefix(5)) { entry in
@@ -40,7 +50,7 @@ struct TitleDiary: View {
                         Image(systemName: "pencil").foregroundStyle(theme.muted).imageScale(.small)
                     }
                     .font(.subheadline)
-                    .contentShape(.rect)
+                    .tapArea(0, 4)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Watched \(shown(entry.day))\(entry.rewatch ? ", rewatch" : "")")
@@ -51,8 +61,17 @@ struct TitleDiary: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.surface, in: .rect(cornerRadius: 14))
-        .task { if social.diary == nil { await social.loadDiary() } }
-        .sheet(item: $editing) { LogWatch(title: title, kind: kind, editing: $0).presentationDetents([.medium]) }
+        .task(id: social.state) { if social.diary == nil { await load() } }
+        .sheet(item: $editing) { LogWatch(title: title, kind: kind, editing: $0).presentationDetents([.medium, .large]) }
+        .sheet(isPresented: $isPickingName) { UsernameView(current: nil) }
+    }
+
+    private var needsUsername: Bool { social.state == .needsUsername }
+
+    private func load() async {
+        failed = false
+        await social.loadDiary()
+        if !Task.isCancelled { failed = social.diary == nil }
     }
 }
 
@@ -85,8 +104,8 @@ struct LogWatch: View {
                 Toggle("Seen it before", isOn: $rewatch)
                 if case .existing(let entry) = editing {
                     Section {
-                        Button("Remove from Diary", role: .destructive) { run { await social.deleteWatch(entry) ?? "Taken out of your diary" } }
-                            .foregroundStyle(.red)
+                        Button("Remove from diary", role: .destructive) { run { await social.deleteWatch(entry) ?? "Taken out of your diary" } }
+                            .foregroundStyle(Theme.problem)
                     }
                 }
             }
@@ -165,14 +184,10 @@ struct DiaryView: View {
         .overlay {
             if entries?.isEmpty == true {
                 ContentUnavailableView("Nothing logged yet", systemImage: "calendar",
-                                       description: Text(isMe ? "Log a watch from any title's page, or right after ranking it." : "Watches they log will show here."))
+                                       description: Text(isMe ? "Log a watch from any title’s page, or right after ranking it." : "Watches they log will show here."))
             } else if entries == nil {
                 if failed {
-                    ContentUnavailableView {
-                        Label("Couldn't load the diary", systemImage: "wifi.slash")
-                    } actions: {
-                        Button("Try Again") { Task { await load() } }.buttonStyle(.borderedProminent)
-                    }
+                    LoadFailed(title: "Couldn’t load the diary") { await load() }
                 } else {
                     ProgressView()
                 }
@@ -183,7 +198,7 @@ struct DiaryView: View {
         .task { await load() }
         .refreshable { await load() }
         .sheet(item: $editing) { entry in
-            LogWatch(title: entry.title, kind: entry.isTV ? .tv : .movies, editing: .existing(entry)).presentationDetents([.medium])
+            LogWatch(title: entry.title, kind: entry.isTV ? .tv : .movies, editing: .existing(entry)).presentationDetents([.medium, .large])
         }
     }
 
@@ -192,10 +207,10 @@ struct DiaryView: View {
         return Button { opened = TitleRef(title: entry.title, kind: kind, isWhole: false) } label: {
             HStack(spacing: 12) {
                 VStack(spacing: 0) {
-                    Text(dateOf(entry.day)?.formatted(.dateTime.day()) ?? "").font(.system(.title3, design: .serif, weight: .bold))
-                    Text(dateOf(entry.day)?.formatted(.dateTime.weekday(.abbreviated)) ?? "").font(.caption2).foregroundStyle(theme.muted)
+                    Text(dateOf(entry.day)?.formatted(.dateTime.day()) ?? "").font(.system(.title3, design: .serif, weight: .bold)).fixedSize()
+                    Text(dateOf(entry.day)?.formatted(.dateTime.weekday(.abbreviated)) ?? "").font(.caption2).foregroundStyle(theme.muted).fixedSize()
                 }
-                .frame(width: 36)
+                .frame(minWidth: 36)
                 Poster(title: entry.title, size: "w154").frame(width: 36)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(entry.title.title).font(.system(.body, design: .serif, weight: .semibold)).lineLimit(2)

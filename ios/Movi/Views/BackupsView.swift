@@ -13,11 +13,11 @@ struct BackupsView: View {
     var body: some View {
         List {
             Section {
-                Text("A copy of your rankings is kept each day you use Movirank, and before a big removal. Restoring brings back missing titles and that copy's order. Anything you've ranked since stays.")
+                Text("A copy of your rankings is kept each day you use Movirank, and before a big removal. Restoring brings back missing titles and that copy’s order. Anything you’ve ranked since stays.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             if let said {
-                Section { Label(said, systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                Section { Label(said, systemImage: store.loadError == nil ? "checkmark.circle.fill" : "exclamationmark.triangle").foregroundStyle(store.loadError == nil ? Theme.good : Theme.problem) }
             }
             if let backups {
                 if backups.isEmpty {
@@ -27,8 +27,8 @@ struct BackupsView: View {
                 }
             } else if failed {
                 Section {
-                    Label("Backups couldn't be loaded.", systemImage: "wifi.slash").foregroundStyle(.secondary)
-                    Button("Try Again") { Task { await load() } }
+                    Label("Couldn’t load your backups. Check your connection and try again.", systemImage: "wifi.slash").foregroundStyle(.secondary)
+                    Button("Try again") { Task { await load() } }
                 }
             } else {
                 Section { ProgressView().frame(maxWidth: .infinity) }
@@ -36,16 +36,20 @@ struct BackupsView: View {
         }
         .navigationTitle("Backups")
         .navigationBarTitleDisplayMode(.inline)
+        .announces(said)
         .task { await load() }
         .refreshable { await load() }
         .confirmationDialog(restoring.map { "Restore \(name($0))?" } ?? "", isPresented: Binding { restoring != nil } set: { if !$0 { restoring = nil } },
                             titleVisibility: .visible, presenting: restoring) { backup in
             Button("Restore") {
-                guard let back = store.restore(backup.library) else { return }
+                guard let back = store.restore(backup.library) else {
+                    // Nothing is restored over lists that can't be read.
+                    return withAnimation { said = store.loadError ?? "That backup couldn’t be restored." }
+                }
                 withAnimation { said = back == 0 ? "Order restored. No titles were missing." : "Brought back \(back) \(back == 1 ? "title" : "titles")." }
             }
         } message: { _ in
-            Text("Missing titles come back, and your lists take that copy's order. Nothing you've ranked since is removed.")
+            Text("Missing titles come back, and your lists take that copy’s order. Nothing you’ve ranked since is removed.")
         }
     }
 
@@ -68,6 +72,7 @@ struct BackupsView: View {
             }
             Spacer()
             Button("Restore") { restoring = backup }.buttonStyle(.bordered)
+                .accessibilityLabel("Restore \(name(backup))")
         }
         .disabled(store.status == .loading)
     }

@@ -56,15 +56,11 @@ struct ProfileView: View {
         .foregroundStyle(theme.text)
         .tint(theme.accent)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationTitle(social.people[uid]?.displayName ?? "")
+        .navigationTitle((profile?.person ?? social.people[uid])?.displayName ?? "")
         .overlay {
             if profile == nil && !isMe {
                 if failed {
-                    ContentUnavailableView {
-                        Label("Couldn't load this profile", systemImage: "wifi.slash")
-                    } actions: {
-                        Button("Try Again") { Task { await load() } }.buttonStyle(.borderedProminent)
-                    }
+                    LoadFailed(title: "Couldn’t load this profile") { await load() }
                 } else {
                     ProgressView()
                 }
@@ -86,25 +82,28 @@ struct ProfileView: View {
                     }
                     Button("Report", systemImage: "flag", role: .destructive) { isReporting = true }
                 }
-                .confirmationDialog(asking == .block ? "Block \(person.displayName)?" : "Remove this follower?",
+                .confirmationDialog(asking == .block ? "Block \(person.displayName)?" : "Remove \(person.displayName) from your followers?",
                                     isPresented: Binding { asking != nil } set: { if !$0 { asking = nil } }, titleVisibility: .visible, presenting: asking) { asked in
                     switch asked {
                     case .block: Button("Block", role: .destructive) { say { await social.block(person) } }
                     case .remove: Button("Remove", role: .destructive) { say { await social.removeFollower(person) } }
                     }
                 } message: { asked in
-                    Text(asked == .block ? "You'll stop following each other, and they won't be told." : "They won't be told.")
+                    Text(asked == .block ? "You’ll stop following each other, and they won’t be told." : "They won’t be told. They can follow you again.")
                 }
             }
         }
         .sheet(isPresented: $isReporting) {
-            if let person = social.people[uid] { ReportView(person: person) { withAnimation { ranker.notice = "Thanks. We'll take a look." } } }
+            if let person = social.people[uid] { ReportView(person: person) { withAnimation { ranker.notice = "Thanks. We’ll take a look." } } }
         }
         // A private account's lists open the moment a request is approved, and close
-        // again on unfollowing.
-        .task(id: social.following.contains(uid)) { await load() }
+        // again on unfollowing. Signing in from here can open them too.
+        .task(id: Viewer(uid: social.uid, isFollowing: social.following.contains(uid))) { await load() }
         .refreshable { await load() }
     }
+
+    /// Who is looking.
+    private struct Viewer: Equatable { let uid: String?, isFollowing: Bool }
 
     private func load() async {
         failed = false
@@ -122,12 +121,21 @@ struct ProfileView: View {
             }
             .font(.subheadline)
             HStack(spacing: 20) {
-                count(.followers, counts[.followers] == 1 ? "follower" : "followers")
-                count(.following, "following")
+                // Nobody signed out may see who follows whom.
+                if social.state != .signedOut {
+                    count(.followers, counts[.followers] == 1 ? "follower" : "followers")
+                    count(.following, "following")
+                }
                 // The diary is seen by whoever can see the lists.
                 if rankings != nil, !isBlocked {
-                    Button { showDiary = true } label: { Label("Diary", systemImage: "calendar").bold() }
-                        .buttonStyle(.plain)
+                    Button { showDiary = true } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "calendar").accessibilityHidden(true)
+                            Text("Diary")
+                        }
+                        .bold().tapArea(8, 12)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .font(.subheadline).padding(.vertical, 2)
@@ -145,17 +153,19 @@ struct ProfileView: View {
 
     /// A button rather than a link: a link in a list row takes over the whole row.
     private func count(_ side: FollowSide, _ label: String) -> some View {
-        Button { open = FollowList(uid: uid, side: side) } label: {
-            Text("\(Text(counts[side].map { $0 >= 200 ? "200+" : "\($0)" } ?? "–").bold()) \(label)")
+        let number = counts[side].map { $0 >= 200 ? "200+" : "\($0)" }
+        return Button { open = FollowList(uid: uid, side: side) } label: {
+            Text("\(Text(number ?? "–").bold()) \(label)").tapArea(8, 12)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(number.map { "\($0) \(label)" } ?? label.capitalized)
         .disabled(counts[side] == nil)
     }
 
     private var locked: some View {
         let isPrivate = profile?.person?.isPrivate == true
         return ContentUnavailableView {
-            Label(isPrivate ? "This account is private" : "These rankings aren't available", systemImage: "lock")
+            Label(isPrivate ? "This account is private" : "These rankings aren’t available", systemImage: "lock")
         } description: {
             if isPrivate { Text(social.requested.contains(uid) ? "Your request is waiting for approval." : "Only followers they approve can see their rankings.") }
         }
@@ -168,19 +178,14 @@ struct ProfileView: View {
         }
         // By position: an old list could hold the same title twice.
         ForEach(Array(titles.enumerated()), id: \.offset) { index, title in
-            let value = score(index: index, total: titles.count)
             HStack(spacing: 12) {
                 NavigationLink(value: TitleRef(title: title, kind: kind)) {
-                    HStack(spacing: 12) {
-                        Text("\(index + 1)").font(.headline.monospacedDigit()).foregroundStyle(theme.muted).frame(minWidth: 28)
-                        TitleRow(title: title, theme: theme)
-                        Text(value, format: .number.precision(.fractionLength(1))).font(.headline.monospacedDigit()).foregroundStyle(theme.score(value))
-                    }
+                    RankedRow(index: index, total: titles.count, title: title, theme: theme)
                 }
                 .navigationLinkIndicatorVisibility(.hidden)
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isButton)
-                .accessibilityLabel("Number \(index + 1), \(title.title), score \(value.formatted(.number.precision(.fractionLength(1))))")
+                .accessibilityLabel(RankedRow.spoken(index, of: titles.count, title))
                 if !isMe { TitleMenu(title: title, kind: kind, theme: theme) }
             }
             .listRowBackground(theme.surface)

@@ -26,6 +26,7 @@ struct ReviewWords: View {
                 Label("Has spoilers. Show the review", systemImage: "eye.slash")
                     .font(.subheadline).foregroundStyle(theme.muted)
                     .padding(.horizontal, 10).padding(.vertical, 6)
+                    .tapArea(0, 6)
                     .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(theme.muted.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4])) }
             }
             .buttonStyle(.plain)
@@ -52,6 +53,8 @@ struct ReviewEditor: View {
     @State private var spoilers = false
     @State private var found: Post?
     @State private var isReady = false
+    /// Couldn't find out whether there's one already.
+    @State private var failed = false
     @State private var isBusy = false
     @State private var problem: String?
     @FocusState private var isFocused: Bool
@@ -72,9 +75,9 @@ struct ReviewEditor: View {
                         .accessibilityLabel("Your review")
                 } footer: {
                     HStack {
-                        if let said { Text(said).foregroundStyle(.red) }
+                        if let said { Text(said).foregroundStyle(Theme.problem) }
                         Spacer()
-                        Text("\(count)/\(reviewLimit)").monospacedDigit().foregroundStyle(over ? .red : theme.muted).bold(over)
+                        Text("\(count)/\(reviewLimit)").monospacedDigit().foregroundStyle(over ? Theme.problem : theme.muted).bold(over)
                             .accessibilityLabel("\(count) of \(reviewLimit) characters")
                     }
                 }
@@ -85,7 +88,17 @@ struct ReviewEditor: View {
                 }
             }
             .disabled(isBusy || !isReady)
-            .overlay { if !isReady { ProgressView() } }
+            .overlay {
+                if failed {
+                    LoadFailed(title: "Couldn’t load your review") {
+                        failed = false
+                        await start()
+                    }
+                    .background { theme.background.ignoresSafeArea(.all) }
+                } else if !isReady {
+                    ProgressView()
+                }
+            }
             .navigationTitle(title.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -96,13 +109,17 @@ struct ReviewEditor: View {
                 }
             }
         }
+        .tint(theme.accent)
+        .announces(problem)
         .interactiveDismissDisabled(isBusy || !text.isEmpty)
         .task { await start() }
     }
 
     private func start() async {
         if lookUp, mine == nil {
-            found = try? await social.reviews(of: title.id, isTV: kind == .tv).first { $0.uid == social.uid }
+            // Without knowing, one already there would be refused as a second.
+            do { found = try await social.reviews(of: title.id, isTV: kind == .tv).first { $0.uid == social.uid } }
+            catch { return failed = true }
         }
         if case .review(_, let review) = existing?.event {
             text = review.text
@@ -139,16 +156,22 @@ struct TitleReviews: View {
     @State private var reporting: Post?
     @State private var deleting: Post?
     @State private var generation = 0
+    @State private var isPickingName = false
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private var theme: Theme { .of(kind) }
 
     var body: some View {
         let mine = reviews?.first { $0.uid == social.uid && social.uid != nil }
         let others = (reviews ?? []).filter { $0.uid != social.uid }
-        let canWrite = isRanked && social.state == .ready
+        let canWrite = isRanked && (social.state == .ready || social.state == .needsUsername)
         Group {
             if reviews == nil && failed {
-                Label("Couldn't load reviews", systemImage: "wifi.slash").font(.subheadline).foregroundStyle(theme.muted)
+                VStack(spacing: 10) {
+                    Text("Couldn’t load reviews. Check your connection and try again.").foregroundStyle(theme.muted).multilineTextAlignment(.center)
+                    Button("Try again") { failed = false; generation += 1 }.buttonStyle(.bordered)
+                }
+                .font(.subheadline)
             } else if reviews == nil {
                 ProgressView().frame(maxWidth: .infinity)
             } else if mine != nil || !others.isEmpty || canWrite {
@@ -158,7 +181,10 @@ struct TitleReviews: View {
                     if let mine {
                         row(mine, isMine: true)
                     } else if canWrite {
-                        Button("Write a review", systemImage: "square.and.pencil") { isWriting = true }.buttonStyle(.bordered)
+                        Button("Write a review", systemImage: "square.and.pencil") {
+                            if social.state == .ready { isWriting = true } else { isPickingName = true }
+                        }
+                        .buttonStyle(.bordered)
                     }
                     ForEach(others) { row($0, isMine: false) }
                 }
@@ -169,9 +195,10 @@ struct TitleReviews: View {
         .sheet(isPresented: $isWriting) {
             ReviewEditor(title: title, kind: kind, mine: mine) { generation += 1 }
         }
+        .sheet(isPresented: $isPickingName) { UsernameView(current: nil) }
         .sheet(item: $reporting) { post in
             if let person = social.people[post.uid] {
-                ReportView(person: person, post: post.id) { withAnimation { ranker.notice = "Thanks. We'll take a look." } }
+                ReportView(person: person, post: post.id) { withAnimation { ranker.notice = "Thanks. We’ll take a look." } }
             }
         }
         .alert("Delete your review?", isPresented: Binding { deleting != nil } set: { if !$0 { deleting = nil } }, presenting: deleting) { post in
@@ -198,11 +225,14 @@ struct TitleReviews: View {
         }
     }
 
+    private var more: some View { Image(systemName: "ellipsis").frame(width: 24, height: 24).tapArea(10, 10) }
+
     @ViewBuilder private func row(_ post: Post, isMine: Bool) -> some View {
         if case .review(_, let review) = post.event {
             let person = social.people[post.uid], name = isMine ? "You" : person?.displayName ?? post.displayName
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
+                let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
+                layout {
                     NavigationLink(value: post.uid) {
                         HStack(spacing: 8) {
                             Avatar(name: person?.displayName ?? post.displayName, photo: person?.photo ?? post.photo, size: 28)
@@ -210,21 +240,21 @@ struct TitleReviews: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHint("Shows \(person?.displayName ?? post.displayName)'s rankings")
+                    .accessibilityHint("Shows \(person?.displayName ?? post.displayName)’s rankings")
                     if let rank = review.rank { Text("\(isMine ? "rank" : "ranks") it #\(rank)").font(.caption).foregroundStyle(theme.muted) }
-                    Spacer(minLength: 0)
+                    if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
                     Text(timeAgo(post.date) + (review.edited ? " · edited" : "")).font(.caption).foregroundStyle(theme.muted)
                     if isMine {
-                        Menu("Your review", systemImage: "ellipsis") {
+                        Menu {
                             Button("Edit", systemImage: "pencil") { isWriting = true }
                             Button("Delete", systemImage: "trash", role: .destructive) { deleting = post }
-                        }
-                        .labelStyle(.iconOnly)
+                        } label: { more }
+                            .accessibilityLabel("Your review")
                     } else if social.state == .ready, person != nil {
-                        Menu("More", systemImage: "ellipsis") {
+                        Menu {
                             Button("Report review", systemImage: "flag") { reporting = post }
-                        }
-                        .labelStyle(.iconOnly)
+                        } label: { more }
+                            .accessibilityLabel("More for \(person?.displayName ?? post.displayName)’s review")
                     }
                 }
                 ReviewWords(review: review, isMine: isMine, theme: theme)

@@ -3,7 +3,14 @@ import MessageUI
 import MoviCore
 import SwiftUI
 
-/// Follow, Following, Requested…
+/// By name, as a person would sort them: "alice" beside "Alex", not after "Zoe".
+func byName(_ a: Person, _ b: Person) -> Bool {
+    let order = a.displayName.localizedStandardCompare(b.displayName)
+    return order == .orderedSame ? a.uid < b.uid : order == .orderedAscending
+}
+
+/// Follow, Following, Requested… Signed out, it opens Account, and without a username it
+/// asks for one.
 struct FollowButton: View {
     let person: Person
     let theme: Theme
@@ -11,33 +18,56 @@ struct FollowButton: View {
     @Environment(Ranker.self) private var ranker
     @State private var isBusy = false
     @State private var isLeaving = false
+    @State private var first: First?
+
+    /// What has to happen before following anyone.
+    private enum First: Identifiable {
+        case signIn, username
+        var id: Self { self }
+    }
 
     var body: some View {
+        // Always there, as signing in takes the button away for a moment.
+        ZStack { button }
+            .sheet(item: $first) { first in
+                switch first {
+                case .signIn: AccountView()
+                case .username: UsernameView(current: nil)
+                }
+            }
+    }
+
+    @ViewBuilder private var button: some View {
         let isFollowing = social.following.contains(person.uid), isRequested = social.requested.contains(person.uid)
         let isBlocked = social.connections.blocked.contains(person.uid)
         let isOn = isFollowing || isRequested || isBlocked
-        if person.uid != social.uid, social.state == .ready {
+        let canFollow = [.ready, .signedOut, .needsUsername].contains(social.state)
+        let label = isBlocked ? "Unblock" : isFollowing ? "Following" : isRequested ? "Requested"
+            : social.connections.followers[person.uid] != nil ? "Follow back" : person.isPrivate ? "Request" : "Follow"
+        if person.uid != social.uid, canFollow {
             Button {
-                if isBlocked { act { await social.unblock(person) } }
+                if social.state == .signedOut { first = .signIn }
+                else if social.state == .needsUsername { first = .username }
+                else if isBlocked { act { await social.unblock(person) } }
                 else if isFollowing && person.isPrivate { isLeaving = true }
                 else if isOn { act { await social.unfollow(person) } }
                 else { act { await social.follow(person) } }
             } label: {
-                Text(isBlocked ? "Unblock" : isFollowing ? "Following" : isRequested ? "Requested" : social.connections.followers[person.uid] != nil ? "Follow back" : person.isPrivate ? "Request" : "Follow")
+                Text(label)
                     .font(.subheadline.bold())
                     .foregroundStyle(isOn ? theme.text : .white)
                     .padding(.horizontal, 14).padding(.vertical, 7)
-                    .background(isOn ? AnyShapeStyle(.quaternary) : AnyShapeStyle(theme.accent), in: .capsule)
-                    .contentShape(.capsule)
+                    .background(isOn ? AnyShapeStyle(.quaternary) : AnyShapeStyle(theme.fill), in: .capsule)
+                    .tapArea(6, 6)
             }
             .buttonStyle(.plain)
             .disabled(isBusy)
             .opacity(isBusy ? 0.5 : 1)
-            .accessibilityHint(person.displayName)
+            .accessibilityLabel(label.hasPrefix("Request") ? "\(label) to follow \(person.displayName)" : "\(label) \(person.displayName)")
             .confirmationDialog("Unfollow \(person.displayName)?", isPresented: $isLeaving, titleVisibility: .visible) {
                 Button("Unfollow", role: .destructive) { act { await social.unfollow(person) } }
             } message: {
-                Text("You'd need to ask again to see their rankings.")
+                Text("You’d need to ask again to see their rankings.")
             }
         }
     }
@@ -61,9 +91,12 @@ struct PersonRow<Trailing: View>: View {
     /// An award among the people you follow, explained on a tap.
     var badge: Awards.Badge?
     @ViewBuilder let trailing: Trailing
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        HStack(spacing: 12) {
+        // What can be done goes underneath when the words are large.
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
             VStack(alignment: .leading, spacing: 4) {
                 NavigationLink(value: person.uid) {
                     HStack(spacing: 12) {
@@ -82,7 +115,7 @@ struct PersonRow<Trailing: View>: View {
                 // Beside the name, under the avatar's width.
                 if let badge { BadgeChip(badge: badge, theme: theme).padding(.leading, 52) }
             }
-            trailing
+            HStack(spacing: 12) { trailing }
         }
         .listRowBackground(theme.surface)
     }
@@ -99,6 +132,7 @@ struct BadgeChip: View {
             Text("\(badge.emoji) \(badge.label)").font(.caption.bold()).foregroundStyle(theme.text).lineLimit(1)
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(.quaternary, in: .capsule)
+                .tapArea(6, 8)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel("Award: \(badge.label)")
@@ -176,7 +210,7 @@ struct SuggestedForYou: View {
                     FollowButton(person: entry.person, theme: theme)
                     Button { withAnimation { social.hideSuggestion(entry.person.uid) } } label: {
                         Image(systemName: "xmark").font(.caption.bold()).foregroundStyle(theme.muted)
-                            .frame(width: 32, height: 32).contentShape(.rect)
+                            .frame(width: 32, height: 32).tapArea(6, 6)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Stop suggesting \(entry.person.displayName)")
@@ -202,8 +236,10 @@ struct NewConnections: View {
                 heading("Follow requests")
                 ForEach(requests) { person in
                     PersonRow(person: person, theme: theme) {
-                        Button { act(person) { await social.approve(person) } } label: { Text("Approve").foregroundStyle(.white) }.buttonStyle(.borderedProminent)
+                        Button { act(person) { await social.approve(person) } } label: { Text("Approve").foregroundStyle(.white) }.prominent(theme)
+                            .accessibilityLabel("Approve \(person.displayName)")
                         Button("Decline") { act(person) { await social.decline(person) } }.buttonStyle(.bordered)
+                            .accessibilityLabel("Decline \(person.displayName)")
                     }
                     .font(.subheadline.bold()).controlSize(.small)
                     .disabled(busy.contains(person.uid))
@@ -216,7 +252,7 @@ struct NewConnections: View {
                         FollowButton(person: person, theme: theme)
                         Button { withAnimation { social.dismissFollower(person.uid) } } label: {
                             Image(systemName: "xmark").font(.caption.bold()).foregroundStyle(theme.muted)
-                                .frame(width: 32, height: 32).contentShape(.rect)
+                                .frame(width: 32, height: 32).tapArea(6, 6)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Dismiss \(person.displayName)")
@@ -250,7 +286,11 @@ struct FindPeople: View {
     @State private var text = ""
     @State private var found: [Person]?
     @State private var failed = false
+    /// Goes up to ask the same thing again.
+    @State private var tries = 0
     @State private var isInviting = false
+
+    private struct Search: Equatable { let text: String, tries: Int }
 
     var body: some View {
         List {
@@ -266,8 +306,11 @@ struct FindPeople: View {
             if let found {
                 ForEach(found) { person in PersonRow(person: person, theme: theme) { FollowButton(person: person, theme: theme) } }
                 if found.isEmpty {
-                    Text(failed ? "Couldn't search. Check your connection." : "No one found. Check the spelling, or invite them.")
-                        .foregroundStyle(theme.muted).listRowBackground(theme.background).listRowSeparator(.hidden)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(failed ? "Couldn’t search. Check your connection and try again." : "No one found. Check the spelling, or invite them.").foregroundStyle(theme.muted)
+                        if failed { Button("Try again") { tries += 1 }.buttonStyle(.bordered) }
+                    }
+                    .listRowBackground(theme.background).listRowSeparator(.hidden)
                 }
             } else {
                 Button { isInviting = true } label: { Label("Invite friends", systemImage: "qrcode").foregroundStyle(theme.accentText) }
@@ -292,7 +335,7 @@ struct FindPeople: View {
         .task { await social.loadSuggestions(store.library) }
         .scrollDismissesKeyboard(.interactively)
         .sheet(isPresented: $isInviting) { if let me = social.me { InviteView(person: me) } }
-        .task(id: text) {
+        .task(id: Search(text: text, tries: tries)) {
             guard text.trimmingCharacters(in: .whitespaces).count >= 2 else { return found = nil }
             // Waits for a pause in typing.
             guard (try? await Task.sleep(for: .milliseconds(350))) != nil else { return }
@@ -327,12 +370,13 @@ struct BlockedView: View {
     @Environment(Social.self) private var social
     @State private var problem: String?
     @State private var busy: Set<String> = []
+    @State private var isLoaded = false
 
     var body: some View {
-        let blocked = social.connections.blocked
+        let blocked = social.connections.blocked, people = blocked.compactMap { social.people[$0] }.sorted(by: byName)
         List {
             Section {
-                ForEach(blocked.compactMap { social.people[$0] }.sorted { $0.displayName < $1.displayName }) { person in
+                ForEach(people) { person in
                     HStack(spacing: 12) {
                         Avatar(name: person.displayName, photo: person.photo)
                         VStack(alignment: .leading) {
@@ -349,21 +393,38 @@ struct BlockedView: View {
                             }
                         }
                         .buttonStyle(.bordered).disabled(busy.contains(person.uid))
+                        .accessibilityLabel("Unblock \(person.displayName)")
                     }
                 }
-                if blocked.isEmpty { Text("You haven't blocked anyone.").foregroundStyle(.secondary) }
-                if let problem { Text(problem).foregroundStyle(.red) }
+                if blocked.isEmpty {
+                    Text("You haven’t blocked anyone.").foregroundStyle(.secondary)
+                } else if people.isEmpty {
+                    if isLoaded {
+                        Text("Couldn’t load the people you’ve blocked. Check your connection and try again.").foregroundStyle(.secondary)
+                        Button("Try again") { Task { await load(blocked) } }
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity)
+                    }
+                }
+                if let problem { Text(problem).foregroundStyle(Theme.problem) }
             } footer: {
-                Text("They can't follow you or see your rankings while signed in, and aren't told.")
+                Text("They can’t follow you or see your rankings while signed in, and aren’t told.")
             }
         }
         .navigationTitle("Blocked people")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: blocked) { await social.load(blocked) }
+        .announces(problem)
+        .task(id: blocked) { await load(blocked) }
+    }
+
+    private func load(_ blocked: Set<String>) async {
+        isLoaded = false
+        await social.load(blocked)
+        if !Task.isCancelled { isLoaded = true }
     }
 }
 
-/// Tells Movi about an account.
+/// Tells Movirank about an account.
 struct ReportView: View {
     let person: Person
     /// The review being reported, when it's one.
@@ -386,13 +447,24 @@ struct ReportView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("What's wrong?") {
-                    Picker("What's wrong?", selection: $reason) { ForEach(ReportReason.offered(forReview: post != nil)) { Text($0.text).tag($0) } }
+                Section("What’s wrong?") {
+                    Picker("What’s wrong?", selection: $reason) { ForEach(ReportReason.offered(forReview: post != nil)) { Text($0.text).tag($0) } }
                         .pickerStyle(.inline).labelsHidden()
                 }
-                Section("Anything else? (optional)") { TextField("Details", text: $details, axis: .vertical).lineLimit(3...8) }
-                if let problem { Section { Text(problem).foregroundStyle(.red) } }
-                Section {} footer: { Text("They aren't told. You can also block them.") }
+                Section {
+                    TextField("Details", text: $details, axis: .vertical).lineLimit(3...8)
+                        .onChange(of: details) { if details.utf16.count > Self.limit { details = Self.held(details) } }
+                } header: {
+                    Text("Anything else? (optional)")
+                } footer: {
+                    let count = details.utf16.count
+                    if count > Self.limit - 100 {
+                        Text("\(count)/\(Self.limit)").monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
+                            .accessibilityLabel("\(count) of \(Self.limit) characters")
+                    }
+                }
+                if let problem { Section { Text(problem).foregroundStyle(Theme.problem) } }
+                Section {} footer: { Text("They aren’t told. You can also block them.") }
             }
             .disabled(isBusy)
             .navigationTitle("Report \(person.displayName)")
@@ -412,7 +484,18 @@ struct ReportView: View {
                 }
             }
         }
+        .announces(problem)
         .interactiveDismissDisabled(isBusy)
+    }
+
+    /// Counted as the website's box counts, so an emoji made of several parts is several.
+    static let limit = 500
+
+    /// The start of some text, up to the limit, without splitting a character.
+    static func held(_ text: String) -> String {
+        var kept = text
+        while kept.utf16.count > limit { kept.removeLast() }
+        return kept
     }
 }
 
@@ -432,7 +515,7 @@ struct FollowListView: View {
 
     var body: some View {
         let theme = Theme.of(ranker.kind)
-        let people = (uids ?? []).compactMap { social.people[$0] }.sorted { ($0.displayName.lowercased(), $0.uid) < ($1.displayName.lowercased(), $1.uid) }
+        let people = (uids ?? []).compactMap { social.people[$0] }.sorted(by: byName)
         List(people) { person in PersonRow(person: person, theme: theme) { FollowButton(person: person, theme: theme) } }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -443,8 +526,8 @@ struct FollowListView: View {
             .overlay {
                 if isHidden {
                     ContentUnavailableView("Only approved followers can see this", systemImage: "lock")
-                } else if failed {
-                    ContentUnavailableView("Couldn't load", systemImage: "wifi.slash", description: Text("Check your connection and try again."))
+                } else if failed || (people.isEmpty && uids?.isEmpty == false) {
+                    LoadFailed { await load() }
                 } else if uids == nil {
                     ProgressView()
                 } else if people.isEmpty {
@@ -477,8 +560,9 @@ struct InviteView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
-                Text("They'll see your profile with a Follow button.").foregroundStyle(.secondary).multilineTextAlignment(.center)
+            // Taller than the screen with large words or on a small phone.
+            ScrollView { VStack(spacing: 20) {
+                Text("They’ll see your profile with a Follow button.").foregroundStyle(.secondary).multilineTextAlignment(.center)
                 if let code = Self.code(link.absoluteString) {
                     Image(uiImage: code).interpolation(.none).resizable().scaledToFit().frame(maxWidth: 240)
                         .padding(16).background(.white, in: .rect(cornerRadius: 16))
@@ -486,20 +570,19 @@ struct InviteView: View {
                 }
                 Text(link.absoluteString.replacingOccurrences(of: "https://", with: "")).font(.headline).textSelection(.enabled)
                 ShareLink(item: link, message: Text("Follow me on Movirank: @\(person.username)")) {
-                    Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+                    Label("Share", systemImage: "square.and.arrow.up").foregroundStyle(.white).frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent).controlSize(.large)
+                .prominent().controlSize(.large)
                 Button { isPickingContacts = true } label: {
                     Label("Invite from Contacts", systemImage: "person.crop.circle.badge.plus").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered).controlSize(.large)
                 .background(ContactInviter(isPresented: $isPickingContacts,
-                                            message: "Follow me on Movirank, where I rank the movies and shows I've seen: \(link.absoluteString)"))
-                Text("Pick people to text your link to. Movirank doesn't see or keep your contacts.")
+                                            message: "Follow me on Movirank, where I rank the movies and shows I’ve seen: \(link.absoluteString)"))
+                Text("Pick people to text your link to. Movirank doesn’t see or keep your contacts.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Spacer()
             }
-            .padding()
+            .padding() }
             .navigationTitle("Invite friends")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }

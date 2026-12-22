@@ -8,18 +8,22 @@ struct SearchResults: View {
     let query: String
     let model: BrowseModel
     let purpose: Purpose
+    /// After adding a title of their own to the watchlist, which no search finds.
+    var onAddedOwn: () -> Void = {}
     @Environment(LibraryStore.self) private var store
     @Environment(Ranker.self) private var ranker
     @State private var bundled: [Title] = []
-    @State private var online: (query: String, titles: [Title]) = ("", [])
-    /// The search TMDB couldn't be asked.
-    @State private var unanswered: String?
+    /// TMDB's answer to a search. Without titles when it couldn't be reached.
+    @State private var online: (query: String, titles: [Title]?) = ("", [])
+    /// Goes up to ask the same thing again.
+    @State private var tries = 0
 
     var body: some View {
         let theme = Theme.of(model.kind)
         let text = query.trimmingCharacters(in: .whitespaces)
         // The last results stay up for the moment it takes to find the next.
-        let found = BrowseList.mixed([bundled + (online.query == text ? online.titles : [])])
+        let found = BrowseList.mixed([bundled + (online.query == text ? online.titles ?? [] : [])])
+        let isAnswered = online.query == text, isUnreachable = isAnswered && online.titles == nil && text.count >= 2
         let ranked = Set(store.ranked(model.kind).map(\.id)), waiting = Set(store.watchlist(model.kind).map(\.id))
         List {
           ForEach(found) { title in
@@ -46,17 +50,22 @@ struct SearchResults: View {
             }
             .listRowBackground(theme.surface)
           }
-          if found.isEmpty && online.query == text && text.count >= 2 {
-              Text("Nothing called “\(text)” on TMDB.").foregroundStyle(theme.muted)
-                  .listRowBackground(theme.background).listRowSeparator(.hidden)
-          }
-          if unanswered == text {
-              Text("Couldn’t search TMDB. Check your connection and try again.").foregroundStyle(theme.muted)
-                  .listRowBackground(theme.background).listRowSeparator(.hidden)
+          if isUnreachable {
+              VStack(alignment: .leading, spacing: 10) {
+                  Text("Couldn’t search TMDB. Check your connection and try again.").foregroundStyle(theme.muted)
+                  Button("Try again") { tries += 1 }.buttonStyle(.bordered)
+              }
+              .listRowBackground(theme.background).listRowSeparator(.hidden)
+          } else if found.isEmpty && text.count >= 2 {
+              Group {
+                  if isAnswered { Text("Nothing called “\(text)” on TMDB.").foregroundStyle(theme.muted) }
+                  else { ProgressView().frame(maxWidth: .infinity) }
+              }
+              .listRowBackground(theme.background).listRowSeparator(.hidden)
           }
           // For what TMDB doesn't have, as on the website. Once a search has had its answer,
           // so it isn't offered for a title about to appear.
-          if !text.isEmpty && (online.query == text || text.count < 2) {
+          if !text.isEmpty && (isAnswered && !isUnreachable || text.count < 2) {
               Button { addOwn(text) } label: {
                   Label("Add “\(text)” as your own \(model.kind.noun)", systemImage: "plus.circle").foregroundStyle(theme.accentText)
               }
@@ -65,23 +74,26 @@ struct SearchResults: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .task(id: text) {
+        .task(id: Search(text: text, tries: tries)) {
             let titles = await Catalog.find(text, in: model.kind)
             guard !Task.isCancelled else { return }
             bundled = titles
-            unanswered = nil
             // Waits for a pause in typing.
             guard text.count >= 2, (try? await Task.sleep(for: .milliseconds(350))) != nil else { return }
-            let others = await model.search(text)
-            guard !Task.isCancelled else { return }
-            if let others { online = (text, others) } else { unanswered = text }
+            let others: [Title]? = await model.search(text)
+            if !Task.isCancelled { online = (text, others) }
         }
     }
+
+    private struct Search: Equatable { let text: String, tries: Int }
 
     /// A title of their own: just a name, no poster or year.
     private func addOwn(_ text: String) {
         let title = Title(id: .custom("custom_\(Int(Date.now.timeIntervalSince1970 * 1000))"), title: text)
-        if purpose == .rank { ranker.start(title, in: model.kind) } else { ranker.toggleWatchlist(title, in: model.kind) }
+        if purpose == .rank { return ranker.start(title, in: model.kind) }
+        ranker.toggleWatchlist(title, in: model.kind)
+        // Or a second tap would add it again.
+        onAddedOwn()
     }
 
     private func label(isRanked: Bool, isWaiting: Bool) -> String {

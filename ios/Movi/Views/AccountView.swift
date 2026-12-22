@@ -27,7 +27,7 @@ struct AccountView: View {
         NavigationStack {
             Form {
                 if !account.isAvailable {
-                    Section { Text("Sign-in isn't set up in this build. Your rankings are saved on this phone.") }
+                    Section { Text("Sign-in isn’t set up in this build. Your rankings are saved on this phone.") }
                     rankings
                 } else if account.uid != nil {
                     signedIn
@@ -50,6 +50,10 @@ struct AccountView: View {
                 hasAccount = false
             }
             .onChange(of: account.isUndecided) { hasAccount = false }
+            .announces(problem)
+            .announces(pushProblem)
+            // Signed out, the notice behind this sheet says it.
+            .announces(account.uid == nil ? nil : account.notice)
             .sheet(item: $sheet) { sheet in
                 switch sheet {
                 case .username: UsernameView(current: social.me)
@@ -66,12 +70,17 @@ struct AccountView: View {
                 Text(account.name).font(.headline)
                 if let username = account.username { Text("@\(username)").foregroundStyle(.secondary) }
             }
-            HStack {
-                Text("Rankings")
-                Spacer()
-                SyncLabel(status: store.status)
+            // Lists that can't be read aren't syncing, whatever the account.
+            if store.loadError != nil {
+                ProblemLabel()
+            } else {
+                HStack {
+                    Text("Rankings")
+                    Spacer()
+                    SyncLabel(status: store.status)
+                }
+                .accessibilityElement(children: .combine)
             }
-            .accessibilityElement(children: .combine)
         } footer: {
             if store.status == .waiting {
                 Text("Your changes are safe on this phone and will sync when it connects.")
@@ -97,7 +106,7 @@ struct AccountView: View {
                 // Until the account's own setting has arrived, this isn't it.
                 .disabled(store.status == .loading || store.status == .waiting)
                 .confirmationDialog("Make your account public?", isPresented: $isGoingPublic, titleVisibility: .visible) {
-                    Button("Make Public") { store.setPrivate(false) }
+                    Button("Make public") { store.setPrivate(false) }
                 } message: {
                     let waiting = social.connections.requests.count
                     Text("Anyone will be able to see your lists and activity\(waiting == 0 ? "." : waiting == 1 ? ", and the request waiting will be approved." : ", and the \(waiting) requests waiting will be approved.")")
@@ -111,14 +120,16 @@ struct AccountView: View {
         rankings
         methods
         Section {
-            Button("Sign Out", role: .destructive) {
+            Button("Sign out", role: .destructive) {
                 isBusy = true
+                // Whatever it said was for this account.
+                account.notice = nil
                 Task { await account.signOut(); isBusy = false }
             }
             .disabled(isBusy)
         }
         Section {
-            Button("Delete Account", role: .destructive) { sheet = .delete }.disabled(isBusy)
+            Button("Delete account", role: .destructive) { sheet = .delete }.disabled(isBusy)
         } footer: {
             Text("Removes your account and rankings for good.")
         }
@@ -129,9 +140,9 @@ struct AccountView: View {
         Section {
             switch push.permission {
             case .notDetermined:
-                Button("Turn On Notifications", systemImage: "bell") { Task { await push.ask() } }
+                Button("Turn on notifications", systemImage: "bell") { Task { await push.ask() } }
             case .denied:
-                Button("Turn On in Settings", systemImage: "bell.slash") {
+                Button("Turn on in Settings", systemImage: "bell.slash") {
                     if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
                 }
             default:
@@ -150,14 +161,14 @@ struct AccountView: View {
         } header: {
             Text("Notifications")
         } footer: {
-            if let pushProblem { Text(pushProblem).foregroundStyle(.red) }
+            if let pushProblem { Text(pushProblem).foregroundStyle(Theme.problem) }
             else if push.permission == .denied { Text("Notifications for Movirank are off in the Settings app.") }
         }
     }
 
     /// Bringing rankings in, and back.
     private var rankings: some View {
-        Section("Your rankings") {
+        Section("My Ranking") {
             NavigationLink { LetterboxdImportView() } label: { Label("Import from Letterboxd", systemImage: "square.and.arrow.down") }
             // Copies are kept with the account.
             if account.uid != nil {
@@ -169,21 +180,20 @@ struct AccountView: View {
     @ViewBuilder private var signedOut: some View {
         if let notice = account.notice { Section { Text(notice) } }
         Section {
-            AppleButton { run { try await account.signInWithApple() } }
+            AppleButton { run(with: "Apple") { try await account.signInWithApple() } }
                 .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
         }
         .listSectionSpacing(.compact)
         Section {
             if account.canUseGoogle {
-                Button("Sign in with Google") { run { try await account.signInWithGoogle() } }
+                Button("Sign in with Google") { run(with: "Google") { try await account.signInWithGoogle() } }
             }
             TextField("Email", text: $email)
                 .textContentType(.username).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
             SecureField("Password", text: $password).textContentType(.password)
-            Button("Sign In") { run { try await account.signIn(email: email, password: password) } }
-                .disabled(email.isEmpty || password.isEmpty)
+            Button("Sign in") { run { try await account.signIn(email: address, password: password) } }
+                .disabled(address.isEmpty || password.isEmpty)
             Button("Forgot password?") {
-                let address = email.trimmingCharacters(in: .whitespaces)
                 guard !address.isEmpty else { return problem = "Enter your email first." }
                 run {
                     try await account.sendPasswordReset(to: address)
@@ -194,7 +204,7 @@ struct AccountView: View {
             Text("Sign in")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                if let problem { Text(problem).foregroundStyle(.red) }
+                if let problem { Text(problem).foregroundStyle(Theme.problem) }
                 Text("Use your movirank.com account to bring your rankings here. Anything ranked on this phone is kept and added.")
             }
         }
@@ -209,26 +219,26 @@ struct AccountView: View {
                 Text("Have you used Movirank before?").font(.headline)
                 Text("This Apple Account is new to Movirank. If you have an account here or on movirank.com, sign in to it so your rankings stay together.").font(.subheadline).foregroundStyle(.secondary)
             }
-            Button("I'm new here") { account.startNew() }
+            Button("I’m new here") { account.startNew() }
             Button("I already have an account") { withAnimation { hasAccount = true } }
         } footer: {
-            if !hasAccount, let problem { Text(problem).foregroundStyle(.red) }
+            if !hasAccount, let problem { Text(problem).foregroundStyle(Theme.problem) }
         }
         .disabled(isBusy)
         if hasAccount {
             Section {
                 if account.canUseGoogle {
-                    Button("Sign in with Google") { run { try await account.join(.google) } }
+                    Button("Sign in with Google") { run(with: "Google") { try await account.join(.google) } }
                 }
                 TextField("Email", text: $email)
                     .textContentType(.username).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
                 SecureField("Password", text: $password).textContentType(.password)
-                Button("Sign In") { run { try await account.join(.email(email, password: password)) } }.disabled(email.isEmpty || password.isEmpty)
+                Button("Sign in") { run { try await account.join(.email(address, password: password)) } }.disabled(address.isEmpty || password.isEmpty)
             } header: {
                 Text("Sign in to your account")
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    if let problem { Text(problem).foregroundStyle(.red) }
+                    if let problem { Text(problem).foregroundStyle(Theme.problem) }
                     Text("Apple then asks once more, to add it to your account.")
                 }
             }
@@ -243,36 +253,40 @@ struct AccountView: View {
             ForEach(account.providers, id: \.self) { provider in
                 Label(provider == "apple.com" ? "Apple" : provider == "google.com" ? "Google" : "Email and password", systemImage: "checkmark.circle.fill")
             }
-            if !account.providers.contains("apple.com") { Button("Add Apple") { run { try await account.addApple() } } }
-            if !account.providers.contains("google.com"), account.canUseGoogle { Button("Add Google") { run { try await account.addGoogle() } } }
+            if !account.providers.contains("apple.com") { Button("Add Apple") { run(with: "Apple") { try await account.addApple() } } }
+            if !account.providers.contains("google.com"), account.canUseGoogle { Button("Add Google") { run(with: "Google") { try await account.addGoogle() } } }
         } header: {
             Text("Sign-in methods")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                if let problem { Text(problem).foregroundStyle(.red) }
+                if let problem { Text(problem).foregroundStyle(Theme.problem) }
                 if let notice = account.notice { Text(notice) }
             }
         }
         .disabled(isBusy)
     }
 
-    private func run(_ action: @escaping () async throws -> Void) {
+    /// Without the space a keyboard's suggestion leaves after it.
+    private var address: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// `provider` is whose sign-in it is, when it's one.
+    private func run(with provider: String? = nil, _ action: @escaping () async throws -> Void) {
         isBusy = true
         problem = nil
         Task {
-            do { try await action() } catch { problem = Self.describe(error) }
+            do { try await action() } catch { problem = Self.describe(error, provider) }
             password = ""
             isBusy = false
         }
     }
 
-    private static func describe(_ error: any Error) -> String? {
+    private static func describe(_ error: any Error, _ provider: String?) -> String? {
         switch error {
         case is AppleSignIn.Cancelled: return nil
-        case is AppleSignIn.Failed: return "Couldn't sign in with Apple. Please try again."
-        case Account.JoinProblem.notFound: return "That account isn't on Movirank yet. Choose another, or start new."
-        case Account.JoinProblem.inUse: return "This Apple Account has been used on Movirank since, so you're signed in with it."
-        case Account.AddProblem.taken: return "That already belongs to another Movirank account, so it can't be added to this one."
+        case is AppleSignIn.Failed: return "Couldn’t sign in with Apple. Please try again."
+        case Account.JoinProblem.notFound: return "That account isn’t on Movirank yet. Choose another, or start new."
+        case Account.JoinProblem.inUse: return "This Apple Account has been used on Movirank since, so you’re signed in with it."
+        case Account.AddProblem.taken: return "That already belongs to another Movirank account, so it can’t be added to this one."
         default: break
         }
         let error = error as NSError
@@ -282,8 +296,8 @@ struct AccountView: View {
         case .wrongPassword, .invalidCredential, .userNotFound: return "Incorrect email or password."
         case .invalidEmail: return "Please enter a valid email address."
         case .tooManyRequests: return "Too many attempts. Please try again later."
-        case .accountExistsWithDifferentCredential: return "You already have a Movirank account with that email. Sign in the way you did before, then add Apple under Sign-in methods."
-        case .networkError: return "Couldn't connect. Check your connection and try again."
+        case .accountExistsWithDifferentCredential: return "You already have a Movirank account with that email. Sign in the way you did before, then add \(provider ?? "Apple") under Sign-in methods."
+        case .networkError: return "Couldn’t connect. Check your connection and try again."
         default: return "Something went wrong. Please try again."
         }
     }
@@ -294,10 +308,10 @@ struct SyncLabel: View {
 
     var body: some View {
         switch status {
-        case .synced: Label("Synced", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case .synced: Label("Synced", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.good)
         case .saving: Label("Saving…", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary)
         case .loading: Label("Syncing…", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary)
-        case .waiting: Label("Waiting to sync", systemImage: "exclamationmark.icloud").foregroundStyle(.orange)
+        case .waiting: Label("Waiting to sync", systemImage: "exclamationmark.icloud").foregroundStyle(Theme.caution)
         case .signedOut: Text("Signed out").foregroundStyle(.secondary)
         }
     }
