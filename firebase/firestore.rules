@@ -1,5 +1,5 @@
 // Step 11: posts, cards and usernames hold only what the website and the app write, and a
-// block counts for more than a follow. Not published yet. (Before: rollout/10-diary-and-push.rules.)
+// block counts for more than a follow. The admin can remove an account, for good. Not published yet. (Before: rollout/10-diary-and-push.rules.)
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -96,10 +96,11 @@ service cloud.firestore {
     }
 
     // Holds only when. Made in the same commit that takes the profile and card away,
-    // so an account can't be marked while it still has rankings. It stays.
+    // so an account can't be marked while it still has rankings. It stays. The admin makes
+    // one to remove somebody else, as that person's devices would put a bare profile back.
     match /deleted/{uid} {
-      allow get: if signedIn() && me() == uid;
-      allow create: if signedIn() && me() == uid
+      allow get: if isAdmin() || (signedIn() && me() == uid);
+      allow create: if (isAdmin() || (signedIn() && me() == uid))
         && request.resource.data.keys().hasOnly(['at'])
         && request.resource.data.at == request.time
         && !existsAfter(doc('profiles', uid))
@@ -211,9 +212,10 @@ service cloud.firestore {
       }
     }
 
-    // Every like on my posts, for my Activity, and every like I gave, to clear.
+    // Every like on my posts, for my Activity, and every like I gave, to clear. The admin
+    // finds them the same way when removing an account.
     match /{path=**}/likes/{liker} {
-      allow read: if signedIn() && (resource.data.owner == me() || resource.data.liker == me());
+      allow read: if isAdmin() || (signedIn() && (resource.data.owner == me() || resource.data.liker == me()));
     }
 
     // Small public cards: what search, requests and lists of people show.
@@ -277,10 +279,10 @@ service cloud.firestore {
     // follower_followee. Pending until a private account approves it.
     match /follows/{id} {
       // Each line stands alone, so a query that only fixes one side still passes.
-      allow read: if signedIn() && (resource.data.followee == me()
+      allow read: if isAdmin() || (signedIn() && (resource.data.followee == me()
         || resource.data.follower == me()
         || (resource.data.status == 'active' && canSee(resource.data.followee))
-        || (resource.data.status == 'active' && canSee(resource.data.follower)));
+        || (resource.data.status == 'active' && canSee(resource.data.follower))));
       allow create: if (signedIn()
         && request.resource.data.keys().hasOnly(['follower', 'followee', 'status', 'createdAt'])
         && request.resource.data.follower == me()
@@ -294,7 +296,7 @@ service cloud.firestore {
       allow update: if signedIn() && resource.data.followee == me()
         && resource.data.status == 'pending' && request.resource.data.status == 'active'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
-      allow delete: if signedIn() && (me() == resource.data.follower || me() == resource.data.followee);
+      allow delete: if isAdmin() || (signedIn() && (me() == resource.data.follower || me() == resource.data.followee));
     }
 
     // blocker_blocked. Nobody else can see who blocked whom.

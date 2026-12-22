@@ -1346,12 +1346,13 @@ function ReportRow({ report, person, db, ctx, timeAgo, onDone }) {
   );
 }
 
-export function AdminPanel({ db, ctx, timeAgo, loadProfiles, deleteProfile }) {
+export function AdminPanel({ db, ctx, timeAgo, loadProfiles, removePerson }) {
   const [open, setOpen] = useState(false);
   const [reports, setReports] = useState(null);
   const [profiles, setProfiles] = useState(null);
   const [failed, setFailed] = useState({ reports: false, profiles: false });
   const [attempt, setAttempt] = useState(0);
+  const [removing, setRemoving] = useState(null);
   useEffect(() => {
     if (!open) return;
     setFailed({ reports: false, profiles: false });
@@ -1369,10 +1370,20 @@ export function AdminPanel({ db, ctx, timeAgo, loadProfiles, deleteProfile }) {
     }).catch(fail("profiles"));
   }, [open, attempt]);
   const retry = () => setAttempt(n => n + 1);
-  function remove(p) {
-    if (!window.confirm(`Delete ${p.displayName || "this user"}’s profile?`)) return;
-    deleteProfile(p.uid).then(() => setProfiles(list => list.filter(x => x.uid !== p.uid)),
-      e => { console.error(e); window.alert("Couldn’t delete the profile. Check your connection and try again."); });
+  async function remove(p) {
+    const name = p.displayName || "this person", phrase = deletionPhrase(p.username);
+    const typed = window.prompt(`Remove ${name} from Movirank? Their lists, reviews, posts, likes, follows and username go for good. Rankings saved on their own devices stay there.\n\nType ${phrase} to confirm.`);
+    if (typed === null) return;
+    if (!confirmsDeletion(typed, p.username)) return window.alert(`That isn’t ${phrase}. Nothing was removed.`);
+    setRemoving(p.uid);
+    try {
+      await removePerson(p.uid);
+      setProfiles(list => list.filter(x => x.uid !== p.uid));
+      window.alert(`${name} has been removed. To keep them from signing in again, disable the account in Firebase, under Authentication. Its user ID is ${p.uid}.`);
+    } catch (e) {
+      console.error(e);
+      window.alert(`Couldn’t finish removing ${name}. Check your connection and press Remove again.`);
+    } finally { setRemoving(null); }
   }
   const person = p => ({ uid: p.uid, displayName: p.displayName || "Anonymous", username: p.username, photoURL: p.photoURL, isPrivate: p.isPrivate });
   return (
@@ -1384,7 +1395,7 @@ export function AdminPanel({ db, ctx, timeAgo, loadProfiles, deleteProfile }) {
           <ReportRow key={r.id} report={r} person={r.person} db={db} ctx={ctx} timeAgo={timeAgo} onDone={() => setReports(list => list.filter(x => x.id !== r.id))} />))}
         <div className="community-section-label">Everyone</div>
         {failed.profiles ? <Failed what="profiles" onRetry={retry} /> : !profiles ? <Loading /> : profiles.map(p => <PersonRow key={p.uid} person={person(p)} ctx={ctx} actions={
-          p.uid === ctx.uid ? <span /> : <button className="follow-btn small" onClick={e => { e.stopPropagation(); remove(p); }}>Delete</button>} />)}
+          p.uid === ctx.uid ? <span /> : <button className="follow-btn small" disabled={removing !== null} onClick={e => { e.stopPropagation(); remove(p); }}>{removing === p.uid ? "Removing…" : "Remove"}</button>} />)}
       </>}
     </div>
   );

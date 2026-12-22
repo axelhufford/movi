@@ -290,7 +290,6 @@ const leave = (uid, by = uid, name = uid + "_name") => commit(by,
 
 test("an account goes in one commit, and only its owner's", async () => {
   await no(leave("ann", "bob"), "someone else's");
-  await no(leave("ann", ADMIN), "by the admin");
   await yes(leave("ann"));
   for (const path of ["profiles/ann", "users/ann", "usernames/ann_name"]) assert.equal(await status("owner", path), 404, path);
   for (const path of ["profiles/bob", "users/bob", "usernames/bob_name"]) assert.equal(await status("owner", path), 200, path);
@@ -304,6 +303,7 @@ test("no part of it can be taken by itself", async () => {
   await no(commit("ann", ["deleted/ann", { at: NOW }], ["profiles/ann"], ["users/ann"], ["usernames/ann_name"], ["profiles/bob"]), "someone else's profile on the way");
   await no(commit("ann", ["deleted/ann", { at: NOW }], ["profiles/ann"], ["users/ann"], ["usernames/bob_name"]), "someone else's username");
   await no(commit("bob", ["deleted/ann", { at: NOW }]), "marking someone else");
+  await no(commit(ADMIN, ["deleted/ann", { at: NOW }]), "the admin marking an account that still has rankings");
   await no(commit("ann", ["deleted/ann", { at: NOW, why: "x" }], ["profiles/ann"], ["users/ann"], ["usernames/ann_name"]), "anything but the time");
   assert.equal(await status("owner", "profiles/ann"), 200);
 });
@@ -341,7 +341,28 @@ test("an account without a username can go too", async () => {
   await yes(commit("never", ["deleted/never", { at: NOW }], ["profiles/never"], ["users/never"]));
 });
 
-test("the admin can still remove a profile, and that isn't a mark", async () => {
+test("the admin can remove someone's account for good, and what they left behind", async () => {
+  await follow("ann", "bob");
+  await follow("bob", "ann");
+  await commit("ann", ["activity/of_bob/likes/ann", { liker: "ann", owner: "bob", createdAt: NOW }]);
+  await commit("bob", ["activity/of_ann/likes/bob", { liker: "bob", owner: "ann", createdAt: NOW }]);
+  for (const [group, field] of [["likes", "liker"], ["likes", "owner"]]) {
+    assert.equal(await query(ADMIN, group, [where(field, "EQUAL", "ann")], { everywhere: true }), 1, `${group} ${field}`);
+    await no(query("cat", group, [where(field, "EQUAL", "ann")], { everywhere: true }), `${group} ${field} for anyone else`);
+  }
+  for (const field of ["follower", "followee"]) assert.equal(await query(ADMIN, "follows", [where(field, "EQUAL", "ann")]), 1, field);
+  assert.equal(await status(ADMIN, "deleted/ann"), 404, "looking whether it's marked already");
+  await yes(leave("ann", ADMIN));
+  await no(commit("cat", ["follows/ann_bob"]), "someone else's follow");
+  for (const path of ["activity/of_bob/likes/ann", "activity/of_ann/likes/bob", "activity/of_ann", "follows/ann_bob", "follows/bob_ann"]) await yes(commit(ADMIN, [path]), path);
+  // For good: the person's own devices can't put it back.
+  await no(commit("ann", ["profiles/ann", { movies: ["1"], rev: 1, isPrivate: false }]), "the profile");
+  await no(join("ann", "ann_name"), "the card and username");
+  // What is kept to its owner still is.
+  await no(query(ADMIN, "blocks", [where("blocker", "EQUAL", "ann")]), "whom they blocked");
+});
+
+test("the admin can still remove only a profile, and that isn't a mark", async () => {
   await yes(commit(ADMIN, ["profiles/ann"]));
   await yes(commit("ann", ["profiles/ann", { movies: ["1"], rev: 1, isPrivate: false }]), "its owner's device putting it back");
 });

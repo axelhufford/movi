@@ -18,7 +18,7 @@
     import { createCloud } from "./cloud.mjs";
     import { createSocial } from "./social.mjs";
     import { TROPHY_DESCRIPTIONS, computePersonalBadges, computeTrophies } from "./core/awards.mjs";
-    import { createEraser, rankingsCopy } from "./account.mjs";
+    import { createEraser, rankingsCopy, removeAccount } from "./account.mjs";
     import { deleteAccount, finishDeletion } from "./core/deletion.mjs";
     import { accountProof, joinExisting } from "./core/joining.mjs";
     import { AddAppleModal, Avatar, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, DiaryList, FeedTab, InviteModal, ProfileHeader, TitleDiary, TitleReviews, UsernameModal, mayLeaveReview, useActivity, useSocial } from "./social-ui.jsx";
@@ -229,14 +229,17 @@
     }
 
     // ─── Poster Component ───────────────────────────────────────
-    function Poster({ poster, title, className, style, size }) {
+    // `small` is for the 40 px ones in rows, which need less than the usual file.
+    const SMALL_POSTERS = [92, 154, 200];
+    function Poster({ poster, title, className, style, size, small }) {
       const [failed, setFailed] = React.useState(false);
       // A new poster path deserves a fresh attempt
       React.useEffect(() => { setFailed(false); }, [poster]);
       const base = size === "xl" ? TMDB_IMG_XL : size === "lg" ? TMDB_IMG_LG : TMDB_IMG;
       if (poster && !failed) {
-        // loading comes first: React sets these in order, and Safari starts on src at once.
-        return <img loading="lazy" src={`${base}${poster}`} alt={title} className={className} style={style} onError={() => setFailed(true)} />;
+        // src comes last: React sets these in order, and Safari starts on it at once.
+        const sizes = small ? { sizes: "40px", srcSet: SMALL_POSTERS.map(w => `https://image.tmdb.org/t/p/w${w}${poster} ${w}w`).join(", ") } : {};
+        return <img loading="lazy" {...sizes} src={`${base}${poster}`} alt={title} className={className} style={style} onError={() => setFailed(true)} />;
       }
       return (
         <div className={`poster-placeholder ${className || ""}`} style={style}>
@@ -244,6 +247,9 @@
         </div>
       );
     }
+
+    // The larger file for the title's own window, asked for as a row is pressed.
+    const readyPoster = movie => { if (movie.poster) new Image().src = TMDB_IMG + movie.poster; };
 
     // ─── Share Card Canvas ──────────────────────────────────────
     // Draws a shareable social image entirely with Canvas 2D. Deliberately
@@ -923,7 +929,7 @@
       });
     }
 
-    const deleteProfile = uid => db.runTransaction(async tx => { tx.delete(db.collection("profiles").doc(uid)); });
+    const removePerson = uid => removeAccount(createEraser({ db, firebase, uid, byAdmin: true }));
 
     // Admin only: the rules let nobody else list every profile.
     async function loadAllProfiles() {
@@ -1162,7 +1168,7 @@
                 return (
                   <div key={m.id} className={"search-item" + (isDone ? " done" : "")}>
                     <button type="button" className="search-item-pick" disabled={isDone} onClick={() => choose(m)}>
-                      <Poster poster={m.poster} title={m.title} className="search-item-poster" />
+                      <Poster small poster={m.poster} title={m.title} className="search-item-poster" />
                       <span className="search-item-info">
                         <span className="search-item-title">{m.title}</span>
                         <span className="search-item-year">{[m.year, m.genre].filter(Boolean).join(" · ")}</span>
@@ -1317,14 +1323,21 @@
       } catch (e) { return {}; }
     })();
     const genreAsking = new Set(); // being looked up now, by any list
+    const genreWaiting = new Set(); // told when more have arrived
     function genreKey(id, isTV) { return (isTV ? "tv:" : "movie:") + id; }
 
-    // A list's looked-up genres, and how many have arrived (to redraw when more do).
+    // A list's looked-up genres, and a count that changes when more have arrived, whoever
+    // asked: a ranking and its stats show the same titles.
     // Until a title's arrive, or if they can't, the genre it keeps stands in.
     function useGenreBook(list, isTV) {
       const [found, setFound] = useState(0);
       const [retry, setRetry] = useState(0);
       const ids = list.map(m => m.id).join(",");
+      useEffect(function() {
+        const tell = () => setFound(n => n + 1);
+        genreWaiting.add(tell);
+        return () => { genreWaiting.delete(tell); };
+      }, []);
       useEffect(function() {
         var missing = list.map(m => m.id).filter(id => /^\d+$/.test(String(id)))
           .filter(id => !genreBook[genreKey(id, isTV)] && !genreAsking.has(genreKey(id, isTV)));
@@ -1346,7 +1359,7 @@
           missing.forEach(id => genreAsking.delete(genreKey(id, isTV)));
           if (got) {
             try { localStorage.setItem(GENRE_BOOK_KEY, JSON.stringify(genreBook)); } catch (e) {}
-            setFound(n => n + got);
+            genreWaiting.forEach(tell => tell());
           }
           // Stopped for a newer list: whatever was left goes round again.
           if (stopped && queue.length) setRetry(n => n + 1);
@@ -1647,10 +1660,10 @@
               const Row = onMovieClick ? "button" : "div";
               return (
                 <div key={movie.id} className={itemClass} style={{"--score-scale": Math.max(0.04, Math.min(1, score / 10))}}>
-                  <Row className="ranked-item-tap" onClick={onMovieClick && (() => onMovieClick(movie))}
+                  <Row className="ranked-item-tap" onPointerDown={onMovieClick && (() => readyPoster(movie))} onClick={onMovieClick && (() => onMovieClick(movie))}
                     aria-label={onMovieClick && `Number ${i + 1}, ${movie.title}, score ${score.toFixed(1)}`}>
                     <span className="rank-number">{i + 1}</span>
-                    <Poster poster={movie.poster} title={movie.title}
+                    <Poster small poster={movie.poster} title={movie.title}
                       className={movie.poster ? "ranked-poster" : "ranked-poster-ph poster-placeholder"} />
                     <span className="ranked-item-info">
                       <span className="ranked-item-title">{movie.title}</span>
@@ -2265,6 +2278,7 @@
     // ─── Stats ─────────────────────────────────────────────────
     function StatsView({ rankedList, watchlist, isTV }) {
       const total = rankedList.length;
+      const [known] = useGenreBook(rankedList, isTV);
 
       if (total === 0) {
         return <div className="stats-empty">Rank some {isTV ? "TV shows" : "movies"} to see your stats.</div>;
@@ -2272,7 +2286,7 @@
 
       const nytSeen = rankedList.filter(m => nytRankFor(m.id, isTV)).length;
       const { watchlist: wlCount, topGenre, genres: genreSorted, decades: decadeSorted, insights } =
-        computeStats(rankedList, { isTV, watchlist: (watchlist || []).length, nytSeen });
+        computeStats(rankedList, { isTV, watchlist: (watchlist || []).length, nytSeen, known });
       const maxGenre = genreSorted[0] ? genreSorted[0][1] : 1;
       const maxDecade = decadeSorted.length ? Math.max(...decadeSorted.map(d => d[1])) : 1;
 
@@ -4384,8 +4398,8 @@
                     {/* Newest first, so a title just added is in view. Stored oldest first, as in the app. */}
                     {[...activeWatchlist].reverse().map(movie => (
                       <div key={movie.id} className="watchlist-item">
-                        <button type="button" className="watchlist-open" onClick={() => openDetails(movie)}>
-                          <Poster poster={movie.poster} title={movie.title}
+                        <button type="button" className="watchlist-open" onPointerDown={() => readyPoster(movie)} onClick={() => openDetails(movie)}>
+                          <Poster small poster={movie.poster} title={movie.title}
                             className={movie.poster ? "ranked-poster" : "ranked-poster-ph poster-placeholder"} />
                           <span className="ranked-item-info">
                             <span className="ranked-item-title">{movie.title}</span>
@@ -4413,7 +4427,7 @@
               onMovieClick={handleActivityMovieClick} onInvite={() => setShowInvite(true)}
               onSignIn={askToSignIn} onPickUsername={() => setPickUsername("")} seenAt={seenAt}
               dismissed={dismissedFollowers} onDismissFollower={dismissFollower} onSeeFollowers={seeAllFollowers}
-              adminPanel={user && user.uid === ADMIN_UID ? <AdminPanel db={db} ctx={ctx} timeAgo={timeAgo} loadProfiles={loadAllProfiles} deleteProfile={deleteProfile} /> : null} />
+              adminPanel={user && user.uid === ADMIN_UID ? <AdminPanel db={db} ctx={ctx} timeAgo={timeAgo} loadProfiles={loadAllProfiles} removePerson={removePerson} /> : null} />
           )}
           </>}
           </div>}

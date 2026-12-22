@@ -6,7 +6,10 @@ import { chunks } from "./core/people.mjs";
 
 const BATCH = 200;
 
-export function createEraser({ db, firebase, uid }) {
+// `byAdmin`: someone else's account, removed by the admin. The rules keep some of it to its
+// owner (blocks, backups, the diary, phone addresses). Nobody can see those once the profile
+// is gone, and the account's own device clears them the next time it signs in.
+export function createEraser({ db, firebase, uid, byAdmin = false }) {
   const doc = (collection, id) => db.collection(collection).doc(id);
 
   return {
@@ -22,11 +25,13 @@ export function createEraser({ db, firebase, uid }) {
         db.collection("activity").where("uid", "==", uid),
         db.collection("follows").where("follower", "==", uid),
         db.collection("follows").where("followee", "==", uid),
+      ];
+      if (!byAdmin) mine.push(
         db.collection("blocks").where("blocker", "==", uid),
         doc("profiles", uid).collection("backups"),
         doc("profiles", uid).collection("diary"),
         doc("notify", uid).collection("devices"),
-      ];
+      );
       for (const query of mine) {
         const found = await query.get({ source: "server" });
         for (const part of chunks(found.docs, BATCH)) {
@@ -46,11 +51,21 @@ export function createEraser({ db, firebase, uid }) {
         tx.set(doc("deleted", uid), { at: firebase.firestore.FieldValue.serverTimestamp() });
         tx.delete(doc("profiles", uid));
         tx.delete(doc("users", uid));
-        tx.delete(doc("notify", uid));
+        if (!byAdmin) tx.delete(doc("notify", uid));
         if (held && held.exists && held.data().uid === uid) tx.delete(held.ref);
       });
     },
   };
+}
+
+// The admin removes someone else's account: posts, reviews, likes, follows, lists, card and
+// username, and a mark so no device brings it back. The sign-in can only be switched off in
+// Firebase. The sweep goes first so that if it's cut short the account is still listed, to
+// try again, and again last for anything posted meanwhile.
+export async function removeAccount(steps) {
+  await steps.sweep();
+  await steps.erase();
+  await steps.sweep();
 }
 
 // A copy to keep, as a file.
