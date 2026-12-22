@@ -22,11 +22,13 @@ struct BrowseTests {
     }
 
     @Test func readsATMDBPage() throws {
-        let movies = Data(#"{"page":1,"total_pages":7,"results":[{"id":1,"title":"A","release_date":"1999-03-01","genre_ids":[878,28],"poster_path":"/a.jpg","vote_average":7.5},{"id":2,"title":"No poster","poster_path":null},{"id":"bad"},{"id":3,"title":"B","genre_ids":[],"poster_path":"/b.jpg","vote_average":0}]}"#.utf8)
+        let movies = Data(#"{"page":1,"total_pages":7,"results":[{"id":1,"title":"A","release_date":"1999-03-01","genre_ids":[878,28],"poster_path":"/a.jpg","vote_average":7.5},{"id":2,"title":"No poster","poster_path":null},{"id":4,"title":""},{"id":"bad"},{"id":3,"title":"B","genre_ids":[],"poster_path":"/b.jpg","vote_average":0}]}"#.utf8)
         let page = try TMDBPage(movies, isTV: false)
         #expect(page.totalPages == 7)
         #expect(page.titles == [Title(id: 1, title: "A", year: "1999", genre: "Sci-Fi", poster: "/a.jpg", rating: 7.5),
+                                Title(id: 2, title: "No poster", genre: "Drama"),
                                 Title(id: 3, title: "B", year: "", genre: "Drama", poster: "/b.jpg", rating: nil)])
+        #expect(page.browsable.map(\.id) == [1, 3])
         let shows = Data(#"{"results":[{"id":1,"name":"S","first_air_date":"2018-06-03","genre_ids":[10765],"poster_path":"/s.jpg","vote_average":8}]}"#.utf8)
         #expect(try TMDBPage(shows, isTV: true).titles == [Title(id: 1, title: "S", year: "2018", genre: "Sci-Fi & Fantasy", poster: "/s.jpg", rating: 8)])
         // TMDB's error answers aren't an empty list.

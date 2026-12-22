@@ -39,7 +39,7 @@ public struct ZipArchive {
             if try u32(at) == 0x0605_4B50 { end = at; break }
             at -= 1
         }
-        guard end >= 0 else { throw Problem(message: "This isn't a ZIP file.") }
+        guard end >= 0 else { throw Problem(message: "This isn’t a ZIP file.") }
         let count = try u16(end + 10)
         var next = try u32(end + 16)
         var entries: [Entry] = []
@@ -57,7 +57,7 @@ public struct ZipArchive {
 
     /// The contents of the file with this name.
     public func file(_ name: String) throws -> Data {
-        guard let entry = entries.first(where: { $0.name == name }) else { throw Problem(message: "\(name) isn't in this ZIP file.") }
+        guard let entry = entries.first(where: { $0.name == name }) else { throw Problem(message: "\(name) isn’t in this ZIP file.") }
         let bytes = [UInt8](data)
         let header = entry.header
         guard header + 30 <= bytes.count,
@@ -83,7 +83,7 @@ public struct ZipArchive {
             guard written == entry.size else { throw Problem(message: "This ZIP file is damaged.") }
             return Data(out)
         default:
-            throw Problem(message: "This ZIP file is compressed in a way Movirank can't read.")
+            throw Problem(message: "This ZIP file is compressed in a way Movirank can’t read.")
         }
     }
 }
