@@ -571,6 +571,68 @@ test("signing out where storage is full says it couldn't, and the next account g
   assert.deepEqual(ids(w.docs.bob.movies), [7]);
 });
 
+test("titles an account took in are remembered after it leaves, for tabs that slept", async () => {
+  const w = makeWorld();
+  w.docs.bob = { movies: [7].map(T) };
+  const [a] = twoTabs(w, null);
+  a.add(1); a.add(2);
+  const brought = () => JSON.parse(a.store["movi-sync"]).brought.movies.map(String).sort();
+  a.sync.signIn("ann");
+  await w.run(5000);
+  a.sync.putAway();
+  assert.deepEqual(brought(), ["1", "2"]);
+  a.sync.signIn("bob");
+  await w.run(5000);
+  assert.deepEqual(brought(), ["1", "2"]);
+  a.sync.signOut(); // bob's session ended
+  a.sync.signIn("ann");
+  assert.deepEqual(brought(), ["1", "2"]);
+});
+
+test("a tab holding a deleted account's lists doesn't write over whoever came after", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1].map(T) };
+  w.docs.bob = { movies: [7].map(T) };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  b.sync.signOut();
+  a.sync.forget("ann");
+  a.sync.signIn("bob");
+  await w.run(5000);
+  b.sync.signOut();
+  b.sync.removed("movies", [1]);
+  assert.equal(JSON.parse(b.store["movi-sync"]).owner, "bob");
+});
+
+test("a note that couldn't be saved once doesn't stop a tab from letting go later", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T), rev: 1 };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  const kept = b.store;
+  b.store = new Proxy(kept, { set(o, k, v) { if (k === "movi-sync") throw new Error("full"); o[k] = v; return true; } });
+  b.sync.removed("movies", [2]);
+  b.store = kept;
+  a.sync.disown("ann");
+  b.sync.signOut();
+  assert.equal(b.sync._state().saved.owner, null);
+});
+
+test("an account's own titles saved over its sign-out are named, so the page can clear them", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T) };
+  const [a] = twoTabs(w, "ann");
+  await w.run(5000);
+  const store = a.store, before = store["movi-sync"];
+  a.sync.putAway();
+  store["movi-sync"] = before; // a page still open from an older version saves a moment later
+  let away;
+  const late = createSync({ backend: {}, storage: { get: k => store[k] ?? null, set: (k, v) => { store[k] = v; } }, library: { ...emptyLibrary(), movies: [1, 2].map(T) }, onLibrary: (next, seen, replace, stands, gone) => { away = gone; } });
+  late.signOut();
+  assert.deepEqual(ids(away.movies), [1, 2]);
+  assert.equal(JSON.parse(store["movi-sync"]).owner, null);
+});
+
 test("the note of a sign-in names every title known here, those taken off too", async () => {
   const w = makeWorld();
   const [a] = twoTabs(w, null);

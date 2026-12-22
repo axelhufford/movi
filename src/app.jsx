@@ -2987,13 +2987,15 @@
         // `seen` is what the engine last knew. An edit React has queued since
         // then is kept, moved onto the new list. `replace` is a different
         // account's lists, which share nothing with what was here.
-        onLibrary: (next, seen, replace, stands) => {
-          if (replace) return changeLists(next, stands);
+        onLibrary: (next, seen, replace, stands, away) => {
+          if (replace) return changeLists(next, stands, away);
           const apply = (set, name) => set(prev => rebaseList(seen[name], prev, next[name], sync.removedIds()[name]));
           apply(setRankedList, "movies");
           apply(setTvRankedList, "tvShows");
           apply(setWatchlist, "watchlist");
           apply(setTvWatchlist, "tvWatchlist");
+          // At once, as the note of whose lists these are is: another tab may read both now.
+          if (next.isPrivate !== seen.isPrivate) browserStore.set("movi-private", next.isPrivate ? "true" : "false");
           setIsPrivate(prev => prev === seen.isPrivate ? next.isPrivate : prev);
         },
         onSaved: info => writeActivity(auth.currentUser, info),
@@ -3295,7 +3297,7 @@
           if (firebaseUser) {
             setAuthMode(null);
             setAskedToSignIn(null);
-            if (missedOwner() && storedOwner() !== uid) catchUp();
+            if (missedOwner()) catchUp();
             const held = heldElsewhere(uid), brought = held && broughtIn();
             sync.signIn(uid);
             if (held) joinLists(held, brought);
@@ -3403,7 +3405,9 @@
           looseTexts.current[name] = false;
           browserStore.set(markKey(key), markOf(text)); // first, so it's there when the list is read
         }
-        if (browserStore.set(key, text)) {
+        // An account's lists that stayed on the page for want of room to put them away are
+        // stored only with a note of whose they are.
+        if ((lastUid.current || !sync || sync.noteOwner()) && browserStore.set(key, text)) {
           storedTexts.current[name] = text;
           saveWarned.current = false;
         } else if (!saveWarned.current) {
@@ -3426,14 +3430,17 @@
       // This browser's lists are now someone else's, or nobody's. Saved at once, so that
       // no other tab finds the old ones under the new owner. When another tab made the
       // change, what it has saved since stands, and is shown here.
-      function changeLists(next, stands) {
+      function changeLists(next, stands, away) {
         const now = {};
         Object.entries(LIST_KEYS).forEach(([name, key]) => {
           // This tab's own save for the account can land just after another tab emptied the
           // storage. Nobody else stored that, so it goes too.
           const late = stands && looseTexts.current[name] && browserStore.get(key) === storedTexts.current[name];
-          const keeps = stands && !late;
-          let text = keeps ? browserStore.get(key) : JSON.stringify(next[name]);
+          const gone = new Set((away ? away[name] || [] : []).map(m => String(m.id)));
+          const stored = parseList(browserStore.get(key)) || [], left = stored.filter(m => !gone.has(String(m.id)));
+          const keeps = stands && !late && left.length === stored.length;
+          const list = stands && !late ? left : next[name];
+          let text = keeps ? browserStore.get(key) : JSON.stringify(list);
           if (!keeps) browserStore.set(markKey(key), markOf(text));
           if (!keeps && !browserStore.set(key, text)) {
             // No room. None is safer than the lists of whoever was here before.
@@ -3441,8 +3448,8 @@
             text = null;
           }
           storedTexts.current[name] = text;
-          looseTexts.current[name] = false;
-          now[name] = keeps ? parseList(text) || [] : next[name];
+          looseTexts.current[name] = !stands && !!sync._state().saved.owner; // signing in: saved for that account
+          now[name] = keeps ? stored : list;
           setList[name](now[name]);
         });
         listsNow.current = now; // another tab's news can come before this is drawn
@@ -3469,11 +3476,16 @@
       // Shows that account's lists, as opening the page would. What was changed here since
       // joins them.
       function catchUp() {
-        const mine = listsNow.current, now = {}, loose = {};
+        const mine = listsNow.current, brought = broughtIn(), now = {}, loose = {}, off = {};
         Object.entries(LIST_KEYS).forEach(([name, key]) => {
           const stored = browserStore.get(key), theirs = parseList(stored) || [];
-          const changed = JSON.stringify(mine[name]) !== (storedTexts.current[name] ?? "[]");
-          now[name] = changed ? joinTabs(null, mine[name], theirs) : theirs;
+          // What was here before went into an account, so only changes made since then count:
+          // a title nobody has taken in, or one of those taken off here.
+          const known = new Set((brought[name] || []).map(String));
+          const taken = list => list.filter(m => known.has(String(m.id)));
+          const before = taken(parseList(storedTexts.current[name]) || []);
+          now[name] = joinTabs(mergeLists(null, before, taken(mine[name])), mine[name], theirs);
+          off[name] = idsNotIn(before, mine[name]);
           loose[name] = false;
           storedTexts.current[name] = stored;
         });
@@ -3482,6 +3494,7 @@
         listsNow.current = now;
         looseTexts.current = loose;
         sync.adopt({ ...now, isPrivate: secret });
+        Object.entries(off).forEach(([name, ids]) => { if (ids.length) recordRemoved(name, ids); });
         sync.quietly();
         Object.entries(now).forEach(([name, list]) => setList[name](list));
         setIsPrivate(secret);
