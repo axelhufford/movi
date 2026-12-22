@@ -9,7 +9,7 @@ What was found in a full check of the website and the iPhone app, and what becam
 - **Severity**: data loss or privacy; broken (something doesn’t work); mismatch (it says something untrue, or the website and the app differ); polish.
 - **Status**: *fixed* means the change is in the code on the branch `qa-pass-2026-12`, not that people have it yet. *Partly fixed* says what is left. *Left for the owner* needs a decision. *Not a problem* was looked into and dropped.
 - “Not tried” in a note means the fix was read and built, or tested without a screen, but nobody saw it work.
-- 239 rows: 224 fixed, 5 partly fixed, 9 left for the owner, 1 not a problem. The last 24 were found by reviewing the fixes themselves.
+- 252 rows: 238 fixed, 4 partly fixed, 9 left for the owner, 1 not a problem. The last 37 were found by reviewing the fixes themselves and by the last full pass.
 
 ## How to pick it up again
 
@@ -167,8 +167,8 @@ What was found in a full check of the website and the iPhone app, and what becam
 | 142 | both | Notifications of reviews | many followers | They are sent one at a time: about 3 seconds for 50 followers. | polish | fixed | About a quarter of a second for 50 followers, with made-up delays. The functions still have to be published. |
 | 143 | app | Launch, ranking and removing | large lists | The saved file is written when nothing changed, and twice for one removal. | polish | fixed | Written only when something in it changed. |
 | 144 | app | My Ranking | large lists | Searching, and the first look-up of genres, redo work on each step. | polish | fixed | |
-| 145 | website | Ranked rows | 320 to 375 wide | The score ran under the buttons beside it. | polish | partly fixed | Fixed on your own list. Other people’s lists use the same style but were not checked. |
-| 146 | website | Account bar, ranked rows, watchlist | 320 wide | “Synced” was cut off and the watchlist’s remove button was 3 pixels off the screen. | polish | partly fixed | The bar and the ranked rows fit. The watchlist row was tightened but not looked at. |
+| 145 | website | Ranked rows | 320 to 375 wide | The score ran under the buttons beside it. | polish | fixed | Other people’s lists too. |
+| 146 | website | Account bar, ranked rows, watchlist | 320 wide | “Synced” was cut off and the watchlist’s remove button was 3 pixels off the screen. | polish | fixed | All three fit now. |
 | 147 | both | Small buttons | phones | Many were hard to hit with a finger. | polish | partly fixed | At or near 44 points nearly everywhere. The website’s remove button in the ranking is 32 wide on phones, to leave room for titles. |
 | 148 | both | Critically Acclaimed |  | It lists what TMDB’s users rate highest, not what critics praised. | polish | left for the owner | The name is kept. |
 | 149 | website | First visit | slow connections | The page is blank until all the code has arrived, and the typefaces come late. | polish | left for the owner | Speed. Showing the header first, loading the fonts early or the lists later each has a cost to weigh. |
@@ -262,6 +262,19 @@ What was found in a full check of the website and the iPhone app, and what becam
 | 237 | website | Message after ranking | Share, then Review | Review opened behind the share card. | polish | fixed |  |
 | 238 | website | Keyboard |  | Focus was lost after a window whose button had gone. | polish | fixed |  |
 | 239 | website | Feed | 320 wide, a very long word | The page went wider than the screen. | polish | fixed |  |
+| 240 | app | My Ranking | the narrowest iPhones | The logo ran under the buttons on both sides. | polish | fixed | It gets smaller there. |
+| 241 | app | Account, profiles, Activity | the largest text sizes | “Synced” and “Diary” were broken in the middle, and what someone liked was cut off. | polish | fixed | Seen on a screen. |
+| 242 | website | Profiles | 320 wide, a very long name | The name ran past the edge of its card. | polish | fixed |  |
+| 243 | website | Several tabs | signing out right after a change | With a second tab open, the account’s lists could stay on the signed-out page, and the next account to sign in got them. | data loss or privacy | fixed | Older than these fixes. Seen in a browser; afterwards 58 of 58 tries were clean, some on a slowed page. |
+| 244 | website | Several tabs | one opened before the new website | A film ranked in the new tab stayed on screen but was no longer stored, once the old tab had saved. | data loss or privacy | fixed | Checked in a browser with both versions. |
+| 245 | website | Profiles, Diary and lists |  | A show in someone’s diary opened as the movie with the same number, and could be ranked as one. | data loss or privacy | fixed | Came with these fixes and never went live. An older, rarer way to the same mistake is fixed too. |
+| 246 | website | Several tabs | the account ended by itself | A title taken off in one tab came back from the other. | mismatch | fixed | Came with these fixes. |
+| 247 | website | Several tabs | a tab asleep since before signing in | On waking it put back titles that had been removed since. | mismatch | fixed | Live has this too. Checked in a browser. |
+| 248 | website | Reviews | Back between two profiles | It asked whether to throw away the review being written, though Back didn’t lead away from it. | mismatch | fixed | Came with these fixes. The text is kept. |
+| 249 | website | Matchup | phones | A double tap on what opens a matchup also answered the first question. | polish | fixed | Live has this too. |
+| 250 | website | Several tabs | around the release only | A tab opened before the release, reloaded and used again while another tab sleeps, can take that tab’s newest title off its list. | data loss or privacy | partly fixed | Needs three things to line up, and only on the day of the release. Not worth more code. |
+| 251 | website | My Ranking | the session ended by itself | After a title was removed and the tab left and reopened, the lists lost their owner, and the next account to sign in got them. | data loss or privacy | fixed | Came with these fixes. Checked in Chromium. |
+| 252 | website | Several tabs | signing out in a tab that slept while another signed out and in | The lists stayed on the page, and the next account to sign in got them. | data loss or privacy | fixed | Came with these fixes. Checked in Chromium. |
 
 ## Seen but not explained
 
@@ -269,21 +282,21 @@ What was found in a full check of the website and the iPhone app, and what becam
 
 ## What was covered
 
-- **Website**: Chromium and WebKit at 390x844 and 1440x900, and WebKit at 320 wide, in light and dark.
-- **App**: iOS 27.2 simulators of the iPhone 17e, 18 Pro and 18 Pro Max.
+- **Website**: Chromium and WebKit at 390x844 and 1440x900 in light and dark, spot checks at 320, 768 and 2560 wide. Signed out, empty, and with 1, 3, 11 and 400 titles. All of it was run again on the final code and nothing new turned up that wasn’t fixed.
+- **App**: iOS 27.2 simulators of the smallest iPhone the app supports, the 17e, 18 Pro and 18 Pro Max, in light and dark, with the largest text, signed out, empty, and with 3, 11 and 400 titles. The final code was looked at on the smallest and the standard size, and before the last small layout changes on the largest.
+- **Both at once**: one account in the app and in a browser, changed on each in turn, and with the connection cut for both. The version of the app that is in the App Store now was run against the new website the same way.
 - **Backend**: the practice one only. Nothing was tried against the live one.
 - **Rules both sides share** (placing, scores, genres, joining lists, search, names, reviews, diary, stats): compared by running the same cases through both.
 - **Words**: every string in the website’s code and the app’s, read next to each other.
 - **Speed**: page loads, reads and the app’s main steps were measured on a Mac, partly with a slowed connection.
-- Many of the fixes were made after that round and checked only as their notes say. On the merged code, the website’s tests passed (216 of 216) and so did those of the app’s shared logic (119 of 119).
+- **Tests on the final code**: website 264 of 264, the app’s shared logic 124 of 124, database rules 86 of 86. The app’s own tests passed, 120 of 120, before the last small layout changes.
 
 ## What was not
 
 - iOS 18, the oldest version the app supports: its simulators are no longer offered for this Xcode.
-- Notifications, contacts, and the real Apple and Google sign-in on a phone.
+- Notifications arriving, sending an invite from contacts, and the real Apple and Google sign-in on a phone.
 - Widgets on a real Home Screen, tinted and clear looks included.
-- VoiceOver and other screen readers, on either side.
+- VoiceOver and other screen readers by ear, on either side. Labels were read out by a script.
 - The website in Safari on a real iPhone, and in Firefox.
 - A real Letterboxd export. The files were made for the test.
-- The whole app after the changes were merged: neither its simulator tests nor a look at its screens.
-- Older app versions running next to the new code. They were compared by reading.
+- App versions older than 1.0.5 next to the new code. They were compared by reading.
