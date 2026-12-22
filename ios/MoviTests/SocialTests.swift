@@ -385,7 +385,7 @@ struct SocialTests {
         let social = await signedIn(following: ["ann": true])
         cloud.isDown = true
         for said in [await social.follow(person("cat")), await social.unfollow(person("ann")) ?? "", await social.approve(person("cat")), await social.decline(person("cat")), await social.removeFollower(person("cat"))] {
-            #expect(said.hasPrefix("That didn't work"))
+            #expect(said.hasPrefix("That didn’t work"))
         }
         #expect(cloud.sent.isEmpty)
         #expect(social.following == ["ann"])
@@ -464,7 +464,7 @@ struct SocialTests {
     }
 
     @Test func theMatchIsExplainedWithTheirName() {
-        #expect(MatchBadge.explanation("Nora").hasPrefix("How alike your rankings and Nora's are."))
+        #expect(MatchBadge.explanation("Nora").hasPrefix("How alike your rankings and Nora"))
         #expect(MatchBadge.explanation(nil).hasPrefix("How alike your rankings are."))
     }
 
@@ -530,7 +530,7 @@ struct SocialTests {
         #expect(!social.isLiked("a") && cloud.likesOn["a"]?.isEmpty == true)
         // Put back when it doesn't go through.
         cloud.isDown = true
-        #expect(await social.toggleLike(theirs)?.hasPrefix("Couldn't like that") == true)
+        #expect(await social.toggleLike(theirs)?.hasPrefix("Couldn’t like that") == true)
         #expect(!social.isLiked("a"))
         cloud.isDown = false
         // Nobody likes their own.
@@ -591,7 +591,7 @@ struct SocialTests {
         #expect(cloud.sent == ["block ann me>ann ann>me", "block pat me>pat", "block cat cat>me", "block eve "])
         #expect(await social.unblock(person("ann")) == "Unblocked ann")
         cloud.isDown = true
-        #expect(await social.block(person("ann")).hasPrefix("That didn't work"))
+        #expect(await social.block(person("ann")).hasPrefix("That didn’t work"))
     }
 
     @Test func reportsAreTrimmedToWhatTheRulesTake() async {
@@ -599,8 +599,11 @@ struct SocialTests {
         #expect(await social.report(person("ann"), .photo, details: "  rude \n") == nil)
         #expect(await social.report(person("ann"), .other, details: String(repeating: "x", count: 900)) == nil)
         #expect(cloud.sent == ["report ann photo rude", "report ann other " + String(repeating: "x", count: 500)])
+        // Counted as the website and the rules count, never cutting a character in two.
+        #expect(await social.report(person("ann"), .other, details: String(repeating: "👩‍👩‍👧", count: 90)) == nil)
+        #expect(cloud.sent.last == "report ann other " + String(repeating: "👩‍👩‍👧", count: 62))
         cloud.isDown = true
-        #expect(await social.report(person("ann"), .name, details: "") != nil)
+        #expect(await social.report(person("ann"), .name, details: "") == "Couldn’t send the report. Check your connection and try again.")
     }
 
     @Test func suggestsFriendsOfFriendsAndSharedTaste() async {
@@ -756,10 +759,58 @@ struct SocialTests {
 
         // A failed write doesn't stay.
         cloud.isDown = true
-        #expect(await social.logWatch(heat, isTV: false, day: today, rewatch: true) != nil)
-        #expect(social.diary?.count == 1)
+        let kept = try #require(social.diary), problem = "Couldn’t update your diary. Check your connection and try again."
+        #expect(await social.logWatch(heat, isTV: false, day: today, rewatch: true) == problem)
+        #expect(await social.changeWatch(kept[0], day: "2026-11-01", rewatch: false) == problem)
+        #expect(await social.deleteWatch(kept[0]) == problem)
+        #expect(social.diary == kept)
         social.signOut()
         #expect(social.diary == nil)
+    }
+
+    @Test func aDiaryThatCouldNotBeLoadedDoesNotLookEmpty() async {
+        let social = await signedIn(following: [:])
+        let heat = Title(id: 949, title: "Heat")
+        cloud.diaries["me"] = [DiaryEntry(id: "old", title: heat, isTV: false, day: "2026-10-01", rewatch: false, at: .now)]
+        cloud.isDown = true
+        await social.loadDiary()
+        #expect(social.diary == nil && social.diaryFailed)
+        #expect(await social.logWatch(heat, isTV: false, day: "2026-11-30", rewatch: true) != nil)
+        #expect(social.diary == nil)
+        cloud.isDown = false
+        await social.loadDiary()
+        #expect(social.diary?.map(\.id) == ["old"] && !social.diaryFailed)
+    }
+
+    @Test func aDiaryNeedsNoUsername() async {
+        let social = Social(backend: cloud, defaults: defaults)
+        social.signIn("new")
+        cloud.watching["new"]?(connected([:]))
+        await settle()
+        #expect(social.state == .needsUsername)
+        #expect(await social.logWatch(Title(id: 949, title: "Heat"), isTV: false, day: "2026-11-30", rewatch: false) == nil)
+        #expect(social.diary?.count == 1)
+    }
+
+    @Test func rudeTitlesInADiaryAreHiddenFromOthersOnly() async throws {
+        let rude = Title(id: "custom_1", title: "Shit show")
+        try #require(shownToOthers(rude) != rude)
+        let entry = DiaryEntry(id: "a", title: rude, isTV: false, day: "2026-10-01", rewatch: false, at: .now)
+        cloud.diaries = ["me": [entry], "ann": [entry]]
+        let social = await signedIn(following: ["ann": true])
+        #expect(try await social.diary(of: "ann").map(\.title.title) == ["Hidden title"])
+        #expect(try await social.diary(of: "me").map(\.title) == [rude])
+    }
+
+    @Test func nothingStaysForADeletedAccount() async {
+        let social = await signedIn(following: [:])
+        cloud.watching["me"]?(connected([:], followers: ["cat": .now.addingTimeInterval(60)]))
+        social.dismissFollower("cat")
+        social.hideSuggestion("ann")
+        let mine = { self.defaults.dictionaryRepresentation().keys.filter { $0.hasSuffix("-me") } }
+        #expect(mine().count == 4)
+        social.forget("me")
+        #expect(mine().isEmpty)
     }
 
     @Test func awardsComeFromTheWebsitesCode() async {

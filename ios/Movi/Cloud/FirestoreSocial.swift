@@ -68,7 +68,6 @@ import MoviCore
     func diary(of uid: String, limit: Int) async throws -> [DiaryEntry]
     /// An id for a new watch, known before it's sent.
     func newWatchID(_ me: String) -> String
-    /// Returns once the server has it; offline, Firestore sends it on reconnecting.
     func logWatch(_ me: String, _ entry: DiaryEntry) async throws
     func changeWatch(_ me: String, _ id: String, day: String, rewatch: Bool) async throws
     func deleteWatch(_ me: String, _ id: String) async throws
@@ -315,7 +314,7 @@ final class FirestoreSocial: SocialBackend {
 
     /// Firestore runs the block on a thread of its own.
     @discardableResult
-    private nonisolated static func transact(_ block: @escaping @Sendable (Transaction) throws -> Bool) async throws -> Bool {
+    nonisolated static func transact(_ block: @escaping @Sendable (Transaction) throws -> Bool) async throws -> Bool {
         do {
             return try await withCheckedThrowingContinuation { continuation in
                 db.runTransaction({ @Sendable transaction, errorPointer -> Any? in
@@ -508,7 +507,7 @@ final class FirestoreSocial: SocialBackend {
     private nonisolated static func diary(_ uid: String) -> CollectionReference { db.collection("profiles").document(uid).collection("diary") }
 
     nonisolated func diary(of uid: String, limit: Int) async throws -> [DiaryEntry] {
-        try await Self.diary(uid).order(by: "day", descending: true).limit(to: limit).getDocuments().documents.compactMap { document in
+        try await Self.diary(uid).order(by: "day", descending: true).limit(to: limit).getDocuments(source: .server).documents.compactMap { document in
             let data = document.data(with: .estimate)
             let id: TitleID? = (data["titleId"] as? NSNumber).map { .tmdb($0.intValue) } ?? (data["titleId"] as? String).map { .custom($0) }
             guard let id, let name = data["title"] as? String, let day = data["day"] as? String else { return nil }
@@ -521,23 +520,32 @@ final class FirestoreSocial: SocialBackend {
     nonisolated func newWatchID(_ me: String) -> String { Self.diary(me).document().documentID }
 
     nonisolated func logWatch(_ me: String, _ entry: DiaryEntry) async throws {
-        try await Self.diary(me).document(entry.id).setData([
-            "titleId": Self.stored(entry.title.id), "isTV": entry.isTV, "title": entry.title.title,
-            "poster": entry.title.poster.map { $0 as Any } ?? NSNull(), "year": entry.title.year,
-            "day": entry.day, "rewatch": entry.rewatch, "at": FieldValue.serverTimestamp(),
-        ])
+        try await Self.transact { transaction in
+            transaction.setData([
+                "titleId": Self.stored(entry.title.id), "isTV": entry.isTV, "title": entry.title.title,
+                "poster": entry.title.poster.map { $0 as Any } ?? NSNull(), "year": entry.title.year,
+                "day": entry.day, "rewatch": entry.rewatch, "at": FieldValue.serverTimestamp(),
+            ], forDocument: Self.diary(me).document(entry.id))
+            return true
+        }
     }
 
     nonisolated func changeWatch(_ me: String, _ id: String, day: String, rewatch: Bool) async throws {
-        try await Self.diary(me).document(id).updateData(["day": day, "rewatch": rewatch])
+        try await Self.transact { transaction in
+            transaction.updateData(["day": day, "rewatch": rewatch], forDocument: Self.diary(me).document(id))
+            return true
+        }
     }
 
     nonisolated func deleteWatch(_ me: String, _ id: String) async throws {
-        try await Self.diary(me).document(id).delete()
+        try await Self.transact { transaction in
+            transaction.deleteDocument(Self.diary(me).document(id))
+            return true
+        }
     }
 
     nonisolated func owner(of username: String) async throws -> String? {
-        try await Self.db.collection("usernames").document(username).getDocument().get("uid") as? String
+        try await Self.db.collection("usernames").document(username).getDocument(source: .server).get("uid") as? String
     }
 
     nonisolated func isFree(_ username: String, for uid: String) async throws -> Bool {
