@@ -51,7 +51,8 @@ export function rebaseLibrary(seen, current, next, removed) {
 
 // What the user did here, for announcing. Titles that arrive from another device
 // or are put back by a sync are never in it.
-const noEdits = () => ({ added: { movies: [], tvShows: [] }, top10: { movies: false, tvShows: false } });
+// `topWas` is the top 10 from before it first changed.
+const noEdits = () => ({ added: { movies: [], tvShows: [] }, top10: { movies: false, tvShows: false }, topWas: { movies: null, tvShows: null } });
 const top10 = list => list.slice(0, 10).map(m => m.id).join();
 
 function noteEdits(edits, before, after) {
@@ -59,7 +60,19 @@ function noteEdits(edits, before, after) {
     if (before[name] === after[name]) return;
     const had = new Set(before[name].map(m => String(m.id))), has = new Set(after[name].map(m => String(m.id)));
     edits.added[name] = [...edits.added[name].filter(id => has.has(id)), ...[...has].filter(id => !had.has(id) && !edits.added[name].includes(id))];
-    if (before[name].length >= 10 && top10(before[name]) !== top10(after[name])) edits.top10[name] = true;
+    if (before[name].length >= 10 && top10(before[name]) !== top10(after[name])) {
+      if (!edits.top10[name]) edits.topWas[name] = top10(before[name]);
+      edits.top10[name] = true;
+    }
+  });
+}
+
+// Undone before it was saved, as an import can be: no longer news.
+function dropUndone(edits, lists) {
+  ["movies", "tvShows"].forEach(name => {
+    const has = new Set(lists[name].map(m => String(m.id)));
+    edits.added[name] = edits.added[name].filter(id => has.has(id));
+    if (edits.top10[name] && edits.topWas[name] === top10(lists[name])) { edits.top10[name] = false; edits.topWas[name] = null; }
   });
 }
 
@@ -68,6 +81,7 @@ function joinEdits(a, b) {
   ["movies", "tvShows"].forEach(name => {
     out.added[name] = [...new Set([...a.added[name], ...b.added[name]])];
     out.top10[name] = a.top10[name] || b.top10[name];
+    out.topWas[name] = a.top10[name] ? a.topWas[name] : b.topWas[name];
   });
   return out;
 }
@@ -185,6 +199,7 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     } catch (error) {
       if (mine !== generation) return;
       edits = joinEdits(sentEdits, edits);
+      dropUndone(edits, local);
       // Two devices saving at once look like a refusal to the slower one. That
       // sorts itself out on the first retry, so it isn't worth a warning.
       if (failures > 0) status("waiting", error);
@@ -292,7 +307,7 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
         quiet = false; // nothing changed, so the next edit is news again
         return;
       }
-      if (!quiet) noteEdits(edits, local, next);
+      if (quiet) dropUndone(edits, next); else noteEdits(edits, local, next);
       quiet = false;
       local = { isPrivate: !!next.isPrivate };
       LISTS.forEach(name => { local[name] = next[name]; });

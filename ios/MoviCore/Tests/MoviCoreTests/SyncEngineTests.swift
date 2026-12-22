@@ -450,6 +450,25 @@ func cloud(_ ids: [Int], rev: Int = 0) -> CloudProfile { CloudProfile(library: l
         #expect(a.saves.map(\.edits.addedMovies) == [[9]])
     }
 
+    @Test(arguments: [0, 3]) func anImportUndoneBeforeItsSavedIsntNews(refusals: Int) async {
+        let w = World(), before = Array(1...12), more = Array(101...120)
+        w.docs["ann"] = cloud(before, rev: 1)
+        let a = Device(w, "ann")
+        a.boot()
+        await w.run(5)
+        a.refuse = refusals
+        for id in more { a.add(id) }
+        if refusals > 0 { await w.run(2.5) } // the first save has failed by now
+        var back = a.engine.library
+        back.movies.removeAll { title in more.contains { .tmdb($0) == title.id } }
+        a.engine.recordRemoved(more.map { .tmdb($0) }, from: .movies)
+        a.engine.quietly()
+        a.engine.update(back)
+        await w.run(120)
+        #expect(cloudMovies(w, "ann") == before.map { .tmdb($0) })
+        #expect(a.saves.allSatisfy { $0.edits.addedMovies.isEmpty && !$0.edits.topMoviesChanged })
+    }
+
     @Test func listsThatBelongToNobodyAreNeverForgotten() async {
         let w = World(), d = Device(w, nil)
         d.boot()

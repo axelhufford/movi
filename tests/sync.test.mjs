@@ -594,6 +594,25 @@ test("restoring a backup isn't announced, and brings back removed titles", async
   assert.deepEqual(a.announced, ["9"]);
 });
 
+test("an import undone before it's saved isn't news", async () => {
+  for (const refusals of [0, 3]) {
+    const w = makeWorld(), before = Array.from({ length: 12 }, (_, i) => T(i + 1)), more = Array.from({ length: 20 }, (_, i) => T(i + 101));
+    w.docs.u = { movies: before };
+    const a = w.device("u");
+    a.boot();
+    await w.run(5000);
+    a.refuse = refusals;
+    a.edit("movies", [...more, ...before]);
+    if (refusals) await w.run(2500); // the first save has failed by now
+    a.sync.removed("movies", more.map(m => m.id));
+    a.sync.quietly();
+    a.edit("movies", before);
+    await w.run(120000);
+    assert.deepEqual(ids(w.docs.u.movies), before.map(m => m.id));
+    assert.equal(a.saves.filter(s => s.edits.added.movies.length || s.edits.top10.movies).length, 0, `${refusals} refusals`);
+  }
+});
+
 test("losing a race once is retried without a warning; being offline does warn", async () => {
   for (const refusals of [1, 4]) {
     const w = makeWorld();
