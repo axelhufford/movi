@@ -501,6 +501,39 @@ test("a tab that saved over another's sign-out lets go when it hears of it", asy
   assert.deepEqual(ids(w.docs.ann.movies), [1, 2]);
 });
 
+test("an account whose session ended by itself keeps its lists, though it once signed out here", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2, 3].map(T) };
+  const [a] = twoTabs(w, "ann");
+  await w.run(5000);
+  a.sync.putAway();
+  a.sync.signIn("ann");
+  await w.run(5000);
+  a.sync.signOut(); // the session ended
+  a.remove(2);
+  a.sync.signOut(); // as on every return to the tab
+  assert.deepEqual(ids(a.ui.movies), [1, 3]);
+  assert.equal(JSON.parse(a.store["movi-sync"]).owner, "ann");
+});
+
+test("signing out works in a tab that slept while another signed out and in again", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2, 3].map(T) };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  a.sync.putAway();
+  a.sync.signIn("ann");
+  await w.run(5000);
+  // In use again, so nothing says that what is stored was put back by mistake.
+  assert.equal(JSON.parse(b.store["movi-sync-ann"]).out, undefined);
+  b.sync.putAway();
+  assert.deepEqual(b.ui, emptyLibrary());
+  assert.equal(JSON.parse(b.store["movi-sync-ann"]).out, true);
+  a.sync.signOut();
+  a.sync.signIn("ann");
+  assert.equal(JSON.parse(a.store["movi-sync-ann"]).out, undefined);
+});
+
 test("the note of a sign-in names every title known here, those taken off too", async () => {
   const w = makeWorld();
   const [a] = twoTabs(w, null);

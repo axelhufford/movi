@@ -104,7 +104,6 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
   let uid = null, ready = false, saving = false, savedRev = 0;
   let edits = noEdits(), quiet = false;
   let held;               // newest profile seen while saving; undefined = none
-  let noted = null, copyWas = null; // what this tab last stored under KEY, and the copy put away before it signed in
   let timer = null, rewatch = null, patience = null, failures = 0, stopWatch = null, generation = 0;
 
   try {
@@ -119,8 +118,7 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
   // Not once another tab has put this account's lists away: they'd seem to be back.
   const persist = () => {
     if (uid && leftElsewhere()) return;
-    noted = JSON.stringify(saved);
-    try { storage.set(KEY, noted); } catch { /* full or blocked: next load has no base */ }
+    try { storage.set(KEY, JSON.stringify(saved)); } catch { /* full or blocked: next load has no base */ }
   };
   const status = (state, error) => onStatus && onStatus(state, error);
 
@@ -250,13 +248,23 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     } catch { return false; }
   }
 
-  // The same, when this tab saved at that very moment and so put its own note back over
-  // the other's. Browsers take a little while to pass on what a tab has stored.
+  // The same, when a tab saved at that very moment and so put the account's name back over
+  // the sign-out. Browsers take a little while to pass on what a tab has stored. The copy
+  // is marked from signing out on purpose until signing in again, so the two disagree.
   function wroteOver() {
-    if (!saved.owner || !noted) return false;
+    if (!saved.owner) return false;
     try {
-      return storage.get(KEY) === noted && storage.get(KEY + "-" + saved.owner) !== copyWas && !!putAwayFor(saved.owner);
+      const stored = JSON.parse(storage.get(KEY)), copy = putAwayFor(saved.owner);
+      return !!stored && stored.owner === saved.owner && !!copy && !!copy.out;
     } catch { return false; }
+  }
+
+  // Signed in again: its lists are in use here, and the copy is only a copy.
+  function unmark(owner) {
+    const copy = putAwayFor(owner);
+    if (!copy || !copy.out) return;
+    delete copy.out;
+    try { storage.set(KEY + "-" + owner, JSON.stringify(copy)); } catch { /* blocked: no copy could be made either */ }
   }
 
   // Another tab found that this account was deleted elsewhere, and let its lists go: they
@@ -289,7 +297,7 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
       });
       copy = { saved: { ...theirs.saved, removed: merged.removed }, local: toLibrary(merged) };
     }
-    copy.at = Date.now(); // no two are alike: see wroteOver
+    copy.out = true; // see wroteOver
     try { storage.set(KEY + "-" + saved.owner, JSON.stringify(copy)); } catch (error) {
       status("blocked", error);
       return false;
@@ -401,7 +409,7 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
         saved.brought = brought; // for a tab that was asleep: see joinLists in app.jsx
       }
       saved.owner = nextUid;
-      try { copyWas = storage.get(KEY + "-" + nextUid); } catch { copyWas = null; }
+      unmark(nextUid);
       delete saved.cleared;
       persist();
       uid = nextUid;
