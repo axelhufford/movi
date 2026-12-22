@@ -572,11 +572,10 @@
       ctx.fillStyle = theme.bg;
       ctx.fillRect(0, 0, L.w, L.h);
 
-      // Blurred hero poster behind everything (ctx.filter is unsupported in
-      // Safari < 17, which gets plain paper). A paper veil, heaviest at the top
+      // Blurred hero poster behind everything (Safari has no ctx.filter, so it gets
+      // plain paper). A paper veil, heaviest at the top
       // and bottom, keeps the header, byline and footer legible over it.
-      var canBlur = false;
-      try { ctx.filter = "blur(2px)"; canBlur = ctx.filter !== "none"; ctx.filter = "none"; } catch (e) {}
+      var canBlur = "filter" in ctx;
       if (heroImg && canBlur) {
         ctx.save();
         ctx.filter = "blur(60px) saturate(1.15)";
