@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { getScore } from "../src/core/score.mjs";
 import { rankingsLink, shareCaption } from "../src/core/share.mjs";
 
 test("a card links to the username, and to the home page when the list is private", () => {
@@ -10,6 +12,12 @@ test("a card links to the username, and to the home page when the list is privat
   // Nobody has a page by name before picking one.
   assert.equal(rankingsLink({ uid: "U1" }), "https://movirank.com/?u=U1");
   assert.equal(rankingsLink({ uid: "U1", isTV: true }), "https://movirank.com/?u=U1&type=tv");
+});
+
+test("captions match the fixtures the iPhone app is held to", () => {
+  for (const c of JSON.parse(readFileSync(new URL("../shared/fixtures/share.json", import.meta.url)))) {
+    assert.equal(shareCaption({ movie: c.title, rank: c.rank, total: c.total, isTV: c.isTV, score: getScore(c.rank - 1, c.total) }, c.name, c.link), c.caption);
+  }
 });
 
 test("the caption says whose ranking it is, and drops the tags when X would run out of room", () => {

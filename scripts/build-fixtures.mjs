@@ -10,11 +10,12 @@ import { computeCompatibility, computeListCompatibility } from "../src/core/comp
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
 import { activityItems, likedWhat, unseen, visibleLikers } from "../src/core/likes.mjs";
 import { cleanReview, hasSlur, reviewId, reviewLength, reviewProblem, reviewRankChanges, titleReviews } from "../src/core/reviews.mjs";
-import { watchOptions, watchRegion } from "../src/core/watch.mjs";
+import { countryName, watchOptions, watchRegion } from "../src/core/watch.mjs";
 import { diaryMonths, seenBefore, validDay, watchesOf } from "../src/core/diary.mjs";
 import { countGenres, moveRows, titleGenres, wholeListMove } from "../src/core/genres.mjs";
 import { readPost } from "../src/core/feed.mjs";
 import { searchTitles, titleKey } from "../src/core/search.mjs";
+import { shareCaption } from "../src/core/share.mjs";
 import { cardFields, cleanUsername, displayNameProblem, followBack, friendsOfFriends, hasBlockedWord, matchesSearch, nameKeys, newcomers, safePhoto, searchKey, shownToOthers, similarFollows, similarTaste, suggestUsernames, usernameProblem } from "../src/core/people.mjs";
 
 const OUT = new URL("../shared/fixtures/", import.meta.url);
@@ -322,7 +323,10 @@ const providerResults = {
 const watchCases = ["US", "us", "GB", "FR", "DE", "CA", "JP", ""].map(region => ({ results: providerResults, region, expected: watchOptions(providerResults, region) }));
 watchCases.push({ results: null, region: "US", expected: watchOptions(null, "US") });
 const regionCases = ["en-US", "en-GB", "en", "fr_CA", "zh-Hant-TW", "", "es-419", "pt-br"].map(locale => ({ locale, region: watchRegion(locale) }));
-write("watch", [...watchCases, ...regionCases]);
+// Every country that takes "the", some that don't, and codes that aren't countries'.
+const countryCases = ["AE", "BS", "CD", "CF", "DO", "FK", "GB", "GM", "IM", "KM", "KY", "MH", "MP", "MV", "NL", "PH", "SB", "SC", "TC", "US", "VG", "VI",
+  "AU", "CA", "CG", "DE", "FR", "GR", "HK", "JP", "KR", "MO", "MX", "NZ", "PS", "XQ", ""].map(country => ({ country, name: countryName(country) }));
+write("watch", [...watchCases, ...regionCases, ...countryCases]);
 
 // The diary. Whether a title is ranked makes no difference to whether it was seen before.
 const TODAY = "2026-12-05";
@@ -417,3 +421,14 @@ for (let n = 0; n < 150; n++) {
     position: positionIn(s, current.map(id => ({ id }))) });
 }
 write("position", positions);
+
+// What goes out with a share card, up to the length where X leaves no room for the tags.
+const shared = [
+  [{ id: 949, title: "Heat", year: "1995" }, 3, 40, false, "Ann Lee"], [{ id: 949, title: "Heat", year: "1995" }, 1, 5, false, null],
+  [{ id: 1396, title: "Breaking Bad", year: "2008" }, 2, 5, true, "  Zoë  Ray "], [{ id: "custom_1", title: "Home", year: "" }, 1, 1, true, "  "],
+  [{ id: 1, title: "千と千尋の神隠し", year: "2001" }, 7, 90, false, "Bo"],
+  ...[95, 151, 152, 153, 200].map(length => [{ id: 2, title: "x".repeat(length), year: "" }, 2, 3, false, "Ann"]),
+];
+const LINK = "https://movirank.com/u/a_longer_username";
+write("share", shared.map(([title, rank, total, isTV, name]) => ({ title, rank, total, isTV, name, link: LINK,
+  caption: shareCaption({ movie: title, rank, total, isTV, score: getScore(rank - 1, total) }, name, LINK) })));

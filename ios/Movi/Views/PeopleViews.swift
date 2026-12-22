@@ -489,7 +489,7 @@ struct ReportView: View {
     }
 
     /// Counted as the website's box counts, so an emoji made of several parts is several.
-    static let limit = 500
+    static let limit = Social.reportLimit
 
     /// The start of some text, up to the limit, without splitting a character.
     static func held(_ text: String) -> String {

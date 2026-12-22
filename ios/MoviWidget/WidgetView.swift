@@ -1,3 +1,4 @@
+import MoviCore
 import SwiftUI
 import WidgetKit
 
@@ -110,7 +111,7 @@ struct WidgetView: View {
                     }
                     Spacer(minLength: 0)
                     if let score = item.score {
-                        Text(score, format: .number.precision(.fractionLength(1))).font(.subheadline.bold().monospacedDigit()).foregroundStyle(theme.score(score))
+                        Text(formatScore(score)).font(.subheadline.bold().monospacedDigit()).foregroundStyle(theme.score(score))
                     }
                 }
                 .accessibilityElement(children: .ignore).accessibilityLabel(spoken(item))
@@ -156,7 +157,7 @@ struct WidgetView: View {
 
     /// "Number 1, Alien, score 9.5".
     private func spoken(_ item: WidgetSnapshot.Item) -> String {
-        let score = item.score.map { "score " + $0.formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: "en_US"))) }
+        let score = item.score.map { "score " + formatScore($0) }
         return [item.rank.map { "Number \($0)" }, item.title, score ?? (item.year.isEmpty ? nil : item.year)].compactMap(\.self).joined(separator: ", ")
     }
 

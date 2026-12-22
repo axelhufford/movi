@@ -35,7 +35,7 @@ struct RankingView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     // One button, so the logo keeps its room.
-                    if social.state == .ready, let uid = social.uid {
+                    if social.keepsDiary, let uid = social.uid {
                         Menu("More", systemImage: "ellipsis") {
                             Button("Diary", systemImage: "calendar") { opened = .diary(uid) }
                             if !ranked.isEmpty { Button("Stats", systemImage: "chart.bar") { opened = .stats } }

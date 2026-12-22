@@ -28,7 +28,7 @@ final class BrowseModel {
     private nonisolated static let enough = 20
     private nonisolated static let mostPages = 6
 
-    init(kind: MediaKind, source: any TitleSource = TMDB(), year: Int = Calendar(identifier: .gregorian).component(.year, from: .now)) {
+    init(kind: MediaKind, source: any TitleSource = TMDB(), year: Int = Calendar.stored.component(.year, from: .now)) {
         self.kind = kind
         self.source = source
         lists = BrowseList.all(isTV: kind == .tv, year: year)
@@ -95,7 +95,7 @@ final class BrowseModel {
         // Someone who has ranked hundreds needs more pages to find ones they haven't.
         while true {
             let next = try await source.page(endpoint, page, isTV: list.isTV)
-            titles = BrowseList.mixed([titles + next.titles])
+            titles = BrowseList.mixed([titles + next.browsable])
             page += 1
             if page > next.totalPages { return Shelf(titles: titles) }
             let unranked = titles.count { !ranked.contains($0.id) }
@@ -106,7 +106,7 @@ final class BrowseModel {
     private nonisolated static func suggestions(_ list: BrowseList, favorites: [Int], ranked: Set<TitleID>, from source: any TitleSource) async throws -> Shelf {
         let found = try await withThrowingTaskGroup(of: (Int, [Title]).self) { group in
             for (index, id) in favorites.enumerated() {
-                group.addTask { (index, try await source.page(.recommended(for: id, isTV: list.isTV), 1, isTV: list.isTV).titles) }
+                group.addTask { (index, try await source.page(.recommended(for: id, isTV: list.isTV), 1, isTV: list.isTV).browsable) }
             }
             var found = Array(repeating: [Title](), count: favorites.count)
             for try await (index, titles) in group { found[index] = titles }
@@ -126,7 +126,7 @@ final class BrowseModel {
                       // The list may have been replaced meanwhile.
                       var shelf = shelves[list.id], shelf.nextPage == page else { return }
                 let before = shelf.titles.count { !ranked.contains($0.id) }
-                shelf.titles = BrowseList.mixed([shelf.titles + next.titles])
+                shelf.titles = BrowseList.mixed([shelf.titles + next.browsable])
                 shelf.nextPage = page < next.totalPages ? page + 1 : nil
                 shelves[list.id] = shelf
                 if shelf.titles.count(where: { !ranked.contains($0.id) }) > before { return }

@@ -34,6 +34,19 @@ func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
     }
 }
 
+@Test func placesInAChangedListMatch() throws {
+    struct Entry: Decodable { let id: TitleID, genre: String }
+    struct Case: Decodable { let newMovie: Entry, list: [Entry], choices: [Bool], current: [TitleID], position: Int }
+    let cases = try fixture("position", as: [Case].self)
+    #expect(cases.count > 100)
+    func title(_ entry: Entry) -> Title { Title(id: entry.id, genre: entry.genre) }
+    for c in cases {
+        var session = RankingSession(newTitle: title(c.newMovie), list: c.list.map(title))
+        for choice in c.choices { session.choose(preferNew: choice) }
+        #expect(session.position(in: c.current.map { Title(id: $0) }) == c.position)
+    }
+}
+
 @Test func compatibilityMatches() throws {
     struct Result: Decodable { let score: Int?, shared: Int }
     struct Case: Decodable { let myMovies, myTv, theirMovies, theirTv: [TitleID]; let movies: Result?, overall: Int? }
