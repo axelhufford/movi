@@ -753,7 +753,7 @@
         const script = document.createElement("script");
         script.src = "/jszip.js?v=3.10.1";
         script.onload = () => window.JSZip ? resolve(window.JSZip) : script.onerror();
-        script.onerror = () => { script.remove(); zipOpener = null; reject(new Error("jszip.js couldn't load")); };
+        script.onerror = () => { script.remove(); zipOpener = null; reject(new Error("Fetching jszip.js failed")); };
         document.head.appendChild(script);
       });
       return zipOpener;
