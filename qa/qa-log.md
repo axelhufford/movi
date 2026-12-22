@@ -7,14 +7,14 @@ What was found in a full check of the website and the iPhone app, and what becam
 - One row for each separate problem, worst first. The same problem found twice is one row.
 - **Where** is the website, the app, both, the help pages or the store page. **Device** is empty when it makes no difference.
 - **Severity**: data loss or privacy; broken (something doesn’t work); mismatch (it says something untrue, or the website and the app differ); polish.
-- **Status**: *fixed* means the change is in the code on the branch `qa-pass-2026-12`, not that people have it yet. *Partly fixed* says what is left. *In progress* was not in that code when this page was written, and is being worked on or still to do. *Left for the owner* needs a decision. *Not a problem* was looked into and dropped.
+- **Status**: *fixed* means the change is in the code on the branch `qa-pass-2026-12`, not that people have it yet. *Partly fixed* says what is left. *Left for the owner* needs a decision. *Not a problem* was looked into and dropped.
 - “Not tried” in a note means the fix was read and built, or tested without a screen, but nobody saw it work.
-- 215 rows: 171 fixed, 29 in progress, 5 partly fixed, 9 left for the owner, 1 not a problem.
+- 239 rows: 224 fixed, 5 partly fixed, 9 left for the owner, 1 not a problem. The last 24 were found by reviewing the fixes themselves.
 
 ## How to pick it up again
 
 1. Read `qa/wording.md` (the words both sides use) and `qa/parity.md` (the two sides compared, row by row).
-2. Take the rows marked *in progress* first, then *partly fixed*. Check each one in the code before starting, since some may be done by then.
+2. Take the rows marked *partly fixed*. Check each one in the code before starting.
 3. Run `npm run build`, then `npm test`. For the app, run `xcodegen` in `ios/` and then its tests on a simulator.
 4. Try changes on the practice backend only (`npm run practice`), with throwaway accounts.
 5. Update the row here, and its row in `qa/parity.md`, in the same change.
@@ -41,8 +41,8 @@ What was found in a full check of the website and the iPhone app, and what becam
 | 16 | both | Delete account |  | The list of what goes left out the diary. | data loss or privacy | fixed |  |
 | 17 | both | After deleting an account |  | A few small records tied to it stayed on the device, such as dismissed followers and hidden suggestions. | data loss or privacy | fixed |  |
 | 18 | app | Diary | offline | A change to the diary waited unseen without a connection and was lost if the app was closed. | data loss or privacy | fixed | It now fails with a message and the entry is put back. |
-| 19 | app | All tabs, Account, Backups | a damaged saved file | The app stayed stuck: empty lists, ranking did nothing, and restoring said it had worked. | broken | in progress | Signed in, the damaged file is set aside and the account’s lists load. Signed out, there is still no button to start over. |
-| 20 | website | Suggestion lists, all posters | Safari | Posters far off screen are fetched at once, because Safari ignores the wait: about 4 MB on a first visit instead of 0.7. | broken | in progress | Measured in WebKit on this Mac, not on an iPhone. |
+| 19 | app | All tabs, Account, Backups | a damaged saved file | The app stayed stuck: empty lists, ranking did nothing, and restoring said it had worked. | broken | fixed | Signed in, the damaged file is set aside and the account’s lists load. Signed out, there is a Start over button that keeps the old file. Not seen on a screen. |
+| 20 | website | Suggestion lists, all posters | Safari | Posters far off screen are fetched at once, because Safari ignores the wait: about 4 MB on a first visit instead of 0.7. | broken | fixed | A first visit in WebKit went from 237 requests and 3.9 MB to 57 and 1.5 MB. Measured on this Mac, not on an iPhone. |
 | 21 | both | Behind the scenes |  | Tightened checks on what the database accepts. | broken | fixed |  |
 | 22 | website | Feed |  | A post the page couldn’t read stopped the whole Feed from showing. | broken | fixed | Such posts are left out, as in the app. |
 | 23 | app | Account, Sign out | offline | Sign out never finished: the button went grey and nothing happened until the connection returned. | broken | fixed | Stops waiting after about 3 seconds. The time limit is tested; signing out offline on a phone is not. |
@@ -84,14 +84,14 @@ What was found in a full check of the website and the iPhone app, and what becam
 | 59 | app | Sign in with email |  | A space after the address made it fail. | broken | fixed |  |
 | 60 | app | Lists opened with See all | offline | The spinner never stopped when loading more failed. | broken | fixed | Says so, with Try again. |
 | 61 | app | Review after ranking | offline | A failed check for an existing review was ignored, and saving was then refused. | broken | fixed |  |
-| 62 | app | Search and Letterboxd import |  | Titles without a poster were left out, and an import could take a different movie instead. | mismatch | in progress | Search and import find them now. The suggestion lists still have to leave them out. |
-| 63 | both | Backups |  | The website and the help page use different names for the button. | mismatch | in progress | The app and the support page say “Restore an earlier version”; the website’s Account window still says “Backups”. The app itself needed no change. |
-| 64 | help pages | Letterboxd page |  | It says “Replace All”; the button now says “Replace all”. | mismatch | in progress |  |
-| 65 | both | Pick a username |  | “Your name and photo are always visible” leaves out the username and how many titles you’ve ranked. | mismatch | in progress | The app says all four. The website still says two. |
-| 66 | app | Diary and reviews | signed in, no username | Both were missing with no explanation. | mismatch | in progress | The app now asks for a username. The website needs none for the diary, so watches logged there still don’t show. |
-| 67 | both | Share card | the first TV show ranked | The card says “My first ranked show” on the website and “My first ranked TV show” in the app. | mismatch | in progress | Found while writing this page. |
+| 62 | app | Search and Letterboxd import |  | Titles without a poster were left out, and an import could take a different movie instead. | mismatch | fixed | Search and import find them. The suggestion lists leave them out. |
+| 63 | both | Backups |  | The website and the help page use different names for the button. | mismatch | fixed | Both say “Restore an earlier version”. Someone on the website without a username has “Backups” in the bar, which the support page now says. |
+| 64 | help pages | Letterboxd page |  | It says “Replace All”; the button now says “Replace all”. | mismatch | fixed | |
+| 65 | both | Pick a username |  | “Your name and photo are always visible” leaves out the username and how many titles you’ve ranked. | mismatch | fixed | Both name all four. |
+| 66 | app | Diary and reviews | signed in, no username | Both were missing with no explanation. | mismatch | fixed | Neither side needs a username for the diary. |
+| 67 | both | Share card | the first TV show ranked | The card says “My first ranked show” on the website and “My first ranked TV show” in the app. | mismatch | fixed | Both say “My first ranked TV show”. |
 | 68 | website | Your own name and posts |  | They looked as if they could be opened but did nothing. | mismatch | partly fixed | They open My Ranking. The website has no page for your own profile, which is the owner’s decision. |
-| 69 | store page | App Store |  | The description leaves out the diary, where to watch, notifications and genres, and two details are out of date. | mismatch | left for the owner | The text is not in this repository. |
+| 69 | store page | App Store |  | The description leaves out the diary, where to watch, notifications and genres, and two details are out of date. | mismatch | left for the owner | New text is ready in `qa/app-store-text.md`. Only the owner can put it in the store. |
 | 70 | help pages | Privacy |  | A few sentences about TMDB, the App Store, contacts and Google’s code don’t match what the website and the app do. | mismatch | left for the owner | The wording is the owner’s to choose. |
 | 71 | both | Stats |  | Stats count only a title’s first genre, while the genre buttons count all of them. | mismatch | left for the owner | A choice about the rule, for both sides at once. |
 | 72 | both | Your diary |  | The website can log a watch but has no list of your own diary. | mismatch | left for the owner | A whole feature. Only the app has it. |
@@ -146,27 +146,27 @@ What was found in a full check of the website and the iPhone app, and what becam
 | 121 | both | Share card |  | The website used the name from Google or Apple instead of the Movirank name, and an older link. | mismatch | fixed | Same caption and link on both. |
 | 122 | website | Letterboxd import, a wrong file |  | Technical errors in a browser alert. | mismatch | fixed | The app’s sentences, in the window. Both sides now tell a ZIP by its contents. |
 | 123 | website | Profiles, footer |  | The help links and the TMDB notice were missing. | mismatch | fixed |  |
-| 124 | website | Title details, reviews |  | Closing the box with a half-written review asks “Discard your review?” twice, in different words. | polish | in progress | Two fixes for the same thing met when they were merged. Read in the code, not seen. |
-| 125 | both | Everywhere |  | Straight quotes and apostrophes beside curly ones. | polish | in progress | Two of the website’s sync messages still have them. |
-| 126 | website | Messages about syncing | offline | “Can’t reach the cloud.” and other technical wording. | polish | in progress | The import, share and sign-in messages are done. This one is left. |
-| 127 | both | Sign-in methods |  | “Add Apple” in the app, “Add Sign in with Apple” on the website. | polish | in progress | The app’s Apple button now says “Sign in with Apple”. The other words still differ. |
-| 128 | app | Scores | regions that write 8,6 | Lists, title pages and widgets follow the phone; the share card, notices and website use a dot. | polish | in progress | The shared way of writing a score exists. The screens still have to use it. |
-| 129 | both | Backups | evenings in the Americas | Copies carried tomorrow’s date, and several from one day looked the same. | polish | in progress | The date is right on both. The app does not show the time yet for copies kept before a removal. |
-| 130 | website | First visit | slow connections | The two title lists, the ZIP reader and the main script are larger or earlier than they need to be: about 118 KB and a tenth of a second. | polish | in progress | Speed. Smaller files, and the ZIP reader only when a ZIP is chosen. |
-| 131 | website | Matchup |  | The next poster is blank for about 100 ms after a choice. | polish | in progress | Speed. |
-| 132 | both | Following | following dozens of people | Match percentages and awards take longer than they need to: about a quarter of a second on the website for 51 people. | polish | in progress | Speed. |
-| 133 | website | Following | following dozens of people | Everyone’s lists are downloaded again each time it opens: 2 MB for 50 people. | polish | in progress | Speed. |
-| 134 | website | Saving a change | large lists | All four lists are sent when one changed, and the public card is written twice. | polish | in progress | Speed. |
-| 135 | both | Feed | following private accounts | 60 posts are read for each private person, then most are dropped. | polish | in progress | Speed. |
-| 136 | app | After ranking a title | once the Feed has been opened | The whole Feed is loaded again to show one new post. | polish | in progress | Speed. |
-| 137 | both | After a change to your lists | people with reviews | All of your reviews are read again to check their ranks. | polish | in progress | Speed. |
-| 138 | app | Profiles |  | Up to 400 entries are downloaded to show two numbers. | polish | in progress | Speed. |
-| 139 | app | Profiles, diaries, follower lists |  | Coming back from a page downloads them again. | polish | in progress | Speed. |
-| 140 | both | Reviews |  | The app reads everyone’s reviews before opening the editor after ranking, and asks for some things one after another. | polish | in progress | Speed. |
-| 141 | website | Activity, Feed, profiles |  | Some likes, people and profiles are downloaded twice. | polish | in progress | Speed. |
-| 142 | both | Notifications of reviews | many followers | They are sent one at a time: about 3 seconds for 50 followers. | polish | in progress | Speed. |
-| 143 | app | Launch, ranking and removing | large lists | The saved file is written when nothing changed, and twice for one removal. | polish | in progress | Speed. This is the file that holds people’s rankings, so it needs the most care. |
-| 144 | app | My Ranking | large lists | Searching, and the first look-up of genres, redo work on each step. | polish | in progress | Speed. |
+| 124 | website | Title details, reviews |  | Closing the box with a half-written review asks “Discard your review?” twice, in different words. | polish | fixed | It asks once. Checked in Chromium. |
+| 125 | both | Everywhere |  | Straight quotes and apostrophes beside curly ones. | polish | fixed | A test fails if one comes back, on both sides. |
+| 126 | website | Messages about syncing | offline | “Can’t reach the cloud.” and other technical wording. | polish | fixed | |
+| 127 | both | Sign-in methods |  | “Add Apple” in the app, “Add Sign in with Apple” on the website. | polish | fixed | Both say “Add Sign in with Apple” and “Add Sign in with Google”. |
+| 128 | app | Scores | regions that write 8,6 | Lists, title pages and widgets follow the phone; the share card, notices and website use a dot. | polish | fixed | Every score has one decimal and a dot. |
+| 129 | both | Backups | evenings in the Americas | Copies carried tomorrow’s date, and several from one day looked the same. | polish | fixed | The date is the local one. The time shows for copies made before a removal, and when two are from the same day. |
+| 130 | website | First visit | slow connections | The two title lists, the ZIP reader and the main script are larger or earlier than they need to be: about 118 KB and a tenth of a second. | polish | fixed | The main script is 42% smaller, and the ZIP reader loads only when a ZIP is chosen. |
+| 131 | website | Matchup |  | The next poster is blank for about 100 ms after a choice. | polish | fixed | |
+| 132 | both | Following | following dozens of people | Match percentages and awards take longer than they need to: about a quarter of a second on the website for 51 people. | polish | fixed | Match percentages take about a third less time in the app, and none when nothing changed. |
+| 133 | website | Following | following dozens of people | Everyone’s lists are downloaded again each time it opens: 2 MB for 50 people. | polish | fixed | Opening Following again reads nothing. |
+| 134 | website | Saving a change | large lists | All four lists are sent when one changed, and the public card is written twice. | polish | fixed | Only what changed is sent: 53 KB instead of 80 for one title in the test account. |
+| 135 | both | Feed | following private accounts | 60 posts are read for each private person, then most are dropped. | polish | fixed | Opening the Feed took 976 reads instead of 1,567 when following 50 people. |
+| 136 | app | After ranking a title | once the Feed has been opened | The whole Feed is loaded again to show one new post. | polish | fixed | It reads one post. Not seen on a screen. |
+| 137 | both | After a change to your lists | people with reviews | All of your reviews are read again to check their ranks. | polish | fixed | |
+| 138 | app | Profiles |  | Up to 400 entries are downloaded to show two numbers. | polish | fixed | |
+| 139 | app | Profiles, diaries, follower lists |  | Coming back from a page downloads them again. | polish | fixed | Kept for five minutes, or until something about that person changes. |
+| 140 | both | Reviews |  | The app reads everyone’s reviews before opening the editor after ranking, and asks for some things one after another. | polish | fixed | |
+| 141 | website | Activity, Feed, profiles |  | Some likes, people and profiles are downloaded twice. | polish | fixed | |
+| 142 | both | Notifications of reviews | many followers | They are sent one at a time: about 3 seconds for 50 followers. | polish | fixed | About a quarter of a second for 50 followers, with made-up delays. The functions still have to be published. |
+| 143 | app | Launch, ranking and removing | large lists | The saved file is written when nothing changed, and twice for one removal. | polish | fixed | Written only when something in it changed. |
+| 144 | app | My Ranking | large lists | Searching, and the first look-up of genres, redo work on each step. | polish | fixed | |
 | 145 | website | Ranked rows | 320 to 375 wide | The score ran under the buttons beside it. | polish | partly fixed | Fixed on your own list. Other people’s lists use the same style but were not checked. |
 | 146 | website | Account bar, ranked rows, watchlist | 320 wide | “Synced” was cut off and the watchlist’s remove button was 3 pixels off the screen. | polish | partly fixed | The bar and the ranked rows fit. The watchlist row was tightened but not looked at. |
 | 147 | both | Small buttons | phones | Many were hard to hit with a finger. | polish | partly fixed | At or near 44 points nearly everywhere. The website’s remove button in the ranking is 32 wide on phones, to leave room for titles. |
@@ -238,6 +238,30 @@ What was found in a full check of the website and the iPhone app, and what becam
 | 213 | help pages | Title pages without scripts |  | A name ending in a full stop got two. | polish | fixed |  |
 | 214 | app | Update check | offline | After a failed check it waited 6 hours to look again. | polish | fixed |  |
 | 215 | website | Matchup |  | Both cards were built again on every redraw. | polish | not a problem | It made no difference anyone would notice. The cards were rewritten for other reasons. |
+| 216 | both | Undo after a Letterboxd import |  | Undone before it had been saved, it could still tell followers about a milestone that never happened. | mismatch | fixed | Tests on both sides fail without the fix. |
+| 217 | website | Title page, diary | shared browser | After one person signed out there, the next could see their watch dates if their own diary didn’t load. | data loss or privacy | fixed | Came with these fixes and never went live. Checked in a browser. |
+| 218 | app | Diary | someone goes private or blocks you | Refreshing kept their diary on screen and blamed the connection. | mismatch | fixed | It is hidden now. Not seen on a screen. |
+| 219 | app | Review, diary and report windows | a notification or link arrives | Opening it closed the window and lost what had been written. | broken | fixed | It waits until the window is closed. Not seen on a screen. |
+| 220 | app | My Ranking, Watchlist | a new phone, slow or no connection | “Nothing ranked yet” showed before the account’s lists had arrived. | mismatch | fixed | It says it is loading them, or couldn’t. As on the website. |
+| 221 | both | Blocked people | someone who deleted their account | They couldn’t be seen or unblocked. The app blamed the connection. | mismatch | fixed | Listed as “Deleted account”. |
+| 222 | app | Your own profile |  | A new name took up to five minutes to show there. | polish | fixed | Came with these fixes. |
+| 223 | app | Letterboxd import | the connection drops | It said none of the movies could be found when most had not been looked up. | mismatch | fixed |  |
+| 224 | website | Several tabs | a tab was asleep | On waking it put back lists another tab had since cleared, and the next account to sign in got them. Removed titles came back too. | data loss or privacy | fixed | Came with these fixes and never went live. Checked in a browser, and in 300 random wake-ups. |
+| 225 | website | Several tabs | slow sign-in | A tab still loading took another tab’s save for removals, and took those titles off the account. | data loss or privacy | fixed | Came with these fixes. Checked in a browser. |
+| 226 | website | Several tabs | signing out in one | A tab that was behind put titles back that had been removed. | data loss or privacy | fixed | Came with these fixes. A test fails without the fix. |
+| 227 | website | Several tabs | switching accounts in one | A tab waking up at that moment saved the old account’s lists under the new one. | data loss or privacy | fixed | Seen only in a simulation. |
+| 228 | website | Several tabs | one opened before the new website | Signed out, the old tab’s saves made the new one drop titles. | data loss or privacy | fixed | Tabs now mark what they save. Checked in a simulation with both versions. |
+| 229 | website | Account deleted elsewhere |  | It said the rankings here were still yours, but the next account to sign in made them vanish. | data loss or privacy | fixed | They join that account now, as in the app. |
+| 230 | website | Undo after a Letterboxd import |  | Watchlist titles came back at the end instead of where they were. | mismatch | fixed | As in the app. |
+| 231 | website | Title details | back from a profile’s TV shows | The Review button after ranking a show opened it as a movie, and “Rank it” saved it among the movies. | data loss or privacy | fixed | Checked in two browsers. |
+| 232 | website | Reviews | the browser’s Back | It threw away a review being written without asking. | data loss or privacy | fixed | It asks now, and stays if you want to keep writing. |
+| 233 | website | Reviews | removing the title | It asked about the unsaved review only after the title was gone. | data loss or privacy | fixed | It asks first. |
+| 234 | website | Letterboxd import | a double tap | A double tap on “Replace all” answered the question that follows, and replaced the ranking. | broken | fixed | Undo would have brought it back for a day. |
+| 235 | website | Profiles | Forward with a window open | The window stayed open but hidden, and the profile couldn’t be scrolled. | broken | fixed | Came with these fixes. |
+| 236 | website | Matchup | Back during one | A TV matchup vanished on a movie’s page and popped up later. | polish | fixed |  |
+| 237 | website | Message after ranking | Share, then Review | Review opened behind the share card. | polish | fixed |  |
+| 238 | website | Keyboard |  | Focus was lost after a window whose button had gone. | polish | fixed |  |
+| 239 | website | Feed | 320 wide, a very long word | The page went wider than the screen. | polish | fixed |  |
 
 ## Seen but not explained
 

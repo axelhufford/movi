@@ -8,7 +8,7 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 - **different on purpose**: the note says why. The reason comes from a comment or the history where there is one, otherwise from how the two screens are laid out.
 - **only on the website**, **only in the app**: the other side doesn’t have it. The section at the end lists these again.
 - **needs fixing**: still different in that code, with no reason to be.
-- 210 rows: 125 the same, 47 different on purpose, 8 only on the website, 14 only in the app, 16 need fixing.
+- 211 rows: 140 the same, 49 different on purpose, 8 only on the website, 14 only in the app, none need fixing.
 - “Heat” and “Ann” stand for any title and any person.
 
 ## Names and tabs
@@ -19,7 +19,7 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Movies / TV Shows switch | Movies, TV Shows | Movies, TV Shows | same |  |
 | Name of the list | My Ranking (tab and heading) | My Ranking | same |  |
 | Count beside the list | My Ranking (40) | None | different on purpose | The app keeps its title bar short. Both show “5 of 40” once a genre is chosen. |
-| Tagline | “Every movie ranked, one matchup at a time.” (or “Every show”) | “Every movie and TV show ranked, one matchup at a time.” in About | different on purpose | The website’s line follows the switch; the app’s is about the app as a whole. |
+| Tagline | “Every movie ranked, one matchup at a time.” (or “Every TV show”) | “Every movie and TV show ranked, one matchup at a time.” in About | different on purpose | The website’s line follows the switch; the app’s is about the app as a whole. |
 | Logo | Strip above the name, with “Television” for TV | Side by side, no “Television” | different on purpose | The app’s title bar is narrow. |
 | Typefaces | Fraunces and Instrument Sans | The phone’s own serif and sans | different on purpose | The app follows the phone, including its text size. |
 | Colors | Paper and ink, red for movies, green for TV | The same values | same |  |
@@ -42,7 +42,7 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Adding a title TMDB lacks | Offered once TMDB has answered or failed | Offered once TMDB has answered | different on purpose | The app doesn’t offer it when TMDB is out of reach, so a real title isn’t added by hand. |
 | Its words | Add “x” as your own movie | Add “x” as your own movie | same |  |
 | Suggestion lists | Movies (or Shows) You May Like, Popular, Critically Acclaimed, New Releases, genres, Classics | The same | same | Both show TMDB’s lists, and each keeps a few of its own for when TMDB can’t be reached. |
-| Titles without a poster in those lists | Shown with their name | Shown, though they are meant to be left out | needs fixing | The app now reads them for search and import. Its lists are meant to be posters only and have to leave them out. |
+| Titles without a poster in those lists | Left out | The same | same | Search and the import do find them. |
 | Ranked titles in those lists | Hidden | Hidden | same |  |
 | Tapping a poster in a list | Starts ranking | Opens the title’s page; Rank and a bookmark are on the poster | different on purpose | The website’s cards have no room of their own for buttons. Adding one would be a new feature. |
 | Opening a whole list | “See all”, ends with “That’s all.” | “See all”, no ending line | same |  |
@@ -76,9 +76,10 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Item | Website | App | Status | Note |
 |---|---|---|---|---|
 | Score | 10.0 for the first, 0.0 for the last, one decimal | The same | same | Every place in lists up to 1,200 agreed. |
-| Decimal mark | Always a dot | A dot in messages and on the share card; the phone’s region elsewhere | needs fixing | The app’s lists, title pages and widgets still follow the region. |
+| Decimal mark | Always a dot | The same | same |  |
 | Score colors | 7 and up, 4 and up, below | The same | same |  |
 | Empty list | “Nothing ranked yet. Choose a movie you’ve seen to start your list.” | The same, with “Choose a movie” | same | The website adds Import from Letterboxd when signed in; the app has it in Account. |
+| A list that hasn’t arrived yet | “Loading your ranking…”, then “Couldn’t load your ranking. Check your connection. It will show here as soon as it arrives.” | The same | same | The watchlist too. |
 | Genre buttons | All, then every genre by number of titles | The same | same |  |
 | Count with a genre | “5 of 40 · Drama” | “5 of 40 movies · Drama” | different on purpose | The website’s count sits in the heading, the app’s stands alone. |
 | The chosen genre runs out | The filter clears itself | The same | same |  |
@@ -133,9 +134,9 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Seen it before ticked for you | Only when the diary has the title | The same | same |  |
 | Messages | “Added to your diary”, “Diary updated”, “Taken out of your diary” | The same | same |  |
 | Failure | “Couldn’t update your diary. Check your connection and try again.” | The same | same |  |
-| Taking an entry out | Remove | Remove from diary | needs fixing | Small. |
+| Taking an entry out | Remove from diary | The same | same |  |
 | On a title’s page | Every watch | The first 5, “and 3 more” | different on purpose | Less scrolling on a phone. |
-| Without a username | Works | Asks for a username | needs fixing | Watches logged on the website don’t show in the app until there is one. |
+| Without a username | Works | The same | same |  |
 | Your whole diary | No | My Diary, from My Ranking and your profile | only in the app | The owner’s decision whether the website gets one. |
 | Someone else’s diary | A Diary tab on their profile, newest 500 | A Diary button on their profile, newest 500 | same |  |
 | Someone else’s, empty | “Nothing logged yet.” | “Nothing logged yet”, “Watches they log will show here.” | different on purpose | The app’s empty screens have a second line. |
@@ -170,7 +171,7 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Item | Website | App | Status | Note |
 |---|---|---|---|---|
 | Card | Feed 4:5 and Story 9:16, always light | The same layout, in the phone’s serif | different on purpose | Documented in the app’s code. |
-| Line on a first card | “My first ranked show” | “My first ranked TV show” | needs fixing |  |
+| Line on a first card | “My first ranked TV show” | The same | same |  |
 | Caption | “Heat (1995) just landed at #3 of 40 in Ann’s movie ranking: 8.6/10.” | The same | same |  |
 | Link in it | movirank.com/u/name, or the home page for private accounts | The same | same | A locked page helps no one. |
 | Share, Instagram, Save image, Copy image, Copy caption | Yes | Yes | same | The website says “Save for Instagram” where a browser can’t share pictures. |
@@ -190,13 +191,13 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Following nobody | “Follow people to see what they’re ranking.”, Find people | The same | same |  |
 | Nothing from them yet | “Nothing yet from the people you follow.” | The same | same |  |
 | Signed out | “Sign in to follow friends and see what they’re ranking.”, Sign in | “See what friends are ranking”, “Sign in with the account button above to see the people you follow.” | different on purpose | Each points to its own way of signing in. |
-| No username | “Pick a username to follow friends and be found.” | “It’s how friends find and follow you.” | needs fixing | Small. The website uses the app’s sentence in the username window. |
+| No username | “Pick a username so friends can find and follow you.” | The same | same |  |
 | Won’t load | “Couldn’t load your feed. Check your connection and try again.” | The same | same |  |
 | Tapping a post about a title | Opens the title | Opens the person; the poster opens the title | different on purpose | Explained in the app’s code: a link in a row takes the whole row. |
 | Rank or save a title from a post | In the details | A menu on the post | different on purpose | The website’s details have both buttons. |
 | Pull to refresh | No | Yes | only in the app | A phone gesture. |
 | Likes | A heart and a count; nobody likes their own | The same | same |  |
-| A like fails to be taken back | “Couldn’t take the like back. Try again.” | “… Check your connection and try again.” | needs fixing | Small. |
+| A like fails to be taken back | “Couldn’t take the like back. Check your connection and try again.” | The same | same |  |
 | Activity | “Ann liked your #3 ranking of Heat”, “Ann started following you”, the newest 50 | The same | same |  |
 | Activity, empty | “When people like your posts or follow you, you’ll see it here.” | The same | same |  |
 | Number on the Feed tab | Requests, new followers and new likes | The same | same |  |
@@ -213,17 +214,17 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Requests | Approve, Decline, newest first | The same | same |  |
 | New followers | Up to 5, newest first, ✕ to dismiss | The same | same | Remembered on each device only. |
 | Removing a follower | “They won’t be told, and can follow you again.” | “They won’t be told. They can follow you again.” | same |  |
-| Following, empty | “You aren’t following anyone yet.” | “Not following anyone yet” | needs fixing | Small. |
+| Following, empty | “You aren’t following anyone yet.” | The same | same |  |
 | Followers, empty | “No followers yet. Invite friends to follow you.” | The same | same |  |
 | Order of people | By match, then name; other lists by name | The same | same |  |
 | Match | “82% match”, the same sum and colors | The same | same |  |
 | What match means | “How alike your rankings and Ann’s are. …” | The same | same |  |
-| Awards | “Awards among people you follow”, the same winners and texts | The same | same | The app runs the website’s own code. |
+| Awards | “Awards among the people you follow”, the same winners and texts | The same | same | The app runs the website’s own code. |
 | Suggestions | Follows you, Friends of friends, Follows the same people, Similar taste, New on Movirank | The same | same |  |
 | Finding people | “Name or @username”; username, then whole name, then any word | The same | same |  |
 | Nobody found, search failed | “No one found. Check the spelling, or invite them.”, “Couldn’t search. Check your connection and try again.” | The same | same |  |
 | Inviting | Share, Copy link, Text, Email, QR code | Share, Invite from Contacts, QR code | different on purpose | Contacts exist only on the phone, and its share sheet has text and email. |
-| Someone’s lists, empty | “No movies ranked yet.” | “Nothing ranked yet.” | needs fixing | Small. |
+| Someone’s lists, empty | “Nothing ranked yet.” | The same | same |  |
 | Counts under their name | “12 movies · 3 shows ranked” | In the switch: “Movies (12)”, “TV Shows (3)” | different on purpose | The website has both. |
 | Follower counts you can’t see | A lock | A dash | different on purpose | The lock is explained to screen readers. The app’s screen says “Only approved followers can see this”. |
 | Private account | “Only followers they approve can see their rankings.”, “Your request is waiting for approval.” | The same | same |  |
@@ -247,15 +248,15 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | No connection | “Couldn’t connect. Check your connection and try again.” | The same | same |  |
 | Forgot password | “If that email has an account, a link to reset the password is on its way.” | The same | same | Without an address: “Enter your email above first.” and “Enter your email first.” Each fits its layout. |
 | An Apple Account Movirank hasn’t seen | “Have you used Movirank before?” | The same | same | The two answers are in the opposite order. |
-| Adding a way to sign in | “Add Sign in with Apple”, “Add Google sign-in” | “Add Apple”, “Add Google” | needs fixing | The website doesn’t show which are already in use. |
+| Adding a way to sign in | “Add Sign in with Apple”, “Add Sign in with Google” | The same | same |  |
 | Username rules | 3 to 20 letters, numbers or underscores; the same problems | The same | same | Held by shared cases. |
 | First username | “Pick a username”, Later, Save | The same | same |  |
-| Agreeing to the rules | Said when picking the first username | Said there and when changing it | needs fixing | Small: the website’s Account window doesn’t repeat it. |
-| What is always visible | “Your name and photo are always visible.” | “Your name, username, photo and how many titles you’ve ranked are always visible.” | needs fixing | The app’s is complete. |
+| Agreeing to the rules | Said when picking or changing a name or username | The same | same |  |
+| What is always visible | “Your name, username, photo and how many titles you’ve ranked are always visible.” | The same | same |  |
 | Private account | “Only followers you approve see your lists and activity.” | The same | same |  |
 | Going public | “Make your account public?”, with the number of requests | The same | same |  |
 | Said afterwards | “Your account is public.”, “Your account is private.” | Nothing; the switch shows it | different on purpose | The website’s lock button has no words beside it to change. |
-| Blocked people | The same list and sentence | The same | same |  |
+| Blocked people | The same list and sentence; someone who has gone is “Deleted account” | The same | same |  |
 | Edit profile | Boxes in Account | A window of its own | different on purpose | Layout. |
 | Sign out | Puts the lists away for the next sign-in; “Signed out.” | The same, no message | same |  |
 | Delete account | What goes, what to type, how to prove it’s you, save a copy first | The same | same | “This device” and “this phone”. |
@@ -267,17 +268,17 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Item | Website | App | Status | Note |
 |---|---|---|---|---|
 | Status | Synced, Saving…, Syncing…, Waiting to sync, Sync off | The same, with Signed out | different on purpose | “Sync off” is for a full browser, which a phone doesn’t have. |
-| Waiting | “Can’t reach the cloud. Your changes are safe on this device and will sync when it connects.” | “Your changes are safe on this phone and will sync when it connects.” | needs fixing | The website’s first sentence should go or change, and its apostrophe is straight. |
+| Waiting | “Couldn’t connect. Your changes are safe on this device and will sync when it connects.” | “Your changes are safe on this phone and will sync when it connects.” | different on purpose | The website’s is a passing message; the app’s sits under “Waiting to sync”. |
 | Joining two lists | The same rules | The same rules | same | Held by shared cases. |
 | Removals remembered | 5,000 a list | 5,000 a list | same | Versions 1.0.2 to 1.0.5 keep 1,000. |
-| Name of the button | Backups | Restore an earlier version | needs fixing | The support page uses the app’s words. |
+| Name of the button | Restore an earlier version; Backups in the bar for someone without a username | The same, always in Account | different on purpose | Without a username the website has no Account window. The support page says so. |
 | Backups explained | “… and before a big removal such as Clear all.” | “… and before a big removal.” | different on purpose | The app has no Clear all. |
-| A copy’s name | December 4, 2026; with the time before a removal | December 4, 2026 | needs fixing | The app needs the time too. |
+| A copy’s name | December 4, 2026; with the time before a removal, or when two are from one day | The same | same |  |
 | Restoring | “Restore December 4, 2026?”, “Brought back 3 titles.” | The same | same | Neither posts to the Feed. |
 | Backups won’t load | “Couldn’t load your backups. Check your connection and try again.” | The same | same |  |
 | Where the import is | My Ranking, movies, signed in | Account, signed in or not | different on purpose | The website keeps it beside the list. The help page explains both. |
 | Introduction | “Bring in the movies you’ve rated on Letterboxd. …” | The same, with three steps | same |  |
-| Choosing the file | Choose ZIP or CSV file | Choose file | needs fixing | Small. |
+| Choosing the file | Choose file | The same | same |  |
 | What it reads | The same files, columns and stars; a ZIP is told by its contents | The same | same |  |
 | Problems with the file | “This ZIP file has no ratings.csv. Is it Letterboxd’s export?” and so on | The same | same |  |
 | Merge | Merge, or Import into an empty list | Add 12 movies | same | The same placing. |

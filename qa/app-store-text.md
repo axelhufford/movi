@@ -68,7 +68,6 @@ This version fixes a lot of small things, and a few larger ones.
 • Restoring an earlier version no longer posts to your followers’ feeds
 • Search, reviews and the diary say so when they can’t connect, instead of looking empty
 • Titles without a poster show up in search and imports
-• Links to people on movirank.com open in the app more often
 • Easier to read and use with larger text and VoiceOver
 • The app and movirank.com now use the same words for the same things
 
