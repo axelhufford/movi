@@ -9,7 +9,7 @@ What was found in a full check of the website and the iPhone app, and what becam
 - **Severity**: data loss or privacy; broken (something doesn’t work); mismatch (it says something untrue, or the website and the app differ); polish.
 - **Status**: *fixed* means the change is in the code on the branch `qa-pass-2026-12`, not that people have it yet. *Partly fixed* says what is left. *Left for the owner* needs a decision. *Not a problem* was looked into and dropped.
 - “Not tried” in a note means the fix was read and built, or tested without a screen, but nobody saw it work.
-- 257 rows: 246 fixed, 5 partly fixed, 3 left for the owner, 3 not a problem or left on purpose. The last 42 were found by reviewing the fixes themselves and by the last full passes.
+- 259 rows: 248 fixed, 5 partly fixed, 3 left for the owner, 3 not a problem or left on purpose. The last 44 were found by reviewing the fixes themselves and by the last full passes.
 
 ## How to pick it up again
 
@@ -280,6 +280,8 @@ What was found in a full check of the website and the iPhone app, and what becam
 | 255 | website | My Ranking, genres and Stats | leaving and coming back quickly on a slow connection | The rest of the genres were never looked up, so the buttons and Stats stayed short. | mismatch | fixed | Checked in Chromium and WebKit: all 117 titles are looked up. |
 | 256 | website | Title details | Safari | The poster was downloaded twice when a title was opened from a row. | polish | fixed | Once now, in WebKit. |
 | 257 | both | Sign in | a sign-in the owner has switched off | It said “Something went wrong. Please try again.” | polish | fixed | It says the account was removed and where to ask. The app’s was not tried on a screen. |
+| 258 | website | Any page, signing in | several tabs, shared browser | A tab that missed one person signing in could pass their lists on to the next, if the first one’s session had ended by itself. | data loss or privacy | fixed | Came in with the fixes on this branch, so it never went live. Checked in Chromium and in a model of many tabs. |
+| 259 | website | Sign out | browser storage full | It said “Signed out.” but the lists stayed on the page, and went to the next account to sign in. | data loss or privacy | fixed | It says there was no room, and the next account gets nothing. Checked in Chromium. |
 
 ## Seen but not explained
 
@@ -294,7 +296,7 @@ What was found in a full check of the website and the iPhone app, and what becam
 - **Rules both sides share** (placing, scores, genres, joining lists, search, names, reviews, diary, stats): compared by running the same cases through both.
 - **Words**: every string in the website’s code and the app’s, read next to each other.
 - **Speed**: page loads, reads and the app’s main steps were measured on a Mac, partly with a slowed connection.
-- **Tests on the final code**: website 265 of 265, the app’s shared logic 124 of 124, database rules 87 of 87, the app’s own tests 121 of 121.
+- **Tests on the final code**: website 267 of 267, the app’s shared logic 124 of 124, database rules 87 of 87, the app’s own tests 121 of 121.
 
 ## What was not
 
