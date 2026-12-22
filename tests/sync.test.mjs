@@ -534,6 +534,41 @@ test("signing out works in a tab that slept while another signed out and in agai
   assert.equal(JSON.parse(a.store["movi-sync-ann"]).out, undefined);
 });
 
+test("a tab that missed a sign-in puts that account's lists away before another signs in", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2, 3].map(T) };
+  w.docs.bob = { movies: [7].map(T) };
+  const [a, b] = twoTabs(w, null);
+  a.sync.signIn("ann");
+  await w.run(5000);
+  a.sync.signOut(); // the session ended, and the other tab never heard of any of it
+  assert.equal(b.sync._state().saved.owner, null);
+  b.sync.adopt({ ...a.ui, isPrivate: false }); // what the page does on seeing whose lists are stored
+  b.sync.signIn("bob");
+  a.sync.signOut();
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.bob.movies), [7]);
+  assert.deepEqual(ids(w.docs.ann.movies), [1, 2, 3]);
+  assert.deepEqual(ids(JSON.parse(b.store["movi-sync-ann"]).local.movies), [1, 2, 3]);
+  assert.deepEqual(a.ui.movies, []);
+});
+
+test("signing out where storage is full says it couldn't, and the next account gets nothing", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T) };
+  w.docs.bob = { movies: [7].map(T) };
+  const d = w.device(null);
+  d.store = new Proxy({ "movi-sync": JSON.stringify({ owner: null, base: null, removed: {} }) }, { set(o, k, v) { if (String(k).startsWith("movi-sync")) throw new Error("full"); o[k] = v; return true; } });
+  d.boot();
+  d.sync.signIn("ann");
+  await w.run(5000);
+  assert.equal(d.sync.putAway(), false);
+  assert.equal(d.sync._state().saved.owner, "ann");
+  d.sync.signIn("bob");
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.bob.movies), [7]);
+});
+
 test("the note of a sign-in names every title known here, those taken off too", async () => {
   const w = makeWorld();
   const [a] = twoTabs(w, null);

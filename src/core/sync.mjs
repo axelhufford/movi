@@ -103,22 +103,24 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
   let saved = nobodys();
   let uid = null, ready = false, saving = false, savedRev = 0;
   let edits = noEdits(), quiet = false;
+  let noted = true; // whether the browser had room for `saved`, so that what it holds is news
   let held;               // newest profile seen while saving; undefined = none
   let timer = null, rewatch = null, patience = null, failures = 0, stopWatch = null, generation = 0;
 
-  try {
-    const stored = JSON.parse(storage.get(KEY));
-    // Unreadable or odd: start over with no base, which keeps every title.
-    if (stored && typeof stored === "object") {
-      saved = { ...saved, ...stored, removed: { ...noRemovals(), ...stored.removed } };
-      if (saved.base) saved.base = toLibrary(saved.base);
-    }
-  } catch { /* as above */ }
+  // Unreadable or odd: start over with no base, which keeps every title.
+  function readSaved() {
+    try {
+      const stored = JSON.parse(storage.get(KEY));
+      if (!stored || typeof stored !== "object") return nobodys();
+      return { ...nobodys(), ...stored, removed: { ...noRemovals(), ...stored.removed }, base: stored.base ? toLibrary(stored.base) : null };
+    } catch { return nobodys(); }
+  }
+  saved = readSaved();
 
   // Not once another tab has put this account's lists away: they'd seem to be back.
   const persist = () => {
     if (uid && leftElsewhere()) return;
-    try { storage.set(KEY, JSON.stringify(saved)); } catch { /* full or blocked: next load has no base */ }
+    try { storage.set(KEY, JSON.stringify(saved)); noted = true; } catch { noted = false; /* full or blocked: next load has no base */ }
   };
   const status = (state, error) => onStatus && onStatus(state, error);
 
@@ -270,7 +272,7 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
   // Another tab found that this account was deleted elsewhere, and let its lists go: they
   // are nobody's here too, so the next account to sign in keeps them.
   function letGoElsewhere() {
-    if (!saved.owner) return;
+    if (!saved.owner || !noted) return;
     try {
       const stored = JSON.parse(storage.get(KEY));
       if (!stored || stored.owner !== null || stored.cleared || putAwayFor(saved.owner)) return;
@@ -461,6 +463,15 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
       edits = noEdits();
       persist();
       return true;
+    },
+
+    // For a signed-out tab that missed an account signing in, in another one: the lists
+    // this browser holds are that account's, and from now on this tab knows it.
+    adopt(lists) {
+      if (uid || saved.owner) return;
+      saved = readSaved();
+      edits = noEdits();
+      local = toLibrary(lists);
     },
 
     library: () => local,

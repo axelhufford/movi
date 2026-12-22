@@ -3295,6 +3295,7 @@
           if (firebaseUser) {
             setAuthMode(null);
             setAskedToSignIn(null);
+            if (missedOwner() && storedOwner() !== uid) catchUp();
             const held = heldElsewhere(uid), brought = held && broughtIn();
             sync.signIn(uid);
             if (held) joinLists(held, brought);
@@ -3381,6 +3382,8 @@
       }
 
       function saveList(name, list) {
+        if (overtaken.current && overtaken.current[name] === list) return;
+        if (!lastUid.current && missedOwner() && JSON.stringify(list) !== (storedTexts.current[name] ?? "[]")) return catchUp();
         const key = LIST_KEYS[name], before = storedTexts.current[name], stored = browserStore.get(key);
         let text = JSON.stringify(list);
         if (text === (before ?? "[]") && !looseTexts.current[name]) return;
@@ -3445,6 +3448,7 @@
         listsNow.current = now; // another tab's news can come before this is drawn
         if (stands) sync.quietly(); // the tab it was done in says so
         const elsewhere = stands && storedOwner(); // another account, signed in there already
+        if (elsewhere) sync.adopt({ ...now, isPrivate: browserStore.get("movi-private") === "true" });
         setIsPrivate(elsewhere ? browserStore.get("movi-private") === "true" : next.isPrivate);
         setSession(null);
         setTvSession(null);
@@ -3454,6 +3458,31 @@
         setShowImport(false);
         setShareCard(null);
         if (stands && !elsewhere) showToast(wasCleared() ? "This account has been deleted." : "You signed out in another tab.");
+      }
+
+      // Whether this tab takes the lists for nobody's while the browser holds an account's:
+      // it was asleep, say, when another tab signed in, and that session has ended since.
+      const missedOwner = () => !!sync && !sync._state().saved.owner && !!storedOwner();
+      const overtaken = useRef(null); // this tab's lists from before it caught up
+      // Shows that account's lists, as opening the page would. What was changed here since
+      // joins them.
+      function catchUp() {
+        const mine = listsNow.current, now = {}, loose = {};
+        Object.entries(LIST_KEYS).forEach(([name, key]) => {
+          const stored = browserStore.get(key), theirs = parseList(stored) || [];
+          const changed = JSON.stringify(mine[name]) !== (storedTexts.current[name] ?? "[]");
+          now[name] = changed ? joinTabs(null, mine[name], theirs) : theirs;
+          loose[name] = false;
+          storedTexts.current[name] = stored;
+        });
+        const secret = browserStore.get("movi-private") === "true";
+        overtaken.current = mine;
+        listsNow.current = now;
+        looseTexts.current = loose;
+        sync.adopt({ ...now, isPrivate: secret });
+        sync.quietly();
+        Object.entries(now).forEach(([name, list]) => setList[name](list));
+        setIsPrivate(secret);
       }
 
       // This account's lists as another tab has them, if it signed in first. It may have
