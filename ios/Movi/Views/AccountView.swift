@@ -9,6 +9,7 @@ struct AccountView: View {
     @Environment(Push.self) private var push
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var pushProblem: String?
     @State private var email = ""
     @State private var password = ""
@@ -74,16 +75,11 @@ struct AccountView: View {
             if store.loadError != nil {
                 ProblemLabel()
             } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack {
-                        Text("Rankings")
-                        Spacer()
-                        SyncLabel(status: store.status)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Rankings")
-                        SyncLabel(status: store.status)
-                    }
+                let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
+                layout {
+                    Text("Rankings")
+                    if !textSize.isAccessibilitySize { Spacer() }
+                    SyncLabel(status: store.status)
                 }
                 .accessibilityElement(children: .combine)
             }
