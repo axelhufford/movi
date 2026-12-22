@@ -159,7 +159,10 @@ public struct SyncEdits: Equatable, Sendable {
     /// The lists after something the user did.
     public func update(_ next: Library) {
         let next = next.stored()
-        guard next != library else { return }
+        guard next != library else {
+            isQuiet = false // nothing changed, so the next edit is news again
+            return
+        }
         if !isQuiet { edits.note(from: library, to: next) }
         isQuiet = false
         library = next
@@ -221,7 +224,7 @@ public struct SyncEdits: Equatable, Sendable {
         // With no connection the listener just stays quiet.
         let mine = generation
         cancelPatience = clock.after(10) { [weak self] in
-            guard let self, mine == self.generation, self.status == .loading else { return }
+            guard let self, mine == self.generation, !self.isReady else { return }
             self.status = .waiting
         }
     }
@@ -264,6 +267,22 @@ public struct SyncEdits: Equatable, Sendable {
         }
         onChange?()
         return isCurrent
+    }
+
+    /// For an account that was deleted on another device: its lists stay on this phone
+    /// and belong to nobody, so the next account to sign in keeps them, like any ranked
+    /// signed out.
+    @discardableResult
+    public func disown(_ goneUID: String) -> Bool {
+        if uid == goneUID { signOut() }
+        guard state.owner == goneUID else { return false }
+        state.owner = nil
+        state.base = nil
+        state.removed = Library.Removals()
+        state.backupDay = nil
+        edits = SyncEdits()
+        onChange?()
+        return true
     }
 
     /// Saves what is waiting now, e.g. when back online or leaving the app. Back once

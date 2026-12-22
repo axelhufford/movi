@@ -16,10 +16,12 @@ export const LISTS = ["movies", "tvShows", "watchlist", "tvWatchlist"];
 const COUNTS = { movies: "movieCount", tvShows: "tvShowCount", watchlist: "watchlistCount", tvWatchlist: "tvWatchlistCount" };
 const KEY = "movi-sync";
 const BULK = 5; // taking off this many titles at once gets its own backup
-const MAX_REMOVED = 1000; // per list; the oldest records go first
+const MAX_REMOVED = 5000; // per list; the oldest records go first
+const PATIENCE = 10000; // how long to wait for the account's lists before saying so
 
 export const emptyLibrary = () => ({ movies: [], tvShows: [], watchlist: [], tvWatchlist: [], isPrivate: false });
 const noRemovals = () => ({ movies: [], tvShows: [], watchlist: [], tvWatchlist: [] });
+const nobodys = () => ({ owner: null, base: null, removed: noRemovals(), backupDay: null });
 
 // The fields a title is stored with.
 export const storedTitle = m => ({
@@ -84,11 +86,11 @@ const browserTimers = { set: (fn, ms) => setTimeout(fn, ms), clear: id => clearT
 
 export function createSync({ backend, storage, library, onLibrary, onSaved, onStatus, delay = 1500, retry = n => Math.min(60000, 2000 * 2 ** n), timers = browserTimers }) {
   let local = library;
-  let saved = { owner: null, base: null, removed: noRemovals(), backupDay: null };
+  let saved = nobodys();
   let uid = null, ready = false, saving = false, savedRev = 0;
   let edits = noEdits(), quiet = false;
   let held;               // newest profile seen while saving; undefined = none
-  let timer = null, rewatch = null, failures = 0, stopWatch = null, generation = 0;
+  let timer = null, rewatch = null, patience = null, failures = 0, stopWatch = null, generation = 0;
 
   try {
     const stored = JSON.parse(storage.get(KEY));
@@ -217,6 +219,49 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     });
   }
 
+  // Whether another tab of this browser has put this account's lists away, or cleared
+  // them because it was deleted, while this tab still had them.
+  function leftElsewhere() {
+    if (!saved.owner) return false;
+    try {
+      const stored = JSON.parse(storage.get(KEY));
+      return !!stored && stored.owner !== saved.owner && (!!stored.cleared || !!putAwayFor(saved.owner));
+    } catch { return false; }
+  }
+
+  // Puts this account's lists away until it signs in here again. If another tab
+  // already did, edits made only in this one join them. False if there's no room.
+  function storeAway() {
+    let copy = { saved, local };
+    if (leftElsewhere()) {
+      const theirs = putAwayFor(saved.owner);
+      if (!theirs) return true; // cleared, so there is nothing to keep
+      const merged = mergeProfiles(saved.base, local, { ...theirs.local, removed: theirs.saved.removed }, saved.removed);
+      copy = { saved: { ...theirs.saved, removed: merged.removed }, local: toLibrary(merged) };
+    }
+    try { storage.set(KEY + "-" + saved.owner, JSON.stringify(copy)); } catch (error) {
+      status("blocked", error);
+      return false;
+    }
+    return true;
+  }
+
+  // Shows empty lists that belong to nobody. What another tab has stored since stands.
+  function empty(cleared) {
+    const stands = leftElsewhere();
+    saved = cleared ? { ...nobodys(), cleared } : nobodys();
+    edits = noEdits();
+    const seen = local;
+    local = emptyLibrary();
+    if (!stands) persist();
+    onLibrary(local, seen, true);
+  }
+
+  function dropCopy(owner) {
+    const key = KEY + "-" + owner;
+    try { if (storage.remove) storage.remove(key); else storage.set(key, "null"); } catch { /* blocked: nothing was kept either */ }
+  }
+
   // An account's lists as they were put away on this browser, if they were.
   function putAwayFor(owner) {
     try {
@@ -226,7 +271,7 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
   }
 
   function takeBack(theirs, owner) {
-    saved = { base: null, backupDay: null, ...theirs.saved, owner, removed: { ...noRemovals(), ...theirs.saved.removed } };
+    saved = { ...nobodys(), ...theirs.saved, owner, removed: { ...noRemovals(), ...theirs.saved.removed } };
     if (saved.base) saved.base = toLibrary(saved.base);
   }
 
@@ -234,15 +279,19 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     generation++;
     if (timer) timers.clear(timer);
     if (rewatch) timers.clear(rewatch);
+    if (patience) timers.clear(patience);
     if (stopWatch) stopWatch();
-    timer = rewatch = stopWatch = null;
+    timer = rewatch = patience = stopWatch = null;
     uid = null; ready = saving = false; held = undefined; failures = 0; savedRev = 0;
   }
 
   return {
     // The lists as the user sees them, after any edit.
     update(next) {
-      if (LISTS.every(name => local[name] === next[name]) && local.isPrivate === next.isPrivate) return;
+      if (LISTS.every(name => local[name] === next[name]) && local.isPrivate === next.isPrivate) {
+        quiet = false; // nothing changed, so the next edit is news again
+        return;
+      }
       if (!quiet) noteEdits(edits, local, next);
       quiet = false;
       local = { isPrivate: !!next.isPrivate };
@@ -274,12 +323,9 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
       if (saved.owner && saved.owner !== nextUid) {
         // These lists are another account's. Put them away, unsaved edits and
         // all, rather than mixing them into this one.
-        try { storage.set(KEY + "-" + saved.owner, JSON.stringify({ saved, local })); } catch (error) {
-          status("blocked", error);
-          return;
-        }
+        if (!storeAway()) return;
         const theirs = putAwayFor(nextUid);
-        saved = { owner: nextUid, base: null, removed: noRemovals(), backupDay: null };
+        saved = { ...nobodys(), owner: nextUid };
         if (theirs) takeBack(theirs, nextUid);
         const seen = local;
         edits = noEdits();
@@ -301,13 +347,21 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
         }
       }
       saved.owner = nextUid;
+      delete saved.cleared;
       persist();
       uid = nextUid;
       status("loading");
       watch(nextUid, 0);
+      // With no connection the listener just stays quiet.
+      patience = timers.set(() => { patience = null; if (!ready) status("waiting"); }, PATIENCE);
     },
 
-    signOut: stop,
+    // The lists stay, unless another tab signed this account out on purpose or
+    // cleared it. Then this tab lets go of them too.
+    signOut() {
+      stop();
+      if (leftElsewhere() && storeAway()) empty();
+    },
 
     // Signing out on purpose: this account's lists, unsaved edits and all, are put
     // away until it signs in here again, and the page starts empty. Lists that
@@ -316,16 +370,8 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     putAway() {
       stop();
       if (!saved.owner) return true;
-      try { storage.set(KEY + "-" + saved.owner, JSON.stringify({ saved, local })); } catch (error) {
-        status("blocked", error);
-        return false;
-      }
-      saved = { owner: null, base: null, removed: noRemovals(), backupDay: null };
-      edits = noEdits();
-      const seen = local;
-      local = emptyLibrary();
-      persist();
-      onLibrary(local, seen, true);
+      if (!storeAway()) return false;
+      empty();
       return true;
     },
 
@@ -333,15 +379,21 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     // belonging to any other account, or to nobody, are left alone.
     forget(goneUid) {
       if (uid === goneUid) stop();
-      const key = KEY + "-" + goneUid;
-      try { if (storage.remove) storage.remove(key); else storage.set(key, "null"); } catch { /* blocked: nothing was kept either */ }
+      dropCopy(goneUid);
       if (saved.owner !== goneUid) return false;
-      saved = { owner: null, base: null, removed: noRemovals(), backupDay: null };
+      empty(true);
+      return true;
+    },
+
+    // For an account that was deleted on another device: its lists stay here and belong
+    // to nobody, so the next account to sign in keeps them, like any ranked signed out.
+    disown(goneUid) {
+      if (uid === goneUid) stop();
+      if (saved.owner !== goneUid) return false;
+      dropCopy(goneUid);
+      saved = nobodys();
       edits = noEdits();
-      const seen = local;
-      local = emptyLibrary();
       persist();
-      onLibrary(local, seen, true);
       return true;
     },
 
