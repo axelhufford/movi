@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { watchOptions, watchRegion } from "../src/core/watch.mjs";
+import { countryName, watchOptions, watchRegion } from "../src/core/watch.mjs";
 
 const cases = JSON.parse(readFileSync(new URL("../shared/fixtures/watch.json", import.meta.url)));
 
@@ -25,4 +25,13 @@ test("the country comes from the browser's language", () => {
   assert.equal(watchRegion("en-GB"), "GB");
   assert.equal(watchRegion("fr"), "US");
   assert.equal(watchRegion(undefined), "US");
+});
+
+test("the country is named as it reads in a sentence", () => {
+  assert.equal(countryName("US"), "the United States");
+  assert.equal(countryName("GB"), "the United Kingdom");
+  assert.equal(countryName("FR"), "France");
+  assert.equal(countryName("HK"), "Hong Kong");
+  assert.equal(countryName(""), "");
+  assert.equal(countryName("XQ"), "");
 });
