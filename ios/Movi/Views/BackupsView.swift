@@ -41,7 +41,7 @@ struct BackupsView: View {
         .confirmationDialog(restoring.map { "Restore \(name($0))?" } ?? "", isPresented: Binding { restoring != nil } set: { if !$0 { restoring = nil } },
                             titleVisibility: .visible, presenting: restoring) { backup in
             Button("Restore") {
-                let back = store.restore(backup.library)
+                guard let back = store.restore(backup.library) else { return }
                 withAnimation { said = back == 0 ? "Order restored. No titles were missing." : "Brought back \(back) \(back == 1 ? "title" : "titles")." }
             }
         } message: { _ in

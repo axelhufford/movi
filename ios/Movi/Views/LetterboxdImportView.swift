@@ -79,7 +79,7 @@ struct LetterboxdImportView: View {
             }
             Section {
                 Button("Undo", role: .destructive) {
-                    for title in titles { store.remove(title.id, from: .movies) }
+                    store.remove(titles.map(\.id), from: .movies)
                     withAnimation { step = .start }
                 }
             } footer: {
