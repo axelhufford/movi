@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { getScore } from "../src/core/score.mjs";
 import { computeStats } from "../src/core/stats.mjs";
 import { mergeImported, parseLetterboxdRatings, ratingsFileName } from "../src/core/letterboxd.mjs";
-import { createSession, recordChoice } from "../src/core/ranking.mjs";
+import { createSession, positionIn, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
 import { activityItems, likedWhat, unseen, visibleLikers } from "../src/core/likes.mjs";
@@ -360,3 +360,20 @@ for (let n = 0; n < 30; n++) {
   genreCases.push({ list, known, counted, genre, shown, moves });
 }
 write("genres", genreCases);
+
+// Finishing a matchup after the list has changed, from another device or tab.
+const positions = [];
+for (let n = 0; n < 150; n++) {
+  const list = shuffled(titles(1, n < 10 ? n : int(40)));
+  const newMovie = title(5000 + int(5));
+  const choices = [];
+  let s = createSession(newMovie, list);
+  while (!s.done) { choices.push(rand() < 0.5); s = recordChoice(s, choices.at(-1)); }
+  // Unchanged, a few edits, everything gone, or an entirely different list.
+  let current = n % 6 === 0 ? ids(list) : n % 25 === 1 ? [] : n % 25 === 2 ? ids(titles(700, int(5))) : ids(edit(list, 1 + int(12)).out);
+  // The same title, ranked meanwhile or being re-ranked.
+  if (n % 3 === 0) current.splice(int(current.length + 1), 0, newMovie.id);
+  positions.push({ newMovie: { id: newMovie.id, genre: newMovie.genre }, list: list.map(m => ({ id: m.id, genre: m.genre })), choices, current,
+    position: positionIn(s, current.map(id => ({ id }))) });
+}
+write("position", positions);
