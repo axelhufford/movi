@@ -19,6 +19,8 @@ function placeOf(list, id) {
   return at === undefined ? -1 : at;
 }
 
+const plural = (count, word) => count + " " + word + (count === 1 ? "" : "s");
+
 export function computeTrophies(allProfiles) {
   if (!allProfiles || allProfiles.length < 2) return [];
   var trophies = [];
@@ -50,10 +52,10 @@ export function computeTrophies(allProfiles) {
 
   // Volume
   var r = maxBy(function(p) { return p.movieCount || 0; }, 1);
-  if (r) trophies.push({ emoji: "\uD83C\uDFAC", name: "Film Buff", winner: r.winner, detail: r.val + " movies" });
+  if (r) trophies.push({ emoji: "\uD83C\uDFAC", name: "Film Buff", winner: r.winner, detail: plural(r.val, "movie") });
 
   r = maxBy(function(p) { return p.tvShowCount || 0; }, 1);
-  if (r) trophies.push({ emoji: "\uD83D\uDCFA", name: "Binge King", winner: r.winner, detail: r.val + " shows" });
+  if (r) trophies.push({ emoji: "\uD83D\uDCFA", name: "Binge King", winner: r.winner, detail: plural(r.val, "TV show") });
 
   r = maxBy(function(p) { return (p.movieCount || 0) + (p.tvShowCount || 0); }, 1);
   if (r) trophies.push({ emoji: "\uD83D\uDCDA", name: "Completionist", winner: r.winner, detail: r.val + " total" });
@@ -77,7 +79,7 @@ export function computeTrophies(allProfiles) {
   if (r) trophies.push({ emoji: "\uD83D\uDCFC", name: "Old Soul", winner: r.winner, detail: Math.round(r.val) + "% pre-1980" });
 
   r = maxBy(function(p) { return pctEra(p, 1980, 1999); }, 1);
-  if (r) trophies.push({ emoji: "\uD83D\uDD79\uFE0F", name: "80s/90s Kid", winner: r.winner, detail: Math.round(r.val) + "% 80s/90s" });
+  if (r) trophies.push({ emoji: "\uD83D\uDD79\uFE0F", name: "’80s/’90s Kid", winner: r.winner, detail: Math.round(r.val) + "% ’80s/’90s" });
 
   r = maxBy(function(p) { return pctEra(p, 2020, 2099); }, 1);
   if (r) trophies.push({ emoji: "\u2728", name: "Modern Critic", winner: r.winner, detail: Math.round(r.val) + "% 2020s" });
@@ -88,7 +90,7 @@ export function computeTrophies(allProfiles) {
     if (movies.length < 5) return -Infinity;
     return movies.reduce(function(sum, m) { return sum + m.rating; }, 0) / movies.length;
   }, 0);
-  if (r && r.val > -Infinity) trophies.push({ emoji: "\uD83C\uDFAF", name: "Mainstream Maven", winner: r.winner, detail: "avg " + r.val.toFixed(1) + " TMDB" });
+  if (r && r.val > -Infinity) trophies.push({ emoji: "\uD83C\uDFAF", name: "Mainstream Maven", winner: r.winner, detail: r.val.toFixed(1) + " average on TMDB" });
 
   // Hidden Gem Hunter (lowest avg TMDB rating in top 10)
   r = minBy(function(p) {
@@ -96,7 +98,7 @@ export function computeTrophies(allProfiles) {
     if (movies.length < 5) return null;
     return movies.reduce(function(sum, m) { return sum + m.rating; }, 0) / movies.length;
   }, 10);
-  if (r) trophies.push({ emoji: "\uD83D\uDD0D", name: "Hidden Gem Hunter", winner: r.winner, detail: "avg " + r.val.toFixed(1) + " TMDB" });
+  if (r) trophies.push({ emoji: "\uD83D\uDD0D", name: "Hidden Gem Hunter", winner: r.winner, detail: r.val.toFixed(1) + " average on TMDB" });
 
   // Globe Trotter (most unique genres)
   r = maxBy(function(p) {
@@ -112,7 +114,7 @@ export function computeTrophies(allProfiles) {
     if (years.length < 5) return 0;
     return Math.max.apply(null, years) - Math.min.apply(null, years);
   }, 10);
-  if (r) trophies.push({ emoji: "\uD83D\uDCC5", name: "Time Traveler", winner: r.winner, detail: r.val + " year span" });
+  if (r) trophies.push({ emoji: "\uD83D\uDCC5", name: "Time Traveler", winner: r.winner, detail: r.val + "-year span" });
 
   // Social trophies — compute pairwise compatibility
   // Build compatibility matrix
@@ -165,7 +167,7 @@ export function computeTrophies(allProfiles) {
       if (avg > crowdBestAvg) { crowdBestAvg = avg; crowdBest = p; }
     }
   });
-  if (crowdBest) trophies.push({ emoji: "\uD83D\uDC11", name: "Crowd Pleaser", winner: crowdBest, detail: Math.round(crowdBestAvg) + "% avg" });
+  if (crowdBest) trophies.push({ emoji: "\uD83D\uDC11", name: "Crowd Pleaser", winner: crowdBest, detail: Math.round(crowdBestAvg) + "% average match" });
 
   // Lone Wolf (lowest avg compat)
   var loneBest = null; var loneBestAvg = Infinity;
@@ -176,9 +178,9 @@ export function computeTrophies(allProfiles) {
       if (avg < loneBestAvg) { loneBestAvg = avg; loneBest = p; }
     }
   });
-  if (loneBest) trophies.push({ emoji: "\uD83D\uDC3A", name: "Lone Wolf", winner: loneBest, detail: Math.round(loneBestAvg) + "% avg" });
+  if (loneBest) trophies.push({ emoji: "\uD83D\uDC3A", name: "Lone Wolf", winner: loneBest, detail: Math.round(loneBestAvg) + "% average match" });
 
-  // The Contrarian — biggest single-movie ranking gap vs community average
+  // The Contrarian — biggest single-movie ranking gap vs everyone else's average
   var contrarianBest = null; var contrarianGap = -1; var contrarianMovie = null;
   allProfiles.forEach(function(p) {
     if (!p.movies || p.movies.length < 10) return;
@@ -214,30 +216,30 @@ export function computeTrophies(allProfiles) {
 }
 
 export const TROPHY_DESCRIPTIONS = {
-  "Film Buff": "Most movies ranked in the community",
-  "Binge King": "Most TV shows ranked in the community",
-  "Completionist": "Most total movies and TV shows ranked combined",
-  "Horror Fanatic": "Highest percentage of ranked movies are horror",
-  "Comedy King": "Highest percentage of ranked movies are comedies",
-  "Action Hero": "Highest percentage of ranked movies are action",
-  "Sci-Fi Nerd": "Highest percentage of ranked movies are sci-fi",
-  "Hopeless Romantic": "Highest percentage of ranked movies are romance",
-  "Drama Lover": "Highest percentage of ranked movies are dramas",
-  "Old Soul": "Highest percentage of ranked movies are from before 1980",
-  "80s/90s Kid": "Highest percentage of ranked movies are from the 1980s and 1990s",
-  "Modern Critic": "Highest percentage of ranked movies are from 2020 and beyond",
-  "Mainstream Maven": "Highest average TMDB rating across their top 10 movies",
-  "Hidden Gem Hunter": "Lowest average TMDB rating across their top 10 \u2014 loves the underdogs",
-  "Globe Trotter": "Most diverse taste \u2014 ranks across the most different genres",
-  "Time Traveler": "Widest year range between their oldest and newest ranked movie",
-  "Hottest Take": "Their #1 movie is ranked the lowest by everyone else",
-  "Crowd Pleaser": "Highest average compatibility with all other users",
-  "Lone Wolf": "Lowest average compatibility \u2014 the most unique taste",
-  "The Contrarian": "Biggest ranking gap vs. the community average on a single movie",
-  "Taste Twins": "The two users with the highest compatibility score"
+  "Film Buff": "Most movies ranked among the people you follow",
+  "Binge King": "Most TV shows ranked among the people you follow",
+  "Completionist": "Most movies and shows ranked in total",
+  "Horror Fanatic": "Highest share of horror movies",
+  "Comedy King": "Highest share of comedies",
+  "Action Hero": "Highest share of action movies",
+  "Sci-Fi Nerd": "Highest share of sci-fi movies",
+  "Hopeless Romantic": "Highest share of romance movies",
+  "Drama Lover": "Highest share of dramas",
+  "Old Soul": "Highest share of movies from before 1980",
+  "’80s/’90s Kid": "Highest share of movies from the 1980s and 1990s",
+  "Modern Critic": "Highest share of movies from 2020 or later",
+  "Mainstream Maven": "Highest average TMDB rating in their top 10 movies",
+  "Hidden Gem Hunter": "Lowest average TMDB rating in their top 10 movies",
+  "Globe Trotter": "Movies from the most genres",
+  "Time Traveler": "Most years between their oldest and newest ranked movies",
+  "Hottest Take": "Their #1 movie is ranked lowest by everyone else",
+  "Crowd Pleaser": "Highest average match with everyone else here",
+  "Lone Wolf": "Lowest average match with everyone else here",
+  "The Contrarian": "Biggest gap between their place for a movie and everyone else’s",
+  "Taste Twins": "The two people with the highest match"
 };
 
-// ─── Personal Badges: community-wide unique assignment ────────────────────
+// ─── Personal Badges: each given to one person ────────────────────
 export function computePersonalBadges(allProfiles) {
   if (!allProfiles || allProfiles.length === 0) return new Map();
 
@@ -315,9 +317,9 @@ export function computePersonalBadges(allProfiles) {
   ];
   var DECADE_DEFS = [
     { min: 1900, max: 1969, l: "Classic Cinephile", e: "\uD83C\uDFA9", era: "pre-1970" },
-    { min: 1970, max: 1979, l: "70s Rebel",         e: "\u270C\uFE0F",  era: "the 1970s" },
-    { min: 1980, max: 1989, l: "80s Kid",           e: "\uD83D\uDCFC", era: "the 1980s" },
-    { min: 1990, max: 1999, l: "90s Kid",           e: "\uD83D\uDCC0", era: "the 1990s" },
+    { min: 1970, max: 1979, l: "’70s Rebel",        e: "\u270C\uFE0F",  era: "the 1970s" },
+    { min: 1980, max: 1989, l: "’80s Kid",          e: "\uD83D\uDCFC", era: "the 1980s" },
+    { min: 1990, max: 1999, l: "’90s Kid",          e: "\uD83D\uDCC0", era: "the 1990s" },
     { min: 2000, max: 2009, l: "2000s Fan",         e: "\uD83D\uDCBF", era: "the 2000s" },
     { min: 2010, max: 2019, l: "2010s Binger",      e: "\uD83D\uDCF1", era: "the 2010s" },
     { min: 2020, max: 2099, l: "Now Watcher",       e: "\u2728",       era: "2020 onwards" }
@@ -339,7 +341,7 @@ export function computePersonalBadges(allProfiles) {
     // B: Genre — TV
     TV_GENRES.forEach(function(g) {
       var pct = pctTvGenre(tv, g.g);
-      if (pct >= 0.30) push(uid, g.l, g.e, pct, Math.round(pct * 100) + "% of their ranked shows are " + g.g);
+      if (pct >= 0.30) push(uid, g.l, g.e, pct, Math.round(pct * 100) + "% of their ranked TV shows are " + g.g);
     });
 
     // C: Decade — movies
@@ -351,12 +353,12 @@ export function computePersonalBadges(allProfiles) {
     // D: Rating signals
     var avg = top10Avg(mv);
     if (avg !== null) {
-      push(uid, "Tastemaker",        "\uD83C\uDFC5", avg,        "Top 10 avg " + avg.toFixed(1) + " on TMDB \u2014 high-calibre picks");
-      push(uid, "Hidden Gem Hunter", "\uD83D\uDD0D", 10 - avg,   "Top 10 avg " + avg.toFixed(1) + " on TMDB \u2014 loves the underrated");
+      push(uid, "Tastemaker",        "\uD83C\uDFC5", avg,        "Top 10 averages " + avg.toFixed(1) + " on TMDB");
+      push(uid, "Hidden Gem Hunter", "\uD83D\uDD0D", 10 - avg,   "Top 10 averages " + avg.toFixed(1) + " on TMDB");
       var top5rated = mv.slice(0, 5).filter(function(m) { return m.rating; });
       if (top5rated.length >= 3) {
         var minR = Math.min.apply(null, top5rated.map(function(m) { return m.rating; }));
-        push(uid, "All Killer", "\uD83D\uDCBB", minR, "Even their #5 is rated " + minR.toFixed(1) + " on TMDB");
+        push(uid, "All Killer", "\uD83D\uDCBB", minR, "Nothing in their top 5 is rated below " + minR.toFixed(1) + " on TMDB");
       }
       if (mv.length >= 8) {
         var top10rated = mv.slice(0, 10).filter(function(m) { return m.rating; });
@@ -382,11 +384,11 @@ export function computePersonalBadges(allProfiles) {
     // F: Variety / Specialist
     if (mv.length >= 8) {
       var dg = distinctGenreCount(mv);
-      if (dg >= 6) push(uid, "Genre Omnivore", "\uD83C\uDF0D", dg, "Ranks across " + dg + " different movie genres");
+      if (dg >= 6) push(uid, "Genre Omnivore", "\uD83C\uDF0D", dg, "Movies from " + dg + " different genres");
     }
     if (mv.length >= 10) {
       var dg2 = distinctGenreCount(mv);
-      if (dg2 <= 2) push(uid, "Specialist", "\uD83D\uDD2C", 10 - dg2, "Sticks to " + dg2 + " genre" + (dg2 === 1 ? "" : "s") + " \u2014 knows exactly what they like");
+      if (dg2 <= 2) push(uid, "Specialist", "\uD83D\uDD2C", 10 - dg2, "Sticks to " + plural(dg2, "genre"));
     }
 
     // G: Top-5 patterns
@@ -399,9 +401,9 @@ export function computePersonalBadges(allProfiles) {
       var uniqueD = Array.from ? Array.from(new Set(t5d)) : t5d.filter(function(v, i, a) { return a.indexOf(v) === i; });
       var uniqueL = Array.from ? Array.from(new Set(t5l)) : t5l.filter(function(v, i, a) { return a.indexOf(v) === i; });
       if (t5g.length >= 4 && uniqueG.length === 1)  push(uid, "True to Genre",   "\uD83D\uDCA1", 1, "Top 5 movies are all " + t5g[0]);
-      if (t5d.length >= 4 && uniqueD.length === 1)  push(uid, "Decade Loyalist",  "\uD83D\uDCC6", 1, "Top 5 movies all from the " + t5d[0] + "s");
-      if (t5g.length >= 5 && uniqueG.length >= 5)   push(uid, "Wild Card",        "\uD83C\uDCCF", 1, "Top 5 movies span 5 completely different genres");
-      if (t5l.length >= 5 && uniqueL.length === 1)  push(uid, "Letter Locked",    "\uD83D\uDCDD", 1, "Top 5 all start with \"" + t5l[0] + "\"");
+      if (t5d.length >= 4 && uniqueD.length === 1)  push(uid, "Decade Loyalist",  "\uD83D\uDCC6", 1, "Top 5 movies are all from the " + t5d[0] + "s");
+      if (t5g.length >= 5 && uniqueG.length >= 5)   push(uid, "Wild Card",        "\uD83C\uDCCF", 1, "Top 5 movies are from 5 different genres");
+      if (t5l.length >= 5 && uniqueL.length === 1)  push(uid, "Letter Locked",    "\uD83D\uDCDD", 1, "Top 5 all start with “" + t5l[0] + "”");
       if (t5l.length >= 5 && uniqueL.length >= 5)   push(uid, "Alphabet Soup",    "\uD83D\uDD24", 1, "Top 5 start with 5 different letters");
     }
     if (mv.length >= 5) {
@@ -413,28 +415,28 @@ export function computePersonalBadges(allProfiles) {
     }
 
     // H: Volume bands (add all qualifying — greedy picks highest available)
-    if (total >= 100) push(uid, "Century Club",  "\uD83D\uDCDA", total, total + " titles ranked \u2014 absolute legend");
+    if (total >= 100) push(uid, "Century Club",  "\uD83D\uDCDA", total, total + " titles ranked");
     if (total >= 50)  push(uid, "Half Century",  "\uD83D\uDCCA", total, total + " titles ranked");
     if (total >= 25)  push(uid, "Quarter Club",  "\uD83C\uDF96\uFE0F", total, total + " titles ranked");
     if (total >= 10)  push(uid, "Starter Pack",  "\uD83D\uDD16", total, total + " titles ranked");
     if (total >= 5)   push(uid, "Rising Ranker", "\uD83D\uDCDD", total, total + " titles ranked");
-    if (total === 0)  push(uid, "Fresh Face",    "\uD83C\uDF31", 0,    "Just joined \u2014 rankings coming soon!");
+    if (total === 0)  push(uid, "Fresh Face",    "\uD83C\uDF31", 0,    "Nothing ranked yet");
 
     // I: Medium ratio
-    if (mv.length >= 10 && tv.length === 0) push(uid, "Pure Cinephile", "\uD83C\uDFAC", mv.length, mv.length + " movies, no TV \u2014 cinema purist");
+    if (mv.length >= 10 && tv.length === 0) push(uid, "Pure Cinephile", "\uD83C\uDFAC", mv.length, mv.length + " movies, no shows");
     if (tv.length >= 10 && mv.length === 0) push(uid, "TV Evangelist",  "\uD83D\uDCFA", tv.length, tv.length + " shows, no movies");
-    if (mv.length >= 5 && tv.length >= 5)   push(uid, "Dual Threat",    "\u2694\uFE0F", Math.min(mv.length, tv.length), mv.length + " movies + " + tv.length + " shows");
-    if (total >= 15 && tv.length > 0 && mv.length / tv.length >= 3) push(uid, "Film First", "\uD83D\uDD35", mv.length / tv.length, "Movies \u2013 shows ratio: " + mv.length + ":" + tv.length);
-    if (total >= 15 && mv.length > 0 && tv.length / mv.length >= 3) push(uid, "TV First",   "\uD83D\uDFE3", tv.length / mv.length, "Shows \u2013 movies ratio: " + tv.length + ":" + mv.length);
+    if (mv.length >= 5 && tv.length >= 5)   push(uid, "Dual Threat",    "\u2694\uFE0F", Math.min(mv.length, tv.length), mv.length + " movies and " + tv.length + " shows ranked");
+    if (total >= 15 && tv.length > 0 && mv.length / tv.length >= 3) push(uid, "Film First", "\uD83D\uDD35", mv.length / tv.length, mv.length + " movies and " + plural(tv.length, "show") + " ranked");
+    if (total >= 15 && mv.length > 0 && tv.length / mv.length >= 3) push(uid, "TV First",   "\uD83D\uDFE3", tv.length / mv.length, tv.length + " shows and " + plural(mv.length, "movie") + " ranked");
 
     // J: Watchlist
     var wc = p.watchlistCount || 0;
     var twc = p.tvWatchlistCount || 0;
-    if (wc > 0)  push(uid, "Watchlist Hoarder", "\uD83D\uDCCB", wc,  wc + " movies saved to the watchlist");
-    if (twc > 0) push(uid, "Queue Master",      "\uD83D\uDCBC", twc, twc + " shows in the TV queue");
+    if (wc > 0)  push(uid, "Watchlist Hoarder", "\uD83D\uDCCB", wc,  plural(wc, "movie") + " on their watchlist");
+    if (twc > 0) push(uid, "Queue Master",      "\uD83D\uDCBC", twc, plural(twc, "TV show") + " on their watchlist");
     if (total >= 5) {
       var compR = total / (total + wc + twc + 1);
-      push(uid, "Completionist", "\uD83C\uDFC1", compR, "More time ranking than collecting \u2014 gets it done");
+      push(uid, "Completionist", "\uD83C\uDFC1", compR, total + " titles ranked, " + (wc + twc) + " on their watchlist");
     }
   });
 
@@ -452,9 +454,9 @@ export function computePersonalBadges(allProfiles) {
     if (yrs.length < 3) return;
     var mn = Math.min.apply(null, yrs); var mx = Math.max.apply(null, yrs);
     if (mn === globalMinYr && globalMinYr < Infinity)
-      push(p.uid, "The Archaeologist", "\uD83D\uDFBA", 10000 - mn, "Has the oldest ranked film in the community (" + mn + ")");
+      push(p.uid, "The Archaeologist", "\uD83C\uDFFA", 10000 - mn, "Has the oldest ranked movie among the people you follow (" + mn + ")");
     if (mx === globalMaxYr && globalMaxYr > -Infinity)
-      push(p.uid, "The Futurist", "\uD83D\uDEF8", mx, "Has the newest ranked film in the community (" + mx + ")");
+      push(p.uid, "The Futurist", "\uD83D\uDEF8", mx, "Has the newest ranked movie among the people you follow (" + mx + ")");
   });
 
   // ── cross-user: social / comparative ─────────────────────────────────────
@@ -474,8 +476,8 @@ export function computePersonalBadges(allProfiles) {
     var cs = compat[p.uid];
     if (!cs || cs.count < 1) return;
     var avg = cs.total / cs.count;
-    push(p.uid, "Crowd Pleaser", "\uD83D\uDC11", avg,       Math.round(avg) + "% avg compatibility \u2014 taste everyone shares");
-    push(p.uid, "Lone Wolf",     "\uD83D\uDC3A", 100 - avg, Math.round(avg) + "% avg compatibility \u2014 totally unique taste");
+    push(p.uid, "Crowd Pleaser", "\uD83D\uDC11", avg,       Math.round(avg) + "% average match");
+    push(p.uid, "Lone Wolf",     "\uD83D\uDC3A", 100 - avg, Math.round(avg) + "% average match");
   });
 
   // Hottest Take: #1 movie ranked lowest by others
@@ -489,11 +491,11 @@ export function computePersonalBadges(allProfiles) {
     });
     if (ranks.length >= 1) {
       var avgR = ranks.reduce(function(s, v) { return s + v; }, 0) / ranks.length;
-      push(p.uid, "Hottest Take", "\uD83C\uDF36\uFE0F", avgR, "#1 pick (\"" + p.movies[0].title + "\") is ranked much lower by others");
+      push(p.uid, "Hottest Take", "\uD83C\uDF36\uFE0F", avgR, "Their #1, “" + p.movies[0].title + "”, is ranked lower by others");
     }
   });
 
-  // The Contrarian: biggest rank gap vs community on any movie
+  // The Contrarian: biggest rank gap vs everyone else on any movie
   allProfiles.forEach(function(p) {
     if (!p.movies || p.movies.length < 10) return;
     var bestGap = 0; var bestMov = null;
@@ -509,7 +511,7 @@ export function computePersonalBadges(allProfiles) {
         if (gap > bestGap) { bestGap = gap; bestMov = m; }
       }
     });
-    if (bestMov) push(p.uid, "The Contrarian", "\uD83D\uDCCF", bestGap, "Ranks \"" + bestMov.title + "\" very differently from everyone else");
+    if (bestMov) push(p.uid, "The Contrarian", "\uD83D\uDCCF", bestGap, "Ranks “" + bestMov.title + "” very differently from everyone else");
   });
 
   // #1 Defender: #1 movie appears in no other user's top 5
@@ -519,7 +521,7 @@ export function computePersonalBadges(allProfiles) {
     var shared = allProfiles.some(function(o) {
       return o.uid !== p.uid && (o.movies || []).slice(0, 5).some(function(m) { return m.id === id1; });
     });
-    if (!shared) push(p.uid, "#1 Defender", "\uD83D\uDEE1\uFE0F", 1, "\"" + p.movies[0].title + "\" is theirs alone at #1");
+    if (!shared) push(p.uid, "#1 Defender", "\uD83D\uDEE1\uFE0F", 1, "“" + p.movies[0].title + "” is in nobody else’s top 5");
   });
 
   // Consensus Pick: #1 movie most widely shared in others' top 10
@@ -529,7 +531,7 @@ export function computePersonalBadges(allProfiles) {
     var cnt = allProfiles.filter(function(o) {
       return o.uid !== p.uid && (o.movies || []).slice(0, 10).some(function(m) { return m.id === id1; });
     }).length;
-    if (cnt >= 1) push(p.uid, "Consensus Pick", "\uD83E\uDD1D", cnt, "\"" + p.movies[0].title + "\" is loved by " + cnt + " other" + (cnt === 1 ? "" : "s") + " in the community");
+    if (cnt >= 1) push(p.uid, "Consensus Pick", "\uD83E\uDD1D", cnt, "“" + p.movies[0].title + "” is in " + plural(cnt, "other top 10") + " among the people you follow");
   });
 
   // ── greedy unique assignment ──────────────────────────────────────────────
@@ -554,7 +556,7 @@ export function computePersonalBadges(allProfiles) {
     // Variety / specialist
     "Genre Omnivore","Specialist",
     // Decade — movies
-    "Classic Cinephile","70s Rebel","80s Kid","90s Kid","2000s Fan","2010s Binger","Now Watcher",
+    "Classic Cinephile","’70s Rebel","’80s Kid","’90s Kid","2000s Fan","2010s Binger","Now Watcher",
     // Medium ratio
     "Pure Cinephile","TV Evangelist","Dual Threat","Film First","TV First",
     // Watchlist
@@ -602,9 +604,9 @@ export function computePersonalBadges(allProfiles) {
     var top = picks[0];
     if (top && top.genre) {
       assigned[p.uid] = { emoji: "\uD83C\uDF9E\uFE0F", label: top.genre + " Fan", tooltip: "Their top pick is " + top.genre };
-    } else if (top && top.year) {
+    } else if (top && parseInt(top.year) > 0) {
       var dec = Math.floor(parseInt(top.year) / 10) * 10;
-      assigned[p.uid] = { emoji: "\uD83D\uDCC5", label: "Rooted in " + (dec % 100) + "s", tooltip: "Top pick from " + top.year };
+      assigned[p.uid] = { emoji: "\uD83D\uDCC5", label: "Rooted in the " + dec + "s", tooltip: "Top pick from " + top.year };
     } else {
       assigned[p.uid] = { emoji: "\uD83C\uDFAB", label: "Getting Started", tooltip: "Building their list" };
     }
@@ -612,7 +614,7 @@ export function computePersonalBadges(allProfiles) {
 
   var result = new Map();
   allProfiles.forEach(function(p) {
-    result.set(p.uid, assigned[p.uid] || { emoji: "\uD83C\uDF31", label: "Fresh Face", tooltip: "Just joined!" });
+    result.set(p.uid, assigned[p.uid] || { emoji: "\uD83C\uDF31", label: "Fresh Face", tooltip: "Nothing ranked yet" });
   });
   return result;
 }
