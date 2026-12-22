@@ -28,7 +28,7 @@ final class BrowseModel {
     private nonisolated static let enough = 20
     private nonisolated static let mostPages = 6
 
-    init(kind: MediaKind, source: any TitleSource = TMDB(), year: Int = Calendar.current.component(.year, from: .now)) {
+    init(kind: MediaKind, source: any TitleSource = TMDB(), year: Int = Calendar(identifier: .gregorian).component(.year, from: .now)) {
         self.kind = kind
         self.source = source
         lists = BrowseList.all(isTV: kind == .tv, year: year)
@@ -142,7 +142,8 @@ final class BrowseModel {
         return Catalog.titles(kind).first { $0.id == id }
     }
 
-    func search(_ text: String) async -> [Title] {
-        (try? await source.page(.search(text, isTV: kind == .tv), 1, isTV: kind == .tv).titles) ?? []
+    /// Nil when TMDB couldn't be reached, which isn't the same as finding nothing.
+    func search(_ text: String) async -> [Title]? {
+        try? await source.page(.search(text, isTV: kind == .tv), 1, isTV: kind == .tv).titles
     }
 }

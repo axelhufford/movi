@@ -12,6 +12,8 @@ struct SearchResults: View {
     @Environment(Ranker.self) private var ranker
     @State private var bundled: [Title] = []
     @State private var online: (query: String, titles: [Title]) = ("", [])
+    /// The search TMDB couldn't be asked.
+    @State private var unanswered: String?
 
     var body: some View {
         let theme = Theme.of(model.kind)
@@ -48,6 +50,10 @@ struct SearchResults: View {
               Text("Nothing called “\(text)” on TMDB.").foregroundStyle(theme.muted)
                   .listRowBackground(theme.background).listRowSeparator(.hidden)
           }
+          if unanswered == text {
+              Text("Couldn’t search TMDB. Check your connection and try again.").foregroundStyle(theme.muted)
+                  .listRowBackground(theme.background).listRowSeparator(.hidden)
+          }
           // For what TMDB doesn't have, as on the website. Once a search has had its answer,
           // so it isn't offered for a title about to appear.
           if !text.isEmpty && (online.query == text || text.count < 2) {
@@ -63,10 +69,12 @@ struct SearchResults: View {
             let titles = await Catalog.find(text, in: model.kind)
             guard !Task.isCancelled else { return }
             bundled = titles
+            unanswered = nil
             // Waits for a pause in typing.
             guard text.count >= 2, (try? await Task.sleep(for: .milliseconds(350))) != nil else { return }
             let others = await model.search(text)
-            if !Task.isCancelled { online = (text, others) }
+            guard !Task.isCancelled else { return }
+            if let others { online = (text, others) } else { unanswered = text }
         }
     }
 

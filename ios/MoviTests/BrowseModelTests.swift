@@ -116,6 +116,13 @@ struct BrowseModelTests {
         #expect(await model.details(999_999_999) == nil)
     }
 
+    @Test func aSearchThatFailedIsNotAnEmptyOne() async {
+        let model = BrowseModel(kind: .movies, source: source)
+        #expect(await model.search("heat")?.isEmpty == false)
+        await source.go(down: true)
+        #expect(await model.search("heat") == nil)
+    }
+
     @Test func aListEndsAtTheLastPage() async {
         let model = BrowseModel(kind: .movies, source: source)
         await model.load(ranked: [])
