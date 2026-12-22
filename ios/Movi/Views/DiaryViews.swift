@@ -10,10 +10,9 @@ private func shown(_ day: String) -> String {
 struct TitleDiary: View {
     let title: Title
     let kind: MediaKind
-    let isRanked: Bool
     @Environment(Social.self) private var social
-    @Environment(Ranker.self) private var ranker
     @State private var editing: LogWatch.Editing?
+    @State private var isLoading = false
 
     private var theme: Theme { .of(kind) }
 
@@ -24,11 +23,18 @@ struct TitleDiary: View {
                 Text("Diary").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Log a watch", systemImage: "calendar.badge.plus") {
-                    editing = .new(rewatch: seenBefore(social.diary ?? [], title: title.id, isTV: kind == .tv, wasRanked: isRanked))
+                    editing = .new(rewatch: seenBefore(social.diary ?? [], title: title.id, isTV: kind == .tv))
                 }
                 .font(.subheadline.bold())
+                // Whether it was watched before takes the diary to know.
+                .disabled(social.diary == nil && (isLoading || !social.diaryFailed))
             }
-            if watches.isEmpty {
+            if social.diary == nil && social.diaryFailed && !isLoading {
+                Text("Couldn’t load your diary. Check your connection and try again.").font(.subheadline).foregroundStyle(theme.muted)
+                Button("Try again") { Task { await load() } }.font(.subheadline).buttonStyle(.bordered)
+            } else if social.diary == nil {
+                ProgressView()
+            } else if watches.isEmpty {
                 Text("Keep track of when you watched it.").font(.subheadline).foregroundStyle(theme.muted)
             }
             ForEach(watches.prefix(5)) { entry in
@@ -40,7 +46,7 @@ struct TitleDiary: View {
                         Image(systemName: "pencil").foregroundStyle(theme.muted).imageScale(.small)
                     }
                     .font(.subheadline)
-                    .contentShape(.rect)
+                    .tapArea(0, 4)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Watched \(shown(entry.day))\(entry.rewatch ? ", rewatch" : "")")
@@ -51,8 +57,14 @@ struct TitleDiary: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.surface, in: .rect(cornerRadius: 14))
-        .task { if social.diary == nil { await social.loadDiary() } }
-        .sheet(item: $editing) { LogWatch(title: title, kind: kind, editing: $0).presentationDetents([.medium]) }
+        .task(id: social.state) { if social.diary == nil { await load() } }
+        .sheet(item: $editing) { LogWatch(title: title, kind: kind, editing: $0).presentationDetents([.medium, .large]) }
+    }
+
+    private func load() async {
+        isLoading = true
+        await social.loadDiary()
+        isLoading = false
     }
 }
 
@@ -85,8 +97,8 @@ struct LogWatch: View {
                 Toggle("Seen it before", isOn: $rewatch)
                 if case .existing(let entry) = editing {
                     Section {
-                        Button("Remove from Diary", role: .destructive) { run { await social.deleteWatch(entry) ?? "Taken out of your diary" } }
-                            .foregroundStyle(.red)
+                        Button("Remove from diary", role: .destructive) { run { await social.deleteWatch(entry) ?? "Taken out of your diary" } }
+                            .foregroundStyle(Theme.problem)
                     }
                 }
             }
@@ -98,6 +110,7 @@ struct LogWatch: View {
             }
         }
         .tint(Theme.of(kind).accent)
+        .keepsOpen()
         .onAppear {
             switch editing {
             case .new(let seen): rewatch = seen
@@ -134,6 +147,9 @@ struct DiaryView: View {
     @Environment(Ranker.self) private var ranker
     @State private var theirs: [DiaryEntry]?
     @State private var failed = false
+    /// They went private, or blocked this account.
+    @State private var isHidden = false
+    @State private var loaded = Loaded<Social.Standing>()
     @State private var editing: DiaryEntry?
     /// Its own destination, so rows open wherever the diary was pushed from.
     @State private var opened: TitleRef?
@@ -144,6 +160,10 @@ struct DiaryView: View {
 
     var body: some View {
         List {
+            if entries != nil && failed {
+                Label("Couldn’t refresh. Pull down to try again.", systemImage: "wifi.slash").font(.footnote).foregroundStyle(theme.muted)
+                    .listRowBackground(theme.background)
+            }
             if let entries {
                 ForEach(diaryMonths(entries), id: \.month) { month in
                     Section {
@@ -163,16 +183,14 @@ struct DiaryView: View {
         .navigationTitle(isMe ? "My Diary" : "Diary")
         .navigationBarTitleDisplayMode(.inline)
         .overlay {
-            if entries?.isEmpty == true {
+            if isHidden {
+                ContentUnavailableView("Only approved followers can see this", systemImage: "lock")
+            } else if entries?.isEmpty == true {
                 ContentUnavailableView("Nothing logged yet", systemImage: "calendar",
-                                       description: Text(isMe ? "Log a watch from any title's page, or right after ranking it." : "Watches they log will show here."))
+                                       description: Text(isMe ? "Log a watch from any title’s page, or right after ranking it." : "Watches they log will show here."))
             } else if entries == nil {
                 if failed {
-                    ContentUnavailableView {
-                        Label("Couldn't load the diary", systemImage: "wifi.slash")
-                    } actions: {
-                        Button("Try Again") { Task { await load() } }.buttonStyle(.borderedProminent)
-                    }
+                    LoadFailed(title: "Couldn’t load the diary") { await load() }
                 } else {
                     ProgressView()
                 }
@@ -180,10 +198,11 @@ struct DiaryView: View {
         }
         .navigationDestination(item: $opened) { TitlePage(ref: $0) }
         .noticeBar()
-        .task { await load() }
+        // Again once the account is ready: until then its own diary can't be asked for.
+        .task(id: isMe ? social.state : .ready) { if entries == nil || !loaded.isFresh(social.standing(with: uid)) { await load() } }
         .refreshable { await load() }
         .sheet(item: $editing) { entry in
-            LogWatch(title: entry.title, kind: entry.isTV ? .tv : .movies, editing: .existing(entry)).presentationDetents([.medium])
+            LogWatch(title: entry.title, kind: entry.isTV ? .tv : .movies, editing: .existing(entry)).presentationDetents([.medium, .large])
         }
     }
 
@@ -192,10 +211,10 @@ struct DiaryView: View {
         return Button { opened = TitleRef(title: entry.title, kind: kind, isWhole: false) } label: {
             HStack(spacing: 12) {
                 VStack(spacing: 0) {
-                    Text(dateOf(entry.day)?.formatted(.dateTime.day()) ?? "").font(.system(.title3, design: .serif, weight: .bold))
-                    Text(dateOf(entry.day)?.formatted(.dateTime.weekday(.abbreviated)) ?? "").font(.caption2).foregroundStyle(theme.muted)
+                    Text(dateOf(entry.day)?.formatted(.dateTime.day()) ?? "").font(.system(.title3, design: .serif, weight: .bold)).fixedSize()
+                    Text(dateOf(entry.day)?.formatted(.dateTime.weekday(.abbreviated)) ?? "").font(.caption2).foregroundStyle(theme.muted).fixedSize()
                 }
-                .frame(width: 36)
+                .frame(minWidth: 36)
                 Poster(title: entry.title, size: "w154").frame(width: 36)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(entry.title.title).font(.system(.body, design: .serif, weight: .semibold)).lineLimit(2)
@@ -220,12 +239,19 @@ struct DiaryView: View {
     }
 
     private func load() async {
+        let standing = social.standing(with: uid)
+        loaded.forget()
         failed = false
         if isMe {
             await social.loadDiary()
-            failed = social.diary == nil
-            return
+            failed = social.diaryFailed || (social.diary == nil && social.state == .failed)
+            if social.diary == nil { return }
+        } else {
+            do {
+                theirs = try await social.diary(of: uid)
+                isHidden = false
+            } catch is CancellationError { return } catch SocialError.refused { (theirs, isHidden) = (nil, true) } catch { failed = true }
         }
-        do { theirs = try await social.diary(of: uid) } catch is CancellationError {} catch { failed = theirs == nil }
+        if !failed { loaded.note(standing) }
     }
 }

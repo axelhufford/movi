@@ -22,10 +22,12 @@ struct RankingView: View {
     private var ranked: [Title] { store.ranked(kind) }
 
     var body: some View {
+        // Counted from every title, so once each time this is drawn.
+        let genres = genres
         NavigationStack {
             List {
                 ProblemLabel().listRowBackground(theme.surface)
-                if genres.count > 1 { genreButtons }
+                if genres.count > 1 { genreButtons(genres) }
                 rankings
             }
             .listStyle(.plain)
@@ -35,7 +37,7 @@ struct RankingView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     // One button, so the logo keeps its room.
-                    if social.state == .ready, let uid = social.uid {
+                    if social.keepsDiary, let uid = social.uid {
                         Menu("More", systemImage: "ellipsis") {
                             Button("Diary", systemImage: "calendar") { opened = .diary(uid) }
                             if !ranked.isEmpty { Button("Stats", systemImage: "chart.bar") { opened = .stats } }
@@ -48,9 +50,17 @@ struct RankingView: View {
                 }
             }
             .modifier(Searching(query: $query, isShown: ranked.count >= Self.enoughToSearch, kind: kind))
-            .overlay { if ranked.isEmpty && store.loadError == nil { empty } }
+            .overlay {
+                if ranked.isEmpty && store.loadError == nil {
+                    if let awaited = store.awaited { ListAwaited(what: "ranking", awaited: awaited) } else { empty }
+                }
+            }
             // Movies and shows have different genres.
             .onChange(of: kind) { genre = nil }
+            // Without its button, or any buttons, there'd be nothing to turn it off with.
+            .onChange(of: genres.map(\.name)) { _, names in
+                if let chosen = genre, names.count < 2 || !names.contains(chosen) { genre = nil }
+            }
             .task(id: [kind.rawValue] + ranked.map(\.id.description)) { await genreBook.fill(ranked, kind: kind) }
             .titlePages()
             .navigationDestination(item: $opened) { extra in
@@ -65,7 +75,7 @@ struct RankingView: View {
             Button("Remove", role: .destructive) { withAnimation { store.remove(title.id, from: kind.ranked) } }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("It leaves your rankings. You can rank it again later.")
+            Text("It leaves your ranking. You can rank it again later.")
         }
     }
 
@@ -73,9 +83,9 @@ struct RankingView: View {
         ContentUnavailableView {
             Label("Nothing ranked yet", systemImage: "list.number")
         } description: {
-            Text("Choose a \(kind.noun) you've seen to start your list.")
+            Text("Choose a \(kind.noun) you’ve seen to start your list.")
         } actions: {
-            Button("Choose a \(kind.noun)", action: browse).buttonStyle(.borderedProminent)
+            Button(action: browse) { Text("Choose a \(kind.noun)").foregroundStyle(.white) }.prominent(theme)
         }
     }
 
@@ -96,8 +106,9 @@ struct RankingView: View {
 
     /// Every title, or those of the genre and search chosen, each with its place in the whole list.
     private var shown: [(offset: Int, element: Title)] {
-        Array(ranked.enumerated()).filter { _, title in
-            (genre.map { isOf($0, title) } ?? true) && (query.isEmpty || matchesSearch(query, displayName: title.title, username: ""))
+        let words = searchWords(query)
+        return Array(ranked.enumerated()).filter { _, title in
+            (genre.map { isOf($0, title) } ?? true) && (query.isEmpty || matchesSearch(words: words, displayName: title.title))
         }
     }
 
@@ -108,8 +119,8 @@ struct RankingView: View {
         store.move(from: whole.source, to: whole.destination, in: kind)
     }
 
-    private var genreButtons: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func genreButtons(_ genres: [(name: String, count: Int)]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     pill("All", isOn: genre == nil, label: "All \(kind.nouns)") { genre = nil }
@@ -123,11 +134,11 @@ struct RankingView: View {
             }
             if let genre {
                 let count = ranked.count { isOf(genre, $0) }
-                Text("\(count) of \(ranked.count) \(kind.nouns) · \(genre)")
-                    .font(.footnote).foregroundStyle(theme.muted).padding(.horizontal, 16)
+                Text("\(count) of \(ranked.count) \(ranked.count == 1 ? kind.noun : kind.nouns) · \(genre)")
+                    .font(.footnote).foregroundStyle(theme.muted).padding(.horizontal, 16).padding(.bottom, 5)
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 1)
         .listRowInsets(EdgeInsets())
         .listRowBackground(theme.background)
         .listRowSeparator(.hidden)
@@ -139,8 +150,9 @@ struct RankingView: View {
             Text(name).font(.subheadline.weight(.semibold))
                 .foregroundStyle(isOn ? .white : theme.text)
                 .padding(.horizontal, 14).padding(.vertical, 7)
-                .background(isOn ? theme.accent : theme.accent.opacity(0.1), in: .capsule)
-                .contentShape(.capsule)
+                .background(isOn ? theme.fill : theme.accent.opacity(0.1), in: .capsule)
+                // Room to tap above and below what's drawn.
+                .padding(.vertical, 5).contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -148,6 +160,7 @@ struct RankingView: View {
     }
 
     @ViewBuilder private var rankings: some View {
+        let shown = shown
         if isNarrowed && shown.isEmpty {
             Group {
                 if query.isEmpty { Text("No \(genre ?? "") \(kind.nouns) in your ranking.") }
@@ -157,19 +170,13 @@ struct RankingView: View {
             .listRowBackground(theme.background).listRowSeparator(.hidden)
         }
         ForEach(shown, id: \.element.id) { index, title in
-            let value = score(index: index, total: ranked.count)
             NavigationLink(value: TitleRef(title: title, kind: kind)) {
-                HStack(spacing: 12) {
-                    Text("\(index + 1)").font(.headline.monospacedDigit()).foregroundStyle(theme.muted).frame(minWidth: 28)
-                    TitleRow(title: title, theme: theme)
-                    Text(value, format: .number.precision(.fractionLength(1)))
-                        .font(.headline.monospacedDigit()).foregroundStyle(theme.score(value))
-                }
+                RankedRow(index: index, total: ranked.count, title: title, theme: theme)
             }
             .navigationLinkIndicatorVisibility(.hidden)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
-            .accessibilityLabel("Number \(index + 1), \(title.title), score \(value.formatted(.number.precision(.fractionLength(1))))")
+            .accessibilityLabel(RankedRow.spoken(index, of: ranked.count, title))
             .listRowBackground(theme.surface)
             .swipeActions(edge: .leading) {
                 Button("Re-rank", systemImage: "arrow.up.arrow.down") { ranker.start(title) }.tint(theme.accent)

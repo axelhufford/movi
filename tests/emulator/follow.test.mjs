@@ -1,7 +1,7 @@
 // Run with: npm run test:rules (needs Java). Talks only to the local emulator.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ADMIN, NOW, commit, get, query, reset, status, where } from "./client.mjs";
+import { ADMIN, NOW, at, commit, get, post, query, ranked, reset, status, where } from "./client.mjs";
 
 const yes = async (p, what) => assert.ok((await p) !== false, `${what || ""} should be allowed: ${commit.why || query.why || ""}`);
 const no = async (p, what) => assert.equal(await p, false, `${what || ""} should be refused`);
@@ -22,11 +22,14 @@ test.beforeEach(async () => {
   for (const uid of ["pat", "quin"]) await person(uid, true);
 });
 
+// Firestore's own ids are twenty of these.
+const autoId = () => Array.from({ length: 20 }, () => "ABCdef0123456789"[Math.floor(Math.random() * 16)]).join("");
+
 // ─── Usernames ──────────────────────────────────────────────
 const join = (uid, name, extra) => commit(uid,
   [`profiles/${uid}`, { movies: [], rev: 1, isPrivate: false }],
   [`usernames/${name}`, { uid }],
-  [`users/${uid}`, card(uid, { username: name, ...extra })]);
+  [`users/${uid}`, card(uid, { username: name, createdAt: NOW, ...extra })]);
 
 test("claiming a username", async () => {
   await yes(join("new", "newbie"));
@@ -40,6 +43,38 @@ test("changing a username frees the old one", async () => {
   await no(commit("ann", ["usernames/ann_name"]), "dropping the name in use");
   await yes(commit("ann", ["usernames/ann_two", { uid: "ann" }], ["users/ann", card("ann", { username: "ann_two" })], ["usernames/ann_name"]));
   await yes(join("new", "ann_name"));
+});
+
+test("one username to an account", async () => {
+  await no(commit("ann", ["usernames/ann_two", { uid: "ann" }], ["users/ann", card("ann", { username: "ann_two" })]), "keeping the old one too");
+  await no(commit("ann", ["users/ann"]), "dropping the card and keeping its name");
+  await yes(commit("ann", ["users/ann"], ["usernames/ann_name"]), "dropping both");
+});
+
+test("a username whose record is missing or someone else's doesn't tie up an account", async () => {
+  await commit("owner", ["usernames/ann_name"], ["usernames/cat_name", { uid: "bob" }]);
+  await yes(commit("ann", ["usernames/ann_two", { uid: "ann" }], ["users/ann", card("ann", { username: "ann_two" })]), "another name");
+  await yes(commit("cat", ["deleted/cat", { at: NOW }], ["profiles/cat"], ["users/cat"]), "deleting the account");
+});
+
+test("reserved usernames", async () => {
+  for (const name of ["admin", "movirank", "moderator", "support"]) await no(join("new", name), name);
+  await yes(join("new", "moderators"), "a name that only starts like one");
+});
+
+test("when someone joined is the server's to say", async () => {
+  await no(join("new", "newbie", { createdAt: 5 }), "a made-up time");
+  await no(join("new", "newbie", { createdAt: at("2099-01-01T00:00:00Z") }), "a time to come");
+  await yes(join("new", "newbie"));
+  await no(commit("new", ["users/new", { createdAt: NOW }, "merge"]), "joining again");
+  const joined = "2026-12-01T10:20:30.123456Z";
+  await commit("owner", ["users/ann", card("ann", { createdAt: at(joined) })]);
+  await no(commit("ann", ["users/ann", card("ann", { createdAt: at("2099-01-01T00:00:00Z") })]), "moving it");
+  await yes(commit("ann", ["users/ann", card("ann", { createdAt: at(joined), movieCount: 2 })]), "writing it back as it was");
+  const { createdAt: _, ...without } = card("bob");
+  await commit("owner", ["users/bob", without]);
+  await yes(commit("bob", ["users/bob", { movieCount: 2 }, "merge"]), "a save to a card without one");
+  await yes(commit("bob", ["users/bob", card("bob", { createdAt: NOW })]), "giving it one");
 });
 
 test("a card can't lie", async () => {
@@ -109,6 +144,19 @@ test("blocking stops follows both ways, and stays secret", async () => {
   await yes(follow("ann", "bob"));
 });
 
+test("a follow that outlives a block shows nothing", async () => {
+  await follow("ann", "bob");
+  await commit("owner", ["follows/ann_pat", { follower: "ann", followee: "pat", status: "active", createdAt: 1 }],
+    ["follows/cat_pat", { follower: "cat", followee: "pat", status: "active", createdAt: 1 }],
+    ["profiles/pat/diary/w1", { day: "2026-12-01" }]);
+  const seen = async uid => [await get(uid, "profiles/bob"), await get(uid, "profiles/pat"), await get(uid, "activity/of_pat"), await query(uid, "diary", [], { under: "profiles/pat" })];
+  assert.deepEqual(await seen("ann"), [true, true, true, 1]);
+  await commit("bob", ["blocks/bob_ann", { blocker: "bob", blocked: "ann", createdAt: NOW }]);
+  await commit("pat", ["blocks/pat_ann", { blocker: "pat", blocked: "ann", createdAt: NOW }]);
+  assert.deepEqual(await seen("ann"), [false, false, false, false]);
+  assert.deepEqual((await seen("cat")).slice(1), [true, true, 1], "other followers");
+});
+
 // ─── Who sees what ──────────────────────────────────────────
 test("private lists: the owner, approved followers, and nobody else", async () => {
   for (const uid of [null, "ann"]) await no(get(uid, "profiles/pat"));
@@ -157,12 +205,43 @@ test("feeds", async () => {
 });
 
 test("posting: only as yourself, and never publicly while private", async () => {
-  const post = (uid, extra, by = uid) => commit(by, [`activity/${uid}${Math.random()}`, { uid, displayName: uid, photoURL: null, type: "ranked", movie: null, rank: 1, count: null, timestamp: NOW, ...extra }]);
-  await yes(post("ann", { visibility: "public" }));
-  await no(post("ann", { visibility: "public" }, "bob"));
-  await no(post("ann", {}), "no visibility");
-  await no(post("pat", { visibility: "public" }));
-  await yes(post("pat", { visibility: "followers" }));
+  const add = (uid, visibility, by = uid) => {
+    const { visibility: _, ...rest } = ranked(uid);
+    return commit(by, [`activity/${autoId()}`, visibility ? { ...rest, visibility } : rest]);
+  };
+  await yes(add("ann", "public"));
+  await no(add("ann", "public", "bob"));
+  await no(add("ann"), "no visibility");
+  await no(add("pat", "public"));
+  await yes(add("pat", "followers"));
+});
+
+test("a post holds only what the website and the app write", async () => {
+  const add = (fields, id = autoId()) => commit("ann", [`activity/${id}`, { ...ranked("ann"), ...fields }]);
+  await yes(add({}));
+  for (const [fields, what] of [
+    [{ timestamp: 5 }, "a made-up time"],
+    [{ timestamp: at("2099-01-01T00:00:00Z") }, "a time to come"],
+    [{ type: "advert" }, "a kind there isn't"],
+    [{ rank: "3" }, "a rank that isn't a number"],
+    [{ type: "milestone", count: "ten" }, "a count that isn't a number"],
+    [{ isTV: "yes" }, "TV that isn't yes or no"],
+    [{ displayName: { a: 1 } }, "a name that isn't text"],
+    [{ displayName: "x".repeat(1001) }, "a huge name"],
+    [{ photoURL: 5 }, "a photo that isn't an address"],
+    [{ photoURL: "x".repeat(4001) }, "a huge photo address"],
+    [{ movie: "Heat" }, "a title that isn't one"],
+    [{ movie: { id: 949, title: { a: 1 }, poster: null } }, "a title whose name isn't text"],
+    [{ movie: { id: 949, title: "x".repeat(2001), poster: null } }, "a huge title"],
+    [{ movie: { id: true, title: "Heat", poster: null } }, "a title with a strange id"],
+    [{ movie: { id: 949, title: "Heat", poster: 5 } }, "a poster that isn't an address"],
+    [{ movie: { id: 949, title: "Heat", poster: null, year: "1995" } }, "more about the title"],
+  ]) await no(add(fields), what);
+});
+
+test("no other post can sit where someone's review goes", async () => {
+  for (const id of ["bob_review_m949", "bob_review_t1399", "ann_review_m949"]) await no(commit("ann", [`activity/${id}`, ranked("ann")]), id);
+  await yes(commit("bob", ["activity/bob_review_m949", { ...ranked("bob"), type: "review", isTV: false, text: "Good.", spoilers: false }]), "bob's own review");
 });
 
 test("changing who sees older posts", async () => {
@@ -211,7 +290,6 @@ const leave = (uid, by = uid, name = uid + "_name") => commit(by,
 
 test("an account goes in one commit, and only its owner's", async () => {
   await no(leave("ann", "bob"), "someone else's");
-  await no(leave("ann", ADMIN), "by the admin");
   await yes(leave("ann"));
   for (const path of ["profiles/ann", "users/ann", "usernames/ann_name"]) assert.equal(await status("owner", path), 404, path);
   for (const path of ["profiles/bob", "users/bob", "usernames/bob_name"]) assert.equal(await status("owner", path), 200, path);
@@ -225,6 +303,7 @@ test("no part of it can be taken by itself", async () => {
   await no(commit("ann", ["deleted/ann", { at: NOW }], ["profiles/ann"], ["users/ann"], ["usernames/ann_name"], ["profiles/bob"]), "someone else's profile on the way");
   await no(commit("ann", ["deleted/ann", { at: NOW }], ["profiles/ann"], ["users/ann"], ["usernames/bob_name"]), "someone else's username");
   await no(commit("bob", ["deleted/ann", { at: NOW }]), "marking someone else");
+  await no(commit(ADMIN, ["deleted/ann", { at: NOW }]), "the admin marking an account that still has rankings");
   await no(commit("ann", ["deleted/ann", { at: NOW, why: "x" }], ["profiles/ann"], ["users/ann"], ["usernames/ann_name"]), "anything but the time");
   assert.equal(await status("owner", "profiles/ann"), 200);
 });
@@ -234,7 +313,7 @@ test("another device can't bring a deleted account back", async () => {
   await no(commit("ann", ["profiles/ann", { movies: ["1", "2"], rev: 1, isPrivate: false }]), "the profile");
   await no(join("ann", "ann_name"), "the card and username");
   await no(commit("ann", ["profiles/ann/backups/2026-12-01", { movies: ["1"] }]), "a backup");
-  await no(commit("ann", ["activity/again", { uid: "ann", type: "joined", visibility: "followers", timestamp: NOW }]), "a post");
+  await no(commit("ann", ["activity/again", post("ann", { visibility: "followers" })]), "a post");
   await no(follow("ann", "bob"), "a follow");
   await no(follow("bob", "ann"), "being followed");
   await no(commit(ADMIN, ["profiles/ann", { movies: [], rev: 1 }]), "by the admin");
@@ -262,7 +341,28 @@ test("an account without a username can go too", async () => {
   await yes(commit("never", ["deleted/never", { at: NOW }], ["profiles/never"], ["users/never"]));
 });
 
-test("the admin can still remove a profile, and that isn't a mark", async () => {
+test("the admin can remove someone's account for good, and what they left behind", async () => {
+  await follow("ann", "bob");
+  await follow("bob", "ann");
+  await commit("ann", ["activity/of_bob/likes/ann", { liker: "ann", owner: "bob", createdAt: NOW }]);
+  await commit("bob", ["activity/of_ann/likes/bob", { liker: "bob", owner: "ann", createdAt: NOW }]);
+  for (const [group, field] of [["likes", "liker"], ["likes", "owner"]]) {
+    assert.equal(await query(ADMIN, group, [where(field, "EQUAL", "ann")], { everywhere: true }), 1, `${group} ${field}`);
+    await no(query("cat", group, [where(field, "EQUAL", "ann")], { everywhere: true }), `${group} ${field} for anyone else`);
+  }
+  for (const field of ["follower", "followee"]) assert.equal(await query(ADMIN, "follows", [where(field, "EQUAL", "ann")]), 1, field);
+  assert.equal(await status(ADMIN, "deleted/ann"), 404, "looking whether it's marked already");
+  await yes(leave("ann", ADMIN));
+  await no(commit("cat", ["follows/ann_bob"]), "someone else's follow");
+  for (const path of ["activity/of_bob/likes/ann", "activity/of_ann/likes/bob", "activity/of_ann", "follows/ann_bob", "follows/bob_ann"]) await yes(commit(ADMIN, [path]), path);
+  // For good: the person's own devices can't put it back.
+  await no(commit("ann", ["profiles/ann", { movies: ["1"], rev: 1, isPrivate: false }]), "the profile");
+  await no(join("ann", "ann_name"), "the card and username");
+  // What is kept to its owner still is.
+  await no(query(ADMIN, "blocks", [where("blocker", "EQUAL", "ann")]), "whom they blocked");
+});
+
+test("the admin can still remove only a profile, and that isn't a mark", async () => {
   await yes(commit(ADMIN, ["profiles/ann"]));
   await yes(commit("ann", ["profiles/ann", { movies: ["1"], rev: 1, isPrivate: false }]), "its owner's device putting it back");
 });
@@ -309,5 +409,5 @@ test("step 6: today's site works as before", async () => {
   await yes(commit("ann", [`profiles/ann`, { movies: ["2"], rev: 2, isPrivate: false }, "merge"]));
   await yes(join("new", "newbie"), "joining");
   await yes(commit("ann", ["profiles/ann/backups/2026-12-01", { movies: ["1"] }]), "a backup");
-  await yes(commit("ann", ["activity/today", { uid: "ann", type: "ranked", visibility: "public", timestamp: NOW }]), "a post");
+  await yes(commit("ann", ["activity/today", ranked("ann")]), "a post");
 });

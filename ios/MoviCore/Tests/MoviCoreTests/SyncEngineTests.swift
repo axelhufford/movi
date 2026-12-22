@@ -407,6 +407,68 @@ func cloud(_ ids: [Int], rev: Int = 0) -> CloudProfile { CloudProfile(library: l
         #expect(cloudMovies(w, "cat") == [5])
     }
 
+    @Test func listsOfAnAccountDeletedElsewhereJoinTheNextOne() async {
+        let w = World()
+        w.docs["ann"] = cloud([1, 2], rev: 3)
+        w.docs["bob"] = cloud([7, 1], rev: 1)
+        w.docs["bob"]?.library.removed.movies = [2]
+        let d = Device(w, "ann")
+        d.boot()
+        await w.run(5)
+        d.remove(1)
+        d.add(3)
+        d.close()
+        #expect(!d.engine.disown("bob"))
+        #expect(d.engine.disown("ann"))
+        #expect(d.movies == [3, 2])
+        #expect(d.storedState == SyncEngine.State())
+        // Still there after a restart, and nothing was taken off Bob's own list.
+        d.uid = nil
+        d.boot()
+        #expect(d.movies == [3, 2])
+        d.engine.signIn("bob")
+        await w.run(20)
+        #expect(Set(d.movies) == [1, 2, 3, 7] && d.movies.count == 4)
+        #expect(cloudMovies(w, "bob") == d.movies)
+    }
+
+    @Test func aRestoreIsQuietAndOneThatChangesNothingDoesntSilenceTheNext() async {
+        let w = World()
+        w.docs["u"] = cloud([1, 2])
+        let a = Device(w, "u")
+        a.boot()
+        await w.run(5)
+        a.engine.quietly()
+        a.add(7)
+        await w.run(20)
+        #expect(cloudMovies(w) == [7, 1, 2])
+        #expect(a.saves.isEmpty)
+        a.engine.quietly()
+        a.engine.update(a.engine.library)
+        a.add(9)
+        await w.run(20)
+        #expect(a.saves.map(\.edits.addedMovies) == [[9]])
+    }
+
+    @Test(arguments: [0, 3]) func anImportUndoneBeforeItsSavedIsntNews(refusals: Int) async {
+        let w = World(), before = Array(1...12), more = Array(101...120)
+        w.docs["ann"] = cloud(before, rev: 1)
+        let a = Device(w, "ann")
+        a.boot()
+        await w.run(5)
+        a.refuse = refusals
+        for id in more { a.add(id) }
+        if refusals > 0 { await w.run(2.5) } // the first save has failed by now
+        var back = a.engine.library
+        back.movies.removeAll { title in more.contains { .tmdb($0) == title.id } }
+        a.engine.recordRemoved(more.map { .tmdb($0) }, from: .movies)
+        a.engine.quietly()
+        a.engine.update(back)
+        await w.run(120)
+        #expect(cloudMovies(w, "ann") == before.map { .tmdb($0) })
+        #expect(a.saves.allSatisfy { $0.edits.addedMovies.isEmpty && !$0.edits.topMoviesChanged })
+    }
+
     @Test func listsThatBelongToNobodyAreNeverForgotten() async {
         let w = World(), d = Device(w, nil)
         d.boot()

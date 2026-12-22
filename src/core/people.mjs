@@ -21,13 +21,36 @@ export function hasBlockedWord(text) {
   return ANYWHERE.some(w => letters.includes(w)) || ALONE.some(w => letters === w || words.includes(w) || words.includes(w + "s"));
 }
 
+// TMDB's titles have whole numbers as ids, sometimes kept as text. Anything else is a
+// title someone typed in.
+const isTypedIn = id => !/^(0|-?[1-9]\d*)$/.test(String(id));
+
+// A title as other people see it. Anyone can type in a title of their own, so those go
+// through the same filter as names. MoviCore's People.swift must behave identically
+// (shared/fixtures/others.json).
+export function shownToOthers(title) {
+  if (!title || !isTypedIn(title.id) || !hasBlockedWord(title.title || "")) return title;
+  return { ...title, title: "Hidden title", year: "", genre: "", poster: null, rating: null };
+}
+
+// Only photos from Google accounts, where they all come from. People can write any
+// address on their own card, and opening one would tell its server who looked. Null
+// for any other.
+export function safePhoto(address) {
+  if (typeof address !== "string" || !/^https:\/\//i.test(address)) return null;
+  try {
+    const { href, hostname } = new URL(address);
+    return hostname === "googleusercontent.com" || hostname.endsWith(".googleusercontent.com") ? href : null;
+  } catch { return null; }
+}
+
 // Why a username can't be used, or null if it can.
 export function usernameProblem(name) {
   if (name.length < 3) return "Use at least 3 characters.";
   if (name.length > 20) return "Use 20 characters or fewer.";
   if (!USERNAME.test(name)) return "Use only lowercase letters, numbers and underscores.";
-  if (RESERVED.has(name)) return "That username isn't available.";
-  if (hasBlockedWord(name)) return "That username isn't allowed.";
+  if (RESERVED.has(name)) return "That username isn’t available.";
+  if (hasBlockedWord(name)) return "That username isn’t allowed.";
   return null;
 }
 
@@ -35,7 +58,7 @@ export function displayNameProblem(name) {
   const text = String(name).trim();
   if (!text) return "Enter a name.";
   if (text.length > 50) return "Use 50 characters or fewer.";
-  if (hasBlockedWord(text)) return "That name isn't allowed.";
+  if (hasBlockedWord(text)) return "That name isn’t allowed.";
   return null;
 }
 
@@ -78,6 +101,10 @@ export function cardFields(library, isPrivate) {
 
 // ─── Suggestions ────────────────────────────────────────────
 
+// Ties go by id, compared as plain text: localeCompare puts capitals elsewhere, and the
+// app doesn't.
+const byId = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
 // `connections` are { follower, followee } among people I follow. Returns
 // [{ uid, via: [uids] }], most mutual first.
 export function friendsOfFriends(connections, me, following, hidden = new Set()) {
@@ -88,7 +115,7 @@ export function friendsOfFriends(connections, me, following, hidden = new Set())
     via.get(followee).add(follower);
   });
   return [...via].map(([uid, who]) => ({ uid, via: [...who] }))
-    .sort((a, b) => b.via.length - a.via.length || a.uid.localeCompare(b.uid));
+    .sort((a, b) => b.via.length - a.via.length || byId(a.uid, b.uid));
 }
 
 // Public cards sharing favourites with mine: more shared titles first, then
@@ -106,14 +133,14 @@ export function similarTaste(myTop, cards, me, following, hidden = new Set()) {
       return { uid: card.uid, shared, score: shared + closeness };
     })
     .filter(s => s.shared > 0)
-    .sort((a, b) => b.score - a.score || a.uid.localeCompare(b.uid));
+    .sort((a, b) => b.score - a.score || byId(a.uid, b.uid));
 }
 
 // People who follow me that I don't follow or haven't asked to follow, newest
 // first. `followers` holds [uid, when in ms] pairs, or is a Map of them.
 export function followBack(followers, me, following, hidden = new Set()) {
   return [...followers].filter(([uid]) => uid !== me && !following.has(uid) && !hidden.has(uid))
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([uid]) => uid);
+    .sort((a, b) => b[1] - a[1] || byId(a[0], b[0])).map(([uid]) => uid);
 }
 
 // `connections` are { follower, followee } where each followee is someone I
@@ -127,15 +154,16 @@ export function similarFollows(connections, me, following, hidden = new Set(), l
     via.get(follower).add(followee);
   });
   return [...via].map(([uid, who]) => ({ uid, via: [...who] })).filter(s => s.via.length >= least)
-    .sort((a, b) => b.via.length - a.via.length || a.uid.localeCompare(b.uid));
+    .sort((a, b) => b.via.length - a.via.length || byId(a.uid, b.uid));
 }
 
 // Public accounts that joined in the last `days` days, newest first: not me, nobody
-// I follow or have asked to, nobody hidden. `joined` is in milliseconds.
+// I follow or have asked to, nobody hidden, and no date still to come. `joined` is in
+// milliseconds.
 const DAY = 24 * 60 * 60 * 1000;
 export function newcomers(cards, me, following, hidden = new Set(), now = Date.now(), days = 30) {
-  return cards.filter(c => !c.isPrivate && c.joined && now - c.joined <= days * DAY && c.uid !== me && !following.has(c.uid) && !hidden.has(c.uid))
-    .sort((a, b) => b.joined - a.joined || a.uid.localeCompare(b.uid)).map(c => c.uid);
+  return cards.filter(c => !c.isPrivate && c.joined && c.joined <= now && now - c.joined <= days * DAY && c.uid !== me && !following.has(c.uid) && !hidden.has(c.uid))
+    .sort((a, b) => b.joined - a.joined || byId(a.uid, b.uid)).map(c => c.uid);
 }
 
 // ─── Searching by name ──────────────────────────────────────

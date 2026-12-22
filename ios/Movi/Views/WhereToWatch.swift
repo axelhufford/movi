@@ -5,15 +5,21 @@ import SwiftUI
 /// JustWatch, whose terms ask for the credit underneath.
 struct WhereToWatch: View {
     let options: WatchOptions
+    let region: String
     let theme: Theme
     @Environment(\.openURL) private var openURL
 
     /// The phone's country.
     static var region: String { Locale.current.region?.identifier.uppercased() ?? "US" }
 
+    /// "Where to watch in the United States".
+    static func heading(_ region: String) -> String {
+        countryName(region).map { "Where to watch in \($0)" } ?? "Where to watch"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Where to watch").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(Self.heading(region)).font(.headline).accessibilityAddTraits(.isHeader)
             row("Stream", options.stream)
             row("Free", options.free)
             row("Rent or buy", options.buy)
@@ -23,7 +29,7 @@ struct WhereToWatch: View {
                         Text("Prices and links on TMDB")
                         Image(systemName: "arrow.up.right").imageScale(.small)
                     }
-                    .font(.subheadline)
+                    .font(.subheadline).tapArea(8, 12)
                 }
                 .accessibilityHint("Opens themoviedb.org")
             }

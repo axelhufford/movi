@@ -8,12 +8,15 @@ import MoviCore
     func watchConnections(_ uid: String, onChange: @escaping @MainActor (Connections) -> Void,
                           onError: @escaping @MainActor (any Error) -> Void) -> @MainActor () -> Void
     func people(_ uids: [String]) async throws -> [Person]
-    /// The newest posts by these people; only their public ones if asked.
-    func posts(by uids: [String], publicOnly: Bool, limit: Int) async throws -> [Post]
+    /// The newest posts by these people; only their public ones if asked, and none from
+    /// before `since`.
+    func posts(by uids: [String], publicOnly: Bool, limit: Int, since: Date?) async throws -> [Post]
     /// Someone's lists, or nil when this account may not see them.
     func rankings(_ uid: String) async throws -> Rankings?
     /// Who follows someone, or whom they follow; nil when this account may not see.
     func follows(of uid: String, _ side: FollowSide) async throws -> [String]?
+    /// How many `follows` would return, without fetching them.
+    func followCount(of uid: String, _ side: FollowSide) async throws -> Int?
     func search(_ text: String, limit: Int) async throws -> [Person]
 
     /// Throws `SocialError.refused` when the rules don't allow it.
@@ -55,6 +58,8 @@ import MoviCore
     /// Reviews of a title: everyone's public ones, and those of these people (this
     /// account, and private people it follows), one query each as the rules ask.
     func reviews(of title: TitleID, isTV: Bool, by uids: [String]) async throws -> [Post]
+    /// This account's review of a title, if it wrote one.
+    func myReview(_ me: String, of title: TitleID, isTV: Bool) async throws -> Post?
     /// Writes a new review, or rewords this account's.
     func saveReview(_ me: String, _ title: Title, isTV: Bool, _ review: Review, isNew: Bool, isPrivate: Bool, name: String, photo: String?) async throws
     /// Deletes a review with its likes, which would otherwise come back on a new one.
@@ -65,10 +70,10 @@ import MoviCore
     func moveRanks(_ changes: [ReviewRank]) async throws
 
     /// Someone's diary, newest day first.
+    /// Throws `SocialError.refused` when this account may not see it.
     func diary(of uid: String, limit: Int) async throws -> [DiaryEntry]
     /// An id for a new watch, known before it's sent.
     func newWatchID(_ me: String) -> String
-    /// Returns once the server has it; offline, Firestore sends it on reconnecting.
     func logWatch(_ me: String, _ entry: DiaryEntry) async throws
     func changeWatch(_ me: String, _ id: String, day: String, rewatch: Bool) async throws
     func deleteWatch(_ me: String, _ id: String) async throws
@@ -201,11 +206,18 @@ final class FirestoreSocial: SocialBackend {
         }
     }
 
-    nonisolated func posts(by uids: [String], publicOnly: Bool, limit: Int) async throws -> [Post] {
+    nonisolated func posts(by uids: [String], publicOnly: Bool, limit: Int, since: Date?) async throws -> [Post] {
         var query = Self.db.collection("activity").whereField("uid", in: uids)
         if publicOnly { query = query.whereField("visibility", isEqualTo: "public") }
-        let found = try await query.order(by: "timestamp", descending: true).limit(to: limit).getDocuments(source: .server)
-        return found.documents.compactMap { document in (try? document.data(as: StoredPost.self))?.post(id: document.documentID) }
+        query = query.order(by: "timestamp", descending: true)
+        if let since { query = query.end(at: [Timestamp(date: since)]) }
+        return try await Self.found(query.limit(to: limit))
+    }
+
+    private nonisolated static func found(_ query: Query) async throws -> [Post] {
+        try await query.getDocuments(source: .server).documents.compactMap { document in
+            (try? document.data(as: StoredPost.self))?.post(id: document.documentID)
+        }
     }
 
     nonisolated func rankings(_ uid: String) async throws -> Rankings? {
@@ -222,12 +234,23 @@ final class FirestoreSocial: SocialBackend {
         }
     }
 
+    private nonisolated static func follows(_ uid: String, _ side: FollowSide) -> Query {
+        db.collection("follows").whereField(side == .followers ? "followee" : "follower", isEqualTo: uid).whereField("status", isEqualTo: "active")
+            .limit(to: mostPeople)
+    }
+
     nonisolated func follows(of uid: String, _ side: FollowSide) async throws -> [String]? {
-        let (mine, other) = side == .followers ? ("followee", "follower") : ("follower", "followee")
         do {
-            let found = try await Self.db.collection("follows").whereField(mine, isEqualTo: uid).whereField("status", isEqualTo: "active")
-                .limit(to: Self.mostPeople).getDocuments(source: .server)
-            return found.documents.compactMap { $0.get(other) as? String }
+            let found = try await Self.follows(uid, side).getDocuments(source: .server)
+            return found.documents.compactMap { $0.get(side == .followers ? "follower" : "followee") as? String }
+        } catch where Self.isRefusal(error) {
+            return nil
+        }
+    }
+
+    nonisolated func followCount(of uid: String, _ side: FollowSide) async throws -> Int? {
+        do {
+            return try await Self.follows(uid, side).count.getAggregation(source: .server).count.intValue
         } catch where Self.isRefusal(error) {
             return nil
         }
@@ -315,7 +338,7 @@ final class FirestoreSocial: SocialBackend {
 
     /// Firestore runs the block on a thread of its own.
     @discardableResult
-    private nonisolated static func transact(_ block: @escaping @Sendable (Transaction) throws -> Bool) async throws -> Bool {
+    nonisolated static func transact(_ block: @escaping @Sendable (Transaction) throws -> Bool) async throws -> Bool {
         do {
             return try await withCheckedThrowingContinuation { continuation in
                 db.runTransaction({ @Sendable transaction, errorPointer -> Any? in
@@ -443,21 +466,25 @@ final class FirestoreSocial: SocialBackend {
         }
     }
 
-    nonisolated func reviews(of title: TitleID, isTV: Bool, by uids: [String]) async throws -> [Post] {
-        let of = Self.db.collection("activity").whereField("type", isEqualTo: "review").whereField("movie.id", isEqualTo: Self.stored(title))
+    private nonisolated static func reviews(of title: TitleID, isTV: Bool) -> Query {
+        db.collection("activity").whereField("type", isEqualTo: "review").whereField("movie.id", isEqualTo: stored(title))
             .whereField("isTV", isEqualTo: isTV)
-        let read = { @Sendable (query: Query) async -> [Post] in
-            // One person may have just gone private or blocked this account; keep the rest.
-            guard let found = try? await query.getDocuments(source: .server) else { return [] }
-            return found.documents.compactMap { document in (try? document.data(as: StoredPost.self))?.post(id: document.documentID) }
-        }
-        let open = try await of.whereField("visibility", isEqualTo: "public").limit(to: 100).getDocuments(source: .server).documents
-            .compactMap { document in (try? document.data(as: StoredPost.self))?.post(id: document.documentID) }
+    }
+
+    nonisolated func reviews(of title: TitleID, isTV: Bool, by uids: [String]) async throws -> [Post] {
+        let of = Self.reviews(of: title, isTV: isTV)
+        async let open = Self.found(of.whereField("visibility", isEqualTo: "public").limit(to: 100))
         let closed = await withTaskGroup(of: [Post].self) { group in
-            for uid in uids { group.addTask { await read(of.whereField("uid", isEqualTo: uid)) } }
+            // One person may have just gone private or blocked this account; keep the rest.
+            for uid in uids { group.addTask { (try? await Self.found(of.whereField("uid", isEqualTo: uid))) ?? [] } }
             return await group.reduce(into: []) { $0 += $1 }
         }
-        return open + closed
+        return try await open + closed
+    }
+
+    /// Asked for rather than opened by its id: the rules refuse one that isn't there.
+    nonisolated func myReview(_ me: String, of title: TitleID, isTV: Bool) async throws -> Post? {
+        try await Self.found(Self.reviews(of: title, isTV: isTV).whereField("uid", isEqualTo: me).limit(to: 1)).first
     }
 
     nonisolated func saveReview(_ me: String, _ title: Title, isTV: Bool, _ review: Review, isNew: Bool, isPrivate: Bool, name: String, photo: String?) async throws {
@@ -508,7 +535,13 @@ final class FirestoreSocial: SocialBackend {
     private nonisolated static func diary(_ uid: String) -> CollectionReference { db.collection("profiles").document(uid).collection("diary") }
 
     nonisolated func diary(of uid: String, limit: Int) async throws -> [DiaryEntry] {
-        try await Self.diary(uid).order(by: "day", descending: true).limit(to: limit).getDocuments().documents.compactMap { document in
+        let found: QuerySnapshot
+        do {
+            found = try await Self.diary(uid).order(by: "day", descending: true).limit(to: limit).getDocuments(source: .server)
+        } catch where Self.isRefusal(error) {
+            throw SocialError.refused
+        }
+        return found.documents.compactMap { document in
             let data = document.data(with: .estimate)
             let id: TitleID? = (data["titleId"] as? NSNumber).map { .tmdb($0.intValue) } ?? (data["titleId"] as? String).map { .custom($0) }
             guard let id, let name = data["title"] as? String, let day = data["day"] as? String else { return nil }
@@ -521,23 +554,32 @@ final class FirestoreSocial: SocialBackend {
     nonisolated func newWatchID(_ me: String) -> String { Self.diary(me).document().documentID }
 
     nonisolated func logWatch(_ me: String, _ entry: DiaryEntry) async throws {
-        try await Self.diary(me).document(entry.id).setData([
-            "titleId": Self.stored(entry.title.id), "isTV": entry.isTV, "title": entry.title.title,
-            "poster": entry.title.poster.map { $0 as Any } ?? NSNull(), "year": entry.title.year,
-            "day": entry.day, "rewatch": entry.rewatch, "at": FieldValue.serverTimestamp(),
-        ])
+        try await Self.transact { transaction in
+            transaction.setData([
+                "titleId": Self.stored(entry.title.id), "isTV": entry.isTV, "title": entry.title.title,
+                "poster": entry.title.poster.map { $0 as Any } ?? NSNull(), "year": entry.title.year,
+                "day": entry.day, "rewatch": entry.rewatch, "at": FieldValue.serverTimestamp(),
+            ], forDocument: Self.diary(me).document(entry.id))
+            return true
+        }
     }
 
     nonisolated func changeWatch(_ me: String, _ id: String, day: String, rewatch: Bool) async throws {
-        try await Self.diary(me).document(id).updateData(["day": day, "rewatch": rewatch])
+        try await Self.transact { transaction in
+            transaction.updateData(["day": day, "rewatch": rewatch], forDocument: Self.diary(me).document(id))
+            return true
+        }
     }
 
     nonisolated func deleteWatch(_ me: String, _ id: String) async throws {
-        try await Self.diary(me).document(id).delete()
+        try await Self.transact { transaction in
+            transaction.deleteDocument(Self.diary(me).document(id))
+            return true
+        }
     }
 
     nonisolated func owner(of username: String) async throws -> String? {
-        try await Self.db.collection("usernames").document(username).getDocument().get("uid") as? String
+        try await Self.db.collection("usernames").document(username).getDocument(source: .server).get("uid") as? String
     }
 
     nonisolated func isFree(_ username: String, for uid: String) async throws -> Bool {

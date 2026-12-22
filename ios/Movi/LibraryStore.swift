@@ -8,15 +8,34 @@ import Observation
 final class LibraryStore {
     private(set) var library = Library()
     private(set) var status = SyncStatus.signedOut
+    /// Whether an empty list may only be one that hasn't arrived.
+    enum Awaited { case loading, unreached }
+    var awaited: Awaited? {
+        switch status {
+        case .loading: .loading
+        case .waiting where engine.isAwaitingLists: .unreached
+        default: nil
+        }
+    }
     /// Set when the saved file exists but can't be read. Nothing is saved over it.
     private(set) var loadError: String?
     private(set) var saveError: String?
 
     @ObservationIgnored private let file: URL
     @ObservationIgnored private let engine: SyncEngine
+    /// The file was read but isn't one. Otherwise the phone may let it be read next time.
+    @ObservationIgnored private var isDamaged = false
+    /// Signed in, but held up by a file that can't be read.
+    @ObservationIgnored private var waiting: String?
+    /// The watchlist before the last import, and what that took off it.
+    @ObservationIgnored private var lastImport: (watchlist: [Title], taken: Set<TitleID>)?
+    /// What the file holds, so the same isn't written twice. Nil when that isn't known.
+    @ObservationIgnored private var written: SavedFile?
+    /// Partway through an edit, which is written once, whole, when it ends.
+    @ObservationIgnored private var isEditing = false
 
     /// Lists and sync state are one file so they can never disagree after a crash.
-    private nonisolated struct SavedFile: Codable {
+    private nonisolated struct SavedFile: Codable, Equatable {
         var library: Library
         var sync: SyncEngine.State
     }
@@ -28,10 +47,13 @@ final class LibraryStore {
         var saved = SavedFile(library: Library(), sync: SyncEngine.State())
         var problem: String?
         if FileManager.default.fileExists(atPath: file.path) {
-            do {
-                saved = try Self.read(Data(contentsOf: file))
-            } catch {
-                problem = "Your saved rankings couldn't be read. They are still on this phone and won't be changed."
+            let data = try? Data(contentsOf: file)
+            if let found = data.flatMap({ try? Self.read($0) }) {
+                saved = found
+                written = found
+            } else {
+                problem = "Your saved rankings couldn’t be read. They are still on this phone and won’t be changed."
+                isDamaged = data != nil
             }
         }
         engine = SyncEngine(backend: backend, clock: clock, library: saved.library, state: saved.sync)
@@ -42,11 +64,29 @@ final class LibraryStore {
         engine.onSaved = onSaved
     }
 
+    /// The way on from a saved file that can't be read: it is kept under another name,
+    /// and the lists start empty, or as the account has them. False if it couldn't be moved.
+    @discardableResult
+    func startOver() -> Bool {
+        guard loadError != nil else { return true }
+        let name = "\(file.deletingPathExtension().lastPathComponent)-unreadable-\(Int(Date.now.timeIntervalSince1970)).json"
+        do { try FileManager.default.moveItem(at: file, to: file.deletingLastPathComponent().appending(path: name)) } catch { return false }
+        loadError = nil
+        isDamaged = false
+        if let uid = waiting { signIn(uid) }
+        return true
+    }
+
     /// The first version's file was the bare lists.
     private static func read(_ data: Data) throws -> SavedFile {
         struct Shape: Decodable { let library: Library? }
         let decoder = JSONDecoder()
-        if try decoder.decode(Shape.self, from: data).library != nil { return try decoder.decode(SavedFile.self, from: data) }
+        do {
+            return try decoder.decode(SavedFile.self, from: data)
+        } catch {
+            // With lists in it, it's damaged. Only without is it the first version's.
+            if try decoder.decode(Shape.self, from: data).library != nil { throw error }
+        }
         var old = try decoder.decode(Library.self, from: data)
         var sync = SyncEngine.State()
         sync.removed = old.removed
@@ -93,6 +133,27 @@ final class LibraryStore {
         }
     }
 
+    /// Undoes an import: takes off what it added in one step, and puts back on the watchlist
+    /// what it took off there. Kept out of the feed.
+    func remove(_ ids: [TitleID], from list: ListName) {
+        let gone = Set(ids).intersection(library[keyPath: list.titles].map(\.id))
+        guard !gone.isEmpty else { return }
+        edit(quietly: true) { next in
+            engine.recordRemoved(ids.filter(gone.contains), from: list)
+            next[keyPath: list.titles].removeAll { gone.contains($0.id) }
+            guard list == .movies, let lastImport else { return }
+            let before = lastImport.watchlist
+            for (place, title) in before.enumerated() where lastImport.taken.contains(title.id) && gone.contains(title.id) {
+                let now = next.watchlist.map(\.id)
+                guard !now.contains(title.id) else { continue }
+                // After the nearest title that was above it and is still there.
+                let above = before[..<place].reversed().lazy.compactMap { now.firstIndex(of: $0.id) }.first
+                next.watchlist.insert(title, at: above.map { $0 + 1 } ?? 0)
+            }
+        }
+        if list == .movies { lastImport = nil }
+    }
+
     func move(from source: IndexSet, to destination: Int, in kind: MediaKind) {
         edit { next in
             var list = next[keyPath: kind.ranked.titles]
@@ -105,22 +166,25 @@ final class LibraryStore {
     }
 
     /// Brings back what a backup had that is missing now, in the backup's order, as the
-    /// website does. Nothing ranked since leaves, and watchlists stay as they are.
-    /// Returns how many titles came back.
+    /// website does. Nothing ranked since leaves, and watchlists stay as they are. Kept out
+    /// of the feed. Returns how many titles came back, or nil if it couldn't be done.
     @discardableResult
-    func restore(_ backup: Library) -> Int {
-        guard loadError == nil else { return 0 }
-        let had = Set((library.movies + library.tvShows).map(\.id))
-        let back = Set((backup.movies + backup.tvShows).map(\.id)).subtracting(had).count
-        edit { next in
+    func restore(_ backup: Library) -> Int? {
+        guard loadError == nil else { return nil }
+        // Each list by itself: a movie and a show can have the same number.
+        let back = [\Library.movies, \Library.tvShows].reduce(0) { count, list in
+            count + Set(backup[keyPath: list].map(\.id)).subtracting(library[keyPath: list].map(\.id)).count
+        }
+        edit(quietly: true) { next in
             next.movies = mergeLists(base: nil, local: next.movies, remote: backup.movies)
             next.tvShows = mergeLists(base: nil, local: next.tvShows, remote: backup.tvShows)
         }
         return back
     }
 
-    /// Adds films from Letterboxd that aren't ranked yet, placed by their star ratings.
-    /// Nothing leaves and nothing ranked moves. Returns what was added.
+    /// Adds movies from Letterboxd that aren't ranked yet, placed by their star ratings.
+    /// Nothing ranked leaves or moves. As with any ranking, what's added leaves the
+    /// watchlist. Returns what was added.
     @discardableResult
     func importMovies(_ matches: [ImportMatch]) -> [Title] {
         guard loadError == nil else { return [] }
@@ -129,6 +193,11 @@ final class LibraryStore {
             let merged = mergeImported(next.movies, matches)
             next.movies = merged.list
             added = merged.added
+            let ids = Set(added.map(\.id)), taken = next.watchlist.map(\.id).filter(ids.contains)
+            lastImport = (next.watchlist, Set(taken))
+            guard !taken.isEmpty else { return }
+            engine.recordRemoved(taken, from: .watchlist)
+            next.watchlist.removeAll { ids.contains($0.id) }
         }
         return added
     }
@@ -136,25 +205,40 @@ final class LibraryStore {
     /// Who may see these lists: everyone, or followers they approve.
     func setPrivate(_ isPrivate: Bool) { edit { $0.isPrivate = isPrivate } }
 
-    private func edit(_ change: (inout Library) -> Void) {
+    private func edit(quietly: Bool = false, _ change: (inout Library) -> Void) {
         guard loadError == nil else { return }
         var next = engine.library
+        isEditing = true
         change(&next)
+        isEditing = false
+        // Only if something changed, or the next edit would be the quiet one.
+        if quietly, next.stored() != engine.library { engine.quietly() }
         engine.update(next)
+        // A removal recorded for a title that was already gone changes no list.
+        store()
     }
 
     // MARK: Syncing
 
     func signIn(_ uid: String) {
+        waiting = uid
+        // The account has the lists, so a damaged file needn't keep them away.
+        if isDamaged, startOver() { return }
         guard loadError == nil else { return }
+        lastImport = nil
         engine.signIn(uid)
     }
 
-    func signOut() { engine.signOut() }
+    func signOut() {
+        waiting = nil
+        engine.signOut()
+    }
 
     /// Signing out on purpose: this account's lists wait, put away, for its next
     /// sign-in here, and the phone shows empty lists.
     func putAway() {
+        waiting = nil
+        lastImport = nil
         guard loadError == nil else { return }
         engine.putAway()
     }
@@ -165,18 +249,28 @@ final class LibraryStore {
         engine.forget(uid)
     }
 
+    /// After this account was deleted on another device. Its lists stay but belong to
+    /// nobody, as if ranked while signed out, so the next account to sign in here adds them.
+    func release(_ uid: String) {
+        guard loadError == nil else { return }
+        engine.disown(uid)
+    }
+
     func flush() async { await engine.flush() }
     var isPending: Bool { engine.isPending }
 
     private func store() {
-        guard loadError == nil else { return }
+        guard loadError == nil, !isEditing else { return }
         if library != engine.library { library = engine.library }
+        let next = SavedFile(library: engine.library, sync: engine.state)
+        guard next != written || saveError != nil else { return }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(SavedFile(library: engine.library, sync: engine.state)).write(to: file, options: .atomic)
+            try JSONEncoder().encode(next).write(to: file, options: .atomic)
+            written = next
             saveError = nil
         } catch {
-            saveError = "Couldn't save your latest change. Check that this phone has free space."
+            saveError = "Couldn’t save your latest change. Check that this phone has free space."
         }
     }
 }
@@ -186,13 +280,17 @@ final class LibraryStore {
 nonisolated struct Backup: Identifiable, Sendable {
     let label: String
     let library: Library
+    var savedAt: Date?
     var id: String { label }
 
-    /// Noon of the day in the label, here, so no time zone moves it to another day.
+    /// When it was made. Labels are in UTC, where it may already have been the next day.
     var date: Date? {
-        let parts = label.prefix(10).split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return nil }
-        return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+        if let savedAt { return savedAt }
+        let parts = label.split { $0 == "-" || $0 == "T" }.compactMap { Int($0) }
+        guard parts.count == 6 else { return dateOf(label) }
+        var calendar = Calendar.stored
+        calendar.timeZone = .gmt
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: parts[3], minute: parts[4], second: parts[5]))
     }
     var isBeforeRemoval: Bool { label.count > 10 }
 }

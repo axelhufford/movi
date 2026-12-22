@@ -4,7 +4,7 @@
 // It doesn't look the account up: whether there is one, and who may see it, is for the app and
 // the database rules. Profiles stay out of search results. Without this function, 404.html
 // forwards the same addresses.
-import { escapeHtml } from "./_title.js";
+import { escapeHtml, leaveHomeTitle } from "./_title.js";
 
 const SITE = "https://movirank.com";
 
@@ -20,10 +20,11 @@ export function renderProfilePage(html, name) {
     set(source, new RegExp(`<meta ${attr}="${key}" content="[^"]*"\\s*/?>`), `<meta ${attr}="${key}" content="${escapeHtml(value)}" />`);
   const url = `${SITE}/u/${name}`, title = `@${name} on Movirank`, text = `See what @${name} is ranking, and follow along.`;
   let out = set(html, /<link rel="canonical" href="[^"]*"\s*\/?>/, `<link rel="canonical" href="${url}" />`);
+  out = set(out, /<title>[\s\S]*?<\/title>/, `<title>@${name} · Movirank</title>`);
   out = meta(out, "property", "og:url", url);
   for (const [attr, key] of [["property", "og:title"], ["name", "twitter:title"]]) out = meta(out, attr, key, title);
   for (const [attr, key] of [["name", "description"], ["property", "og:description"], ["name", "twitter:description"]]) out = meta(out, attr, key, text);
-  return out;
+  return leaveHomeTitle(out, html);
 }
 
 export async function handleProfile({ request, env }) {

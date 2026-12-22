@@ -6,10 +6,13 @@ import SwiftUI
 struct StatsView: View {
     let kind: MediaKind
     @Environment(LibraryStore.self) private var store
+    @Environment(GenreBook.self) private var genreBook
+    @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .subheadline) private var nameWidth = 110.0
 
     var body: some View {
         let theme = Theme.of(kind)
-        let stats = Stats(store.ranked(kind), isTV: kind == .tv, watchlist: store.watchlist(kind).count)
+        let stats = Stats(store.ranked(kind), isTV: kind == .tv, watchlist: store.watchlist(kind).count) { genreBook.genres(of: $0, in: kind) }
         ScrollView {
             if stats.total == 0 {
                 ContentUnavailableView("No stats yet", systemImage: "chart.bar", description: Text("Rank some \(kind.nouns) to see your stats."))
@@ -37,6 +40,7 @@ struct StatsView: View {
         }
         .background { theme.background.ignoresSafeArea(.all) }
         .foregroundStyle(theme.text)
+        .task { await genreBook.fill(store.ranked(kind), kind: kind) }
         .navigationTitle("Stats")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -70,16 +74,21 @@ struct StatsView: View {
 
     private func bars(_ rows: [(name: String, count: Int)], _ theme: Theme) -> some View {
         let most = max(rows.map(\.count).max() ?? 1, 1)
-        return VStack(spacing: 8) {
+        // The name goes above its bar when large words would leave the bar no room.
+        let isStacked = textSize.isAccessibilitySize
+        let layout = isStacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))
+        return VStack(spacing: isStacked ? 14 : 8) {
             ForEach(rows, id: \.name) { row in
-                HStack(spacing: 10) {
-                    Text(row.name).font(.subheadline).lineLimit(1).frame(width: 110, alignment: .leading)
-                    GeometryReader { space in
-                        Capsule().fill(theme.accent.opacity(0.85))
-                            .frame(width: max(6, space.size.width * Double(row.count) / Double(most)))
+                layout {
+                    Text(row.name).font(.subheadline).lineLimit(2).frame(width: isStacked ? nil : nameWidth, alignment: .leading)
+                    HStack(spacing: 10) {
+                        GeometryReader { space in
+                            Capsule().fill(theme.accent.opacity(0.85))
+                                .frame(width: max(6, space.size.width * Double(row.count) / Double(most)))
+                        }
+                        .frame(height: 12)
+                        Text("\(row.count)").font(.subheadline.monospacedDigit()).foregroundStyle(theme.muted).frame(minWidth: 28, alignment: .trailing)
                     }
-                    .frame(height: 12)
-                    Text("\(row.count)").font(.subheadline.monospacedDigit()).foregroundStyle(theme.muted).frame(minWidth: 28, alignment: .trailing)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(row.name): \(row.count)")

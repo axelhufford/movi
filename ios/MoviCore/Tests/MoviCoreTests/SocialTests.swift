@@ -32,12 +32,23 @@ struct SocialTests {
     @Test func privatePeopleAreAskedForOneByOne() {
         let uids = (0..<65).map { "u\($0)" }
         let people = Dictionary(uniqueKeysWithValues: uids.map { ($0, Person(uid: $0, displayName: $0, isPrivate: $0 == "u3" || $0 == "u40")) })
-        let plan = FeedPlan(uids, people: people)
-        #expect(plan.closed == ["u3", "u40"])
-        #expect(plan.open.map(\.count) == [30, 30, 3])
-        #expect(plan.open.joined().allSatisfy { $0 != "u3" && $0 != "u40" })
-        #expect(FeedPlan(["x"], people: [:]).open == [["x"]])
-        #expect(FeedPlan([], people: [:]) == FeedPlan([], people: people))
+        #expect(FeedPlan.closed(uids, people: people) == ["u3", "u40"])
+        #expect(FeedPlan.closed(uids, people: [:]).isEmpty)
+        #expect(FeedPlan.open(uids).map(\.count) == [30, 30, 5])
+        #expect(Array(FeedPlan.open(uids).joined()) == uids)
+        #expect(FeedPlan.open([]).isEmpty)
+    }
+
+    @Test func privatePostsMatterAsFarBackAsTheFeedGoes() throws {
+        func post(_ id: String, _ time: Double) -> Post { Post(id: id, uid: "u", displayName: "", event: .joined, date: Date(timeIntervalSince1970: time)) }
+        let posts = [post("a", 10), post("b", 30), post("b", 30), post("c", 20)]
+        // Not full, so anything could still show.
+        #expect(FeedPlan.since(posts, limit: 4) == nil)
+        #expect(FeedPlan.since([], limit: 1) == nil)
+        let since = try #require(FeedPlan.since(posts, limit: 2)).timeIntervalSince1970
+        #expect(since < 20 && since > 19.99)
+        // A post without a date says nothing about when.
+        #expect(FeedPlan.since([Post(id: "x", uid: "u", displayName: "", event: .joined, date: .distantPast)], limit: 1) == nil)
     }
 
     @Test func theNewestComeFirstAndOnce() {
@@ -61,6 +72,51 @@ struct SocialTests {
         let show = try TitleInfo(Data(#"{"id":5,"name":"S","first_air_date":"","genres":[],"poster_path":null}"#.utf8), isTV: true).title
         #expect(show == Title(id: 5, title: "S", genre: "Drama"))
         #expect(throws: (any Error).self) { try TitleInfo(Data(#"{"success":false}"#.utf8), isTV: false) }
+    }
+}
+
+/// The answers the website's src/core/people.mjs gave (shared/fixtures/others.json).
+@Test func whatOthersSeeMatchesTheWebsite() throws {
+    struct Case: Decodable { let title, shown: Title?, photo: String?, opens: Bool? }
+    var titles = 0, photos = 0
+    for c in try fixture("others", as: [Case].self) {
+        if let title = c.title {
+            #expect(shownToOthers(title) == c.shown, "\(title)")
+            titles += 1
+        } else {
+            #expect((safePhoto(c.photo) != nil) == c.opens, "\(c.photo ?? "none")")
+            photos += 1
+        }
+    }
+    #expect(titles == 9 && photos == 15)
+}
+
+/// The answers the website's src/core/feed.mjs gave (shared/fixtures/posts.json).
+@Test func postsReadAsOnTheWebsite() throws {
+    struct Stored: Decodable {
+        let post: StoredPost?
+        init(from decoder: any Decoder) { post = try? StoredPost(from: decoder) }
+    }
+    struct Read: Decodable { let displayName: String, photo: Bool, title, poster, year: String?, rank, count: Int?, text: String?, spoilers: Bool?, isTV: Bool }
+    struct Case: Decodable { let post: Stored, read: Read? }
+    let cases = try fixture("posts", as: [Case].self)
+    #expect(cases.count > 30)
+    for (index, c) in cases.enumerated() {
+        let post = c.post.post?.post(id: "p")
+        guard let read = c.read, let post else {
+            #expect((c.read == nil) == (post == nil), "post \(index)")
+            continue
+        }
+        #expect(post.displayName == read.displayName && (post.photo != nil) == read.photo && post.isTV == read.isTV, "post \(index)")
+        #expect(post.aboutTitle?.title == read.title || post.aboutTitle == nil, "post \(index)")
+        #expect(post.aboutTitle?.poster == read.poster || post.aboutTitle == nil, "post \(index)")
+        #expect(post.aboutTitle?.year == read.year || post.aboutTitle == nil, "post \(index)")
+        switch post.event {
+        case .milestone(let count): #expect(count == read.count)
+        case .ranked(_, let rank): #expect(rank == read.rank)
+        case .review(_, let review): #expect(review.text == read.text && review.rank == read.rank && review.spoilers == (read.spoilers ?? false))
+        case .joined, .topTen: break
+        }
     }
 }
 

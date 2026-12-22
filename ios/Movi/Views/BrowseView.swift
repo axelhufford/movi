@@ -39,7 +39,7 @@ struct BrowseView: View {
             LazyVStack(alignment: .leading, spacing: 24) {
                 ProblemLabel().padding(.horizontal)
                 if model.isOffline {
-                    Label("You're offline. These are the titles saved in the app.", systemImage: "wifi.slash")
+                    Label("You’re offline. These are the titles saved in the app.", systemImage: "wifi.slash")
                         .font(.footnote).foregroundStyle(theme.muted).padding(.horizontal)
                 }
                 ForEach(model.lists) { list in
@@ -60,24 +60,41 @@ struct BrowseView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(list.name).font(.system(.title3, design: .serif, weight: .bold)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                NavigationLink("See All", value: list)
-                    .font(.subheadline.bold()).foregroundStyle(theme.accentText)
-                    .disabled(titles == nil)
-                    .accessibilityLabel("See all, \(list.name)")
+                if titles != nil {
+                    NavigationLink(value: list) { Text("See all").tapArea(8, 12) }
+                        .font(.subheadline.bold()).foregroundStyle(theme.accentText)
+                        .accessibilityLabel("See all, \(list.name)")
+                }
             }
             .padding(.horizontal)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
-                    if let titles {
+            if let titles {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(titles.prefix(30)) { PosterCard(title: $0, kind: model.kind).frame(width: 112) }
-                    } else {
-                        ForEach(0..<6, id: \.self) { _ in RoundedRectangle(cornerRadius: 8).fill(.quaternary).frame(width: 112, height: 168) }
-                            .accessibilityHidden(true)
                     }
+                    .padding(.horizontal)
                 }
-                .padding(.horizontal)
+            } else {
+                loading
             }
         }
+    }
+
+    /// As tall as the row it stands in for, so nothing below moves when that arrives.
+    private var loading: some View {
+        ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(0..<6, id: \.self) { index in
+                    PosterCard(title: Title(id: .custom("loading \(index)")), kind: model.kind).hidden()
+                        .overlay(alignment: .top) { RoundedRectangle(cornerRadius: 8).fill(.quaternary).aspectRatio(2 / 3, contentMode: .fit) }
+                        .frame(width: 112)
+                }
+            }
+            .padding(.horizontal)
+        }
+        .scrollDisabled(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading")
     }
 }
 
@@ -86,6 +103,9 @@ private struct BrowseGrid: View {
     let list: BrowseList
     let model: BrowseModel
     @Environment(LibraryStore.self) private var store
+    @State private var isLoading = false
+    /// Asking for more got nothing.
+    @State private var isStuck = false
 
     var body: some View {
         let theme = Theme.of(model.kind)
@@ -97,8 +117,18 @@ private struct BrowseGrid: View {
             }
             .padding()
             if model.shelves[list.id]?.nextPage != nil {
-                // Asks again for every title added, until there are no more.
-                LazyVStack { ProgressView().padding().task(id: titles.count) { await model.loadMore(list, ranked: ranked) } }
+                if isStuck {
+                    VStack(spacing: 10) {
+                        Text("Couldn’t load more. Check your connection and try again.").font(.subheadline).foregroundStyle(theme.muted).multilineTextAlignment(.center)
+                        Button("Try again") { isStuck = false }.buttonStyle(.bordered)
+                    }
+                    .padding()
+                } else {
+                    // Asks again for every title added, until there are no more.
+                    LazyVStack {
+                        ProgressView().padding().task(id: titles.count) { loadMore(ranked) }
+                    }
+                }
             }
         }
         .background { theme.background.ignoresSafeArea(.all) }
@@ -106,6 +136,24 @@ private struct BrowseGrid: View {
         .navigationTitle(list.name)
         .navigationBarTitleDisplayMode(.inline)
         .noticeBar()
+    }
+
+    /// Goes on when the spinner scrolls away, so coming back to it isn't taken for a failure.
+    private func loadMore(_ ranked: Set<TitleID>) {
+        guard !isLoading else { return }
+        isLoading = true
+        Task {
+            let shown = model.titles(in: list, without: ranked)?.count
+            var page = model.shelves[list.id]?.nextPage
+            while let asked = page {
+                await model.loadMore(list, ranked: ranked)
+                page = model.shelves[list.id]?.nextPage
+                isStuck = page == asked
+                // Pages of nothing but ranked titles add none to show, so on to the next.
+                if isStuck || model.titles(in: list, without: ranked)?.count != shown { break }
+            }
+            isLoading = false
+        }
     }
 }
 
@@ -142,7 +190,7 @@ private struct PosterCard: View {
                 Button { ranker.start(title, in: kind) } label: {
                     Text("Rank").font(.caption.bold()).foregroundStyle(theme.accentText).fixedSize()
                         .padding(.horizontal, 10).padding(.vertical, 4).background(theme.accent.opacity(0.14), in: .capsule)
-                        .padding(.vertical, 6).contentShape(.rect)
+                        .padding(.vertical, 6).tapArea(4, 4)
                 }
                 .accessibilityHidden(true) // the poster's own action does this
             }
@@ -157,7 +205,7 @@ private struct PosterCard: View {
                     .font(.footnote.bold()).foregroundStyle(isOnWatchlist ? .yellow : .white)
                     .frame(width: 28, height: 28).background(.black.opacity(0.55), in: .circle)
                     .padding(6)
-                    .contentShape(.rect)
+                    .tapArea(2, 2)
             }
             .buttonStyle(.plain)
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)

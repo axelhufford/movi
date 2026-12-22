@@ -34,15 +34,44 @@ func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
     }
 }
 
+@Test func placesInAChangedListMatch() throws {
+    struct Entry: Decodable { let id: TitleID, genre: String }
+    struct Case: Decodable { let newMovie: Entry, list: [Entry], choices: [Bool], current: [TitleID], position: Int }
+    let cases = try fixture("position", as: [Case].self)
+    #expect(cases.count > 100)
+    func title(_ entry: Entry) -> Title { Title(id: entry.id, genre: entry.genre) }
+    for c in cases {
+        var session = RankingSession(newTitle: title(c.newMovie), list: c.list.map(title))
+        for choice in c.choices { session.choose(preferNew: choice) }
+        #expect(session.position(in: c.current.map { Title(id: $0) }) == c.position)
+    }
+}
+
 @Test func compatibilityMatches() throws {
     struct Result: Decodable { let score: Int?, shared: Int }
     struct Case: Decodable { let myMovies, myTv, theirMovies, theirTv: [TitleID]; let movies: Result?, overall: Int? }
     let cases = try fixture("compatibility", as: [Case].self)
     #expect(cases.count > 100)
     for c in cases {
-        #expect(listCompatibility(c.myMovies, c.theirMovies) == c.movies.map { ListCompatibility(score: $0.score, shared: $0.shared) })
+        #expect(listCompatibility(ListPlaces(c.myMovies), ListPlaces(c.theirMovies)) == c.movies.map { ListCompatibility(score: $0.score, shared: $0.shared) })
         #expect(compatibility(myMovies: c.myMovies, myTV: c.myTv, theirMovies: c.theirMovies, theirTV: c.theirTv) == c.overall)
     }
+}
+
+/// Plain English text takes a shorter way to its words, and must get the same ones.
+@Test func wordsOfPlainTextAreTheSameTheLongWay() {
+    var random = SystemRandomNumberGenerator()
+    for _ in 0..<3000 {
+        let text = String(decoding: (0..<Int.random(in: 0...14, using: &random)).map { _ in UInt8.random(in: 0..<128, using: &random) }, as: UTF8.self)
+        #expect(searchWords(text) + ["e"] == searchWords(text + " é"), "\(text.debugDescription)")
+    }
+}
+
+@Test func titlesOpenWithWhateverIsMissing() throws {
+    let list = try JSONDecoder().decode([Title].self, from: Data(#"""
+    [{"id":1,"title":"A","year":1999,"genre":"Drama","poster":"/a.jpg","rating":7.5}, {"id":2}, {"id":3,"poster":null,"rating":null}, {"id":"custom_4","poster":4,"rating":"9"}]
+    """#.utf8))
+    #expect(list == [Title(id: 1, title: "A", year: "1999", genre: "Drama", poster: "/a.jpg", rating: 7.5), Title(id: 2), Title(id: 3), Title(id: "custom_4")])
 }
 
 @Test func mergesMatch() throws {
@@ -111,6 +140,20 @@ func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
         #expect(searchKey(c.text) == c.key, "\(c.text)")
         for (query, yes) in c.matches { #expect(matchesSearch(query, displayName: c.text, username: c.clean) == yes, "\(query) in \(c.text)") }
     }
+}
+
+@Test func titleSearchMatches() throws {
+    struct Case: Decodable { let title: String?, key: String?, query: String?, limit: Int?, found: [Int]?, shelf: [String]? }
+    let cases = try fixture("search", as: [Case].self)
+    let shelf = try #require(cases.compactMap(\.shelf).first), keys = shelf.map(titleKey)
+    var searches = 0
+    for c in cases {
+        if let title = c.title { #expect(String(decoding: titleKey(title), as: UTF8.self) == c.key, "\(title)") }
+        guard let query = c.query else { continue }
+        #expect(searchTitles(query, keys: keys, limit: c.limit!).map { $0 + 1 } == c.found, "\(query)")
+        searches += 1
+    }
+    #expect(searches > 80 && shelf.count > 30)
 }
 
 @Test func suggestionsMatch() throws {

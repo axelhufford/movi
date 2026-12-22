@@ -367,6 +367,364 @@ test("a deleted account's lists go from this device, and only those", async () =
   assert.deepEqual(ids(w.docs.cat.movies), [5]);
 });
 
+// The same browser open twice: one storage, two pages.
+function twoTabs(w, uid) {
+  const a = w.device(uid), b = w.device(uid);
+  b.store = a.store;
+  a.boot(); b.boot();
+  return [a, b];
+}
+
+test("signing out in one tab empties the others, and keeps what only they had", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2, 3].map(T), watchlist: [T(8)] };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  a.setOnline(false); b.setOnline(false);
+  a.add(4);
+  b.add(5);
+  b.remove(2);
+  await w.run(5000);
+  a.sync.signOut();
+  assert.equal(a.sync.putAway(), true);
+  b.sync.signOut();
+  assert.deepEqual(a.ui, emptyLibrary());
+  assert.deepEqual(b.ui, emptyLibrary());
+  // The next account sees none of it, and Ann finds the edits of both tabs.
+  b.setOnline(true);
+  b.sync.signIn("bob");
+  await w.run(20000);
+  assert.deepEqual(w.docs.bob, undefined);
+  b.sync.putAway();
+  b.sync.signIn("ann");
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.ann.movies).sort(), [1, 3, 4, 5]);
+  assert.deepEqual(ids(w.docs.ann.watchlist), [8]);
+});
+
+test("another tab going straight to a new account doesn't overwrite what was put away", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T) };
+  w.docs.bob = { movies: [7].map(T) };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  a.setOnline(false);
+  a.add(4);
+  a.sync.putAway();
+  a.sync.signIn("bob");
+  b.sync.signIn("bob");
+  await w.run(20000);
+  assert.deepEqual(ids(b.ui.movies), [7]);
+  b.sync.signIn("ann");
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.ann.movies), [4, 1, 2]);
+  assert.deepEqual(ids(w.docs.bob.movies), [7]);
+});
+
+test("being signed out for another reason leaves the lists in every tab", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T) };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  a.sync.signOut(); b.sync.signOut();
+  assert.deepEqual(ids(a.ui.movies), [1, 2]);
+  assert.deepEqual(ids(b.ui.movies), [1, 2]);
+});
+
+test("deleting an account clears it from every tab here, and none can put it back", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T) };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  a.sync.forget("ann");
+  b.sync.signOut();
+  assert.deepEqual(b.ui, emptyLibrary());
+  assert.equal(JSON.parse(b.store["movi-sync-ann"]), null);
+});
+
+test("signing out while another tab is behind doesn't bring back what was removed", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2, 3, 4].map(T) };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  b.setOnline(false); // asleep: it hears nothing more
+  a.remove(2);
+  a.add(5);
+  await w.run(5000);
+  assert.deepEqual(ids(w.docs.ann.movies), [5, 1, 3, 4]);
+  a.sync.putAway();
+  b.sync.signOut();
+  a.sync.signIn("ann");
+  await w.run(20000);
+  assert.deepEqual(ids(a.ui.movies), [5, 1, 3, 4]);
+  assert.deepEqual(ids(w.docs.ann.movies), [5, 1, 3, 4]);
+});
+
+test("a tab that is still saving doesn't put a signed-out account back", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2, 3].map(T) };
+  w.docs.bob = { movies: [7].map(T) };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  a.remove(2);
+  a.sync.putAway();
+  // The other tab gets the account's news before it hears of the sign-out.
+  await w.run(5000);
+  b.add(5);
+  b.remove(3);
+  assert.equal(JSON.parse(b.store["movi-sync"]).owner, null);
+  b.sync.signOut();
+  assert.deepEqual(b.ui, emptyLibrary());
+  a.sync.signIn("bob");
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.bob.movies), [7]);
+  a.sync.putAway();
+  a.sync.signIn("ann");
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.ann.movies).sort(), [1, 5]);
+});
+
+test("a tab that saved over another's sign-out lets go when it hears of it", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2, 3].map(T) };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  b.remove(3);
+  const note = b.store["movi-sync"]; // lands late, as browsers pass on what is stored with a delay
+  a.sync.putAway();
+  b.store["movi-sync"] = note;
+  b.sync.signOut();
+  assert.deepEqual(b.ui, emptyLibrary());
+  assert.equal(JSON.parse(b.store["movi-sync"]).owner, null);
+  a.sync.signIn("ann");
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.ann.movies), [1, 2]);
+});
+
+test("an account whose session ended by itself keeps its lists, though it once signed out here", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2, 3].map(T) };
+  const [a] = twoTabs(w, "ann");
+  await w.run(5000);
+  a.sync.putAway();
+  a.sync.signIn("ann");
+  await w.run(5000);
+  a.sync.signOut(); // the session ended
+  a.remove(2);
+  a.sync.signOut(); // as on every return to the tab
+  assert.deepEqual(ids(a.ui.movies), [1, 3]);
+  assert.equal(JSON.parse(a.store["movi-sync"]).owner, "ann");
+});
+
+test("signing out works in a tab that slept while another signed out and in again", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2, 3].map(T) };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  a.sync.putAway();
+  a.sync.signIn("ann");
+  await w.run(5000);
+  // In use again, so nothing says that what is stored was put back by mistake.
+  assert.equal(JSON.parse(b.store["movi-sync-ann"]).out, undefined);
+  b.sync.putAway();
+  assert.deepEqual(b.ui, emptyLibrary());
+  assert.equal(JSON.parse(b.store["movi-sync-ann"]).out, true);
+  a.sync.signOut();
+  a.sync.signIn("ann");
+  assert.equal(JSON.parse(a.store["movi-sync-ann"]).out, undefined);
+});
+
+test("a tab that missed a sign-in puts that account's lists away before another signs in", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2, 3].map(T) };
+  w.docs.bob = { movies: [7].map(T) };
+  const [a, b] = twoTabs(w, null);
+  a.sync.signIn("ann");
+  await w.run(5000);
+  a.sync.signOut(); // the session ended, and the other tab never heard of any of it
+  assert.equal(b.sync._state().saved.owner, null);
+  b.sync.removed("movies", [9]); // taking a title off there doesn't make the lists nobody's
+  assert.equal(JSON.parse(b.store["movi-sync"]).owner, "ann");
+  b.sync.adopt({ ...a.ui, isPrivate: false }); // what the page does on seeing whose lists are stored
+  b.sync.signIn("bob");
+  a.sync.signOut();
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.bob.movies), [7]);
+  assert.deepEqual(ids(w.docs.ann.movies), [1, 2, 3]);
+  assert.deepEqual(ids(JSON.parse(b.store["movi-sync-ann"]).local.movies), [1, 2, 3]);
+  assert.deepEqual(a.ui.movies, []);
+});
+
+test("signing out where storage is full says it couldn't, and the next account gets nothing", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T) };
+  w.docs.bob = { movies: [7].map(T) };
+  const d = w.device(null);
+  d.store = new Proxy({ "movi-sync": JSON.stringify({ owner: null, base: null, removed: {} }) }, { set(o, k, v) { if (String(k).startsWith("movi-sync")) throw new Error("full"); o[k] = v; return true; } });
+  d.boot();
+  d.sync.signIn("ann");
+  await w.run(5000);
+  assert.equal(d.sync.putAway(), false);
+  assert.equal(d.sync._state().saved.owner, "ann");
+  d.sync.signIn("bob");
+  await w.run(20000);
+  assert.deepEqual(ids(w.docs.bob.movies), [7]);
+});
+
+test("titles an account took in are remembered after it leaves, for tabs that slept", async () => {
+  const w = makeWorld();
+  w.docs.bob = { movies: [7].map(T) };
+  const [a] = twoTabs(w, null);
+  a.add(1); a.add(2);
+  const brought = () => JSON.parse(a.store["movi-sync"]).brought.movies.map(String).sort();
+  a.sync.signIn("ann");
+  await w.run(5000);
+  a.sync.putAway();
+  assert.deepEqual(brought(), ["1", "2"]);
+  a.sync.signIn("bob");
+  await w.run(5000);
+  assert.deepEqual(brought(), ["1", "2"]);
+  a.sync.signOut(); // bob's session ended
+  a.sync.signIn("ann");
+  assert.deepEqual(brought(), ["1", "2"]);
+});
+
+test("a tab holding a deleted account's lists doesn't write over whoever came after", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1].map(T) };
+  w.docs.bob = { movies: [7].map(T) };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  b.sync.signOut();
+  a.sync.forget("ann");
+  a.sync.signIn("bob");
+  await w.run(5000);
+  b.sync.signOut();
+  b.sync.removed("movies", [1]);
+  assert.equal(JSON.parse(b.store["movi-sync"]).owner, "bob");
+});
+
+test("a note that couldn't be saved once doesn't stop a tab from letting go later", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T), rev: 1 };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  const kept = b.store;
+  b.store = new Proxy(kept, { set(o, k, v) { if (k === "movi-sync") throw new Error("full"); o[k] = v; return true; } });
+  b.sync.removed("movies", [2]);
+  b.store = kept;
+  a.sync.disown("ann");
+  b.sync.signOut();
+  assert.equal(b.sync._state().saved.owner, null);
+});
+
+test("an account's own titles saved over its sign-out are named, so the page can clear them", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T) };
+  const [a] = twoTabs(w, "ann");
+  await w.run(5000);
+  const store = a.store, before = store["movi-sync"];
+  a.sync.putAway();
+  store["movi-sync"] = before; // a page still open from an older version saves a moment later
+  let away;
+  const late = createSync({ backend: {}, storage: { get: k => store[k] ?? null, set: (k, v) => { store[k] = v; } }, library: { ...emptyLibrary(), movies: [1, 2].map(T) }, onLibrary: (next, seen, replace, stands, gone) => { away = gone; } });
+  late.signOut();
+  assert.deepEqual(ids(away.movies), [1, 2]);
+  assert.equal(JSON.parse(store["movi-sync"]).owner, null);
+});
+
+test("the note of a sign-in names every title known here, those taken off too", async () => {
+  const w = makeWorld();
+  const [a] = twoTabs(w, null);
+  a.add(1); a.add(2); a.add(3);
+  a.remove(2);
+  a.sync.signIn("ann");
+  await w.run(5000);
+  assert.deepEqual(JSON.parse(a.store["movi-sync"]).brought.movies.map(String).sort(), ["1", "2", "3"]);
+});
+
+test("a second tab lets go of a deleted account's lists too", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T), rev: 3 };
+  w.docs.bob = { movies: [7].map(T), rev: 1 };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  a.sync.disown("ann");
+  b.sync.signOut();
+  b.sync.signIn("bob");
+  await w.run(20000);
+  assert.deepEqual(ids(b.ui.movies).sort(), [1, 2, 7]);
+  assert.deepEqual(ids(w.docs.bob.movies).sort(), [1, 2, 7]);
+});
+
+test("lists of an account deleted elsewhere belong to nobody and join the next one", async () => {
+  const w = makeWorld();
+  w.docs.ann = { movies: [1, 2].map(T), rev: 3 };
+  w.docs.bob = { movies: [7, 1].map(T), rev: 1, removed: { movies: ["2"] } };
+  const [a, b] = twoTabs(w, "ann");
+  await w.run(5000);
+  a.remove(1);
+  a.add(3);
+  a.sync.signOut();
+  assert.equal(a.sync.disown("bob"), false);
+  assert.equal(a.sync.disown("ann"), true);
+  assert.deepEqual(ids(a.ui.movies), [3, 2]);
+  b.sync.signOut();
+  assert.deepEqual(ids(b.ui.movies), [1, 2], "another tab keeps them too");
+  // Still there after a restart, and nothing was taken off Bob's own list.
+  a.uid = null;
+  a.store.lists = JSON.stringify({ ...emptyLibrary(), movies: [3, 2].map(T) });
+  a.boot();
+  assert.deepEqual(ids(a.ui.movies), [3, 2]);
+  a.sync.signIn("bob");
+  await w.run(20000);
+  assert.deepEqual(ids(a.ui.movies).sort(), [1, 2, 3, 7]);
+  assert.deepEqual(ids(w.docs.bob.movies).sort(), [1, 2, 3, 7]);
+  assert.equal(a.store["movi-sync-ann"] ? JSON.parse(a.store["movi-sync-ann"]) : null, null);
+});
+
+test("starting offline says it is waiting, then catches up", async () => {
+  const w = makeWorld();
+  w.docs.u = { movies: [1].map(T) };
+  const a = w.device("u");
+  a.online = false;
+  a.boot();
+  a.add(2);
+  await w.run(8000);
+  assert.equal(a.status.at(-1), "loading");
+  await w.run(5000);
+  assert.equal(a.status.at(-1), "waiting");
+  a.setOnline(true);
+  await w.run(20000);
+  assert.equal(a.status.at(-1), "synced");
+  assert.deepEqual(ids(w.docs.u.movies), [2, 1]);
+  // Nothing is said once the lists are here, or after signing out.
+  const b = w.device("u");
+  b.boot();
+  await w.run(60000);
+  assert.ok(!b.status.includes("waiting"));
+  const c = w.device("u");
+  c.online = false;
+  c.boot();
+  c.close();
+  await w.run(60000);
+  assert.ok(!c.status.includes("waiting"));
+});
+
+test("clearing a very long list sticks on another device", async () => {
+  const w = makeWorld();
+  w.docs.u = { movies: Array.from({ length: 3000 }, (_, i) => T(i + 1)) };
+  const a = w.device("u"), b = w.device("u");
+  a.boot(); b.boot();
+  await w.run(5000);
+  a.sync.removed("movies", ids(a.ui.movies));
+  a.edit("movies", []);
+  await w.run(60000);
+  assert.deepEqual(b.ui.movies, []);
+  assert.deepEqual(w.docs.u.movies, []);
+  assert.equal(w.docs.u.removed.movies.length, 3000);
+});
+
 test("lists that belong to nobody are never forgotten", async () => {
   const w = makeWorld(), d = w.device(null);
   d.boot();
@@ -443,6 +801,31 @@ test("restoring a backup isn't announced, and brings back removed titles", async
   assert.deepEqual(ids(w.docs.u.movies), [1, 7, 2]);
   assert.deepEqual(w.docs.u.removed.movies, []);
   assert.equal(a.saves.length, 0);
+  // A restore that changed nothing doesn't silence the next ranking.
+  a.sync.quietly();
+  a.sync.update({ ...a.ui });
+  a.add(9);
+  await w.run(20000);
+  assert.deepEqual(a.announced, ["9"]);
+});
+
+test("an import undone before it's saved isn't news", async () => {
+  for (const refusals of [0, 3]) {
+    const w = makeWorld(), before = Array.from({ length: 12 }, (_, i) => T(i + 1)), more = Array.from({ length: 20 }, (_, i) => T(i + 101));
+    w.docs.u = { movies: before };
+    const a = w.device("u");
+    a.boot();
+    await w.run(5000);
+    a.refuse = refusals;
+    a.edit("movies", [...more, ...before]);
+    if (refusals) await w.run(2500); // the first save has failed by now
+    a.sync.removed("movies", more.map(m => m.id));
+    a.sync.quietly();
+    a.edit("movies", before);
+    await w.run(120000);
+    assert.deepEqual(ids(w.docs.u.movies), before.map(m => m.id));
+    assert.equal(a.saves.filter(s => s.edits.added.movies.length || s.edits.top10.movies).length, 0, `${refusals} refusals`);
+  }
 });
 
 test("losing a race once is retried without a warning; being offline does warn", async () => {

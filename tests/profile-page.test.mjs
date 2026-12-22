@@ -21,7 +21,11 @@ test("a profile link has its own preview and still runs the app", async () => {
   assert.equal(res.headers.get("X-Robots-Tag"), "noindex");
   assert.equal(res.headers.get("ETag"), null);
   assert.match(html, /<meta property="og:title" content="@axel on Movirank" \/>/);
+  assert.match(html, /<title>@axel · Movirank<\/title>/);
   assert.match(html, /href="https:\/\/movirank\.com\/u\/axel"/);
+  // The app finds the home page's tab title, to put back on leaving the profile.
+  const home = HOME.match(/<title>(.*?)<\/title>/)[1];
+  assert.ok(html.includes(`<script>document.title = ${JSON.stringify(home)};</script>\n  <script src="/app.js`));
   assert.match(html, /<script src="\/app\.js\?v=\w+">/);
 });
 

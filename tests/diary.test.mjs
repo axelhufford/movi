@@ -9,7 +9,7 @@ test("the diary still matches the fixtures the app replays", () => {
   for (const c of cases) {
     if ("valid" in c) { assert.equal(validDay(c.day, c.today), c.valid, c.day); continue; }
     assert.deepEqual(diaryMonths(c.entries).map(m => ({ month: m.month, ids: m.entries.map(e => e._id) })), c.months);
-    assert.equal(seenBefore(c.entries, c.asked, c.askedTV, c.ranked), c.seen);
+    assert.equal(seenBefore(c.entries, c.asked, c.askedTV), c.seen);
     assert.deepEqual(watchesOf(c.entries, c.asked, c.askedTV).map(e => e._id), c.watches);
   }
 });

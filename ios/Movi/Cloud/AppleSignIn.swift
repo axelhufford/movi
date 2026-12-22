@@ -86,7 +86,7 @@ struct AppleButton: View {
 
         func makeCoordinator() -> Tap { Tap() }
         func makeUIView(context: Context) -> ASAuthorizationAppleIDButton {
-            let button = ASAuthorizationAppleIDButton(type: .continue, style: style)
+            let button = ASAuthorizationAppleIDButton(type: .signIn, style: style)
             button.cornerRadius = 10
             button.addTarget(context.coordinator, action: #selector(Tap.tapped), for: .touchUpInside)
             return button

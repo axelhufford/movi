@@ -16,6 +16,8 @@ final class GenreBook {
 
     /// TMDB allows far more, but a long list shouldn't crowd out posters.
     static let atOnce = 6
+    /// How many answers to show together: each time some are shown, the whole list is drawn again.
+    static let together = 40
 
     init(file: URL = URL.applicationSupportDirectory.appending(path: "genres.json"),
          lookUp: @escaping LookUp = { try await TMDB().genres($0, isTV: $1) }) {
@@ -30,6 +32,12 @@ final class GenreBook {
     /// Looks up the titles not known yet, a few at a time. A failed one is tried
     /// again next time; until then its stored genre stands in.
     func fill(_ titles: [Title], kind: MediaKind) async {
+        // Another screen's lookup may hold some of these. When that screen goes, the rest
+        // of its titles are left for this one.
+        while !Task.isCancelled, titles.contains(where: { known[Self.key($0.id, kind)] == nil && asking.contains(Self.key($0.id, kind)) }) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard !Task.isCancelled else { return }
         let missing = titles.compactMap { title -> Int? in
             guard case .tmdb(let number) = title.id else { return nil }
             let key = Self.key(title.id, kind)
@@ -40,7 +48,7 @@ final class GenreBook {
         asking.formUnion(keys)
         defer { asking.subtract(keys) }
         let isTV = kind == .tv, lookUp = lookUp
-        var queue = missing[...], found = 0
+        var queue = missing[...], found = 0, new: [String: [String]] = [:]
         await withTaskGroup(of: (Int, [String]?).self) { group in
             for _ in 0..<Self.atOnce {
                 guard let id = queue.popFirst() else { break }
@@ -48,10 +56,16 @@ final class GenreBook {
             }
             for await (id, names) in group {
                 if let names {
-                    known[Self.key(.tmdb(id), kind)] = names
+                    new[Self.key(.tmdb(id), kind)] = names
                     found += 1
                 }
-                if !Task.isCancelled, let next = queue.popFirst() { group.addTask { (next, try? await lookUp(next, isTV)) } }
+                if !Task.isCancelled, let next = queue.popFirst() {
+                    group.addTask { (next, try? await lookUp(next, isTV)) }
+                    if new.count < Self.together { continue }
+                }
+                // The last few don't wait for each other.
+                if !new.isEmpty { known.merge(new) { $1 } }
+                new = [:]
             }
         }
         if found > 0 { save() }

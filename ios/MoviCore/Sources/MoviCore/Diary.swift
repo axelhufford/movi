@@ -25,14 +25,24 @@ public struct DiaryEntry: Identifiable, Hashable, Sendable {
     }
 }
 
+extension Calendar {
+    /// What stored days and TMDB's years count in, whichever calendar the phone shows:
+    /// a Buddhist one would write 2569 for 2026.
+    public static var stored: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar
+    }
+}
+
 /// A day as stored, in this calendar's time zone.
-public func dayOf(_ date: Date, calendar: Calendar = .current) -> String {
+public func dayOf(_ date: Date, calendar: Calendar = .stored) -> String {
     let parts = calendar.dateComponents([.year, .month, .day], from: date)
     return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
 }
 
 /// The date at noon on a stored day, for showing it and picking it again.
-public func dateOf(_ day: String, calendar: Calendar = .current) -> Date? {
+public func dateOf(_ day: String, calendar: Calendar = .stored) -> Date? {
     let parts = day.split(separator: "-").compactMap { Int($0) }
     guard parts.count == 3 else { return nil }
     return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
@@ -69,10 +79,10 @@ public func diaryMonths(_ entries: [DiaryEntry]) -> [(month: String, entries: [D
     return months
 }
 
-/// Whether logging a watch of this title should start out marked as a rewatch: it's
-/// already in the diary, or was ranked before this day.
-public func seenBefore(_ entries: [DiaryEntry], title: TitleID, isTV: Bool, wasRanked: Bool) -> Bool {
-    wasRanked || entries.contains { $0.title.id == title && $0.isTV == isTV }
+/// Whether logging a watch of this title should start out marked as a rewatch: only when
+/// it's already in the diary. Being ranked says nothing, since lists don't keep when.
+public func seenBefore(_ entries: [DiaryEntry], title: TitleID, isTV: Bool) -> Bool {
+    entries.contains { $0.title.id == title && $0.isTV == isTV }
 }
 
 /// The watches of one title, newest first.

@@ -33,6 +33,7 @@ const notifier = createNotifier({
   likeCount: async id => (await db.collection(`activity/${id}/likes`).count().get()).data().count,
   followers: async uid => (await db.collection("follows").where("followee", "==", uid).where("status", "==", "active").get()).docs
     .map(d => d.get("follower")),
+  blocked: async uid => (await db.collection("blocks").where("blocker", "==", uid).get()).docs.map(d => d.get("blocked")),
   send: async (push, tokens) => {
     const sent = await getMessaging().sendEachForMulticast(message(push, tokens));
     return sent.responses.map(r => ({ ok: r.success, gone: !r.success && GONE.has(r.error && r.error.code) }));

@@ -10,6 +10,7 @@ test("what a like was on, as its author reads it", () => {
   assert.equal(likedWhat({ type: "milestone", count: 12, isTV: true }), "your 12th TV show");
   assert.equal(likedWhat({ type: "top10", isTV: true }), "your top 10 TV shows");
   assert.equal(likedWhat(null), "your post");
+  assert.equal(likedWhat({ type: "ranked", movie: { id: "custom_1", title: "Sh1t show" }, rank: 2 }), "your #2 ranking of Hidden title");
 });
 
 test("people I blocked don't show as liking anything", () => {

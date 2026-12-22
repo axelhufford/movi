@@ -92,7 +92,7 @@ public func reviewProblem(_ text: String) -> String? {
     let count = reviewLength(text)
     if count == 0 { return "Write something first." }
     if count > reviewLimit { return "Keep it to \(reviewLimit) characters. This is \(count)." }
-    if hasSlur(text) { return "Reviews can't include slurs." }
+    if hasSlur(text) { return "Reviews can’t include slurs." }
     return nil
 }
 

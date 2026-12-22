@@ -69,6 +69,7 @@ final class Account {
             Task { @MainActor in
                 await self?.store.flush()
                 self?.reconnected()
+                await self?.push.refresh()
             }
         }
         monitor.start(queue: .main)
@@ -160,7 +161,7 @@ final class Account {
             await findCard()
             guard (try? await backend.post(news, by: uid, isPrivate: saved.library.isPrivate)) != nil else { return }
             // Your own news shows at once.
-            if social.posts != nil { await social.loadFeed(force: true) }
+            await social.loadMine()
         }
     }
 
@@ -174,8 +175,11 @@ final class Account {
 
     func signIn(email: String, password: String) async throws {
         notice = nil
-        try await Auth.auth().signIn(withEmail: email, password: password)
+        try await Auth.auth().signIn(withEmail: Self.trimmed(email), password: password)
     }
+
+    /// Keyboards add a space after an address they suggest.
+    private static func trimmed(_ email: String) -> String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     func signInWithGoogle() async throws {
         guard let credential = try await googleCredential() else { return }
@@ -218,7 +222,7 @@ final class Account {
                     case .google:
                         guard let found = try await self.googleCredential() else { throw AppleSignIn.Cancelled() }
                         credential = found
-                    case .email(let email, let password): credential = EmailAuthProvider.credential(withEmail: email, password: password)
+                    case .email(let email, let password): credential = EmailAuthProvider.credential(withEmail: Self.trimmed(email), password: password)
                     }
                     return try await Auth.auth().signIn(with: credential).additionalUserInfo?.isNewUser != true
                 },
@@ -242,7 +246,7 @@ final class Account {
         }
     }
 
-    private static let addLater = "You're signed in. You can add Apple under Sign-in methods."
+    private static let addLater = "You’re signed in. You can add Apple under Sign-in methods."
 
     /// Back to being signed out. The question is asked again next time.
     func leaveUndecided() {
@@ -289,37 +293,47 @@ final class Account {
         providers = user.providerData.map(\.providerID)
     }
 
+    /// What is on top, whatever is open.
+    private static var presenter: UIViewController? {
+        var top = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        return top
+    }
+
     private func googleCredential() async throws -> AuthCredential? {
         guard let clientID = FirebaseApp.app()?.options.clientID,
-              let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
-              var presenter = window.rootViewController else { return nil }
-        while let next = presenter.presentedViewController { presenter = next }
+              let presenter = Self.presenter else { return nil }
         GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)
         let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: presenter)
         guard let idToken = result.user.idToken?.tokenString else { return nil }
         return GoogleAuthProvider.credential(withIDToken: idToken, accessToken: result.user.accessToken.tokenString)
     }
 
-    /// Never says whether an account exists.
     /// The copies kept of this account's lists, newest first.
     func backups() async throws -> [Backup] {
         guard let uid, let backend else { return [] }
         return try await backend.backups(uid)
     }
 
+    /// Never says whether an account exists.
     func sendPasswordReset(to email: String) async throws {
         do {
-            try await Auth.auth().sendPasswordReset(withEmail: email)
+            try await Auth.auth().sendPasswordReset(withEmail: Self.trimmed(email))
         } catch let error as NSError where error.domain == AuthErrorDomain && error.code == AuthErrorCode.userNotFound.rawValue {}
     }
 
     /// Gives unsaved changes a moment. What doesn't make it waits on this phone, put
-    /// away with the lists, for this account's next sign-in.
+    /// away with the lists, for this account's next sign-in. Takes about 3 seconds at
+    /// most, without a connection too.
     func signOut() async {
+        let leaving = Task { await push.signingOut() }
         Task { await store.flush() }
         for _ in 0..<30 where store.isPending { try? await Task.sleep(for: .milliseconds(100)) }
-        await push.signingOut()
-        guard (try? Auth.auth().signOut()) != nil else { return }
+        await leaving.value
+        guard (try? Auth.auth().signOut()) != nil else {
+            if let uid { push.signedIn(uid) }
+            return
+        }
         GIDSignIn.sharedInstance.signOut()
         store.putAway()
     }
@@ -339,14 +353,14 @@ final class Account {
         appleCode = nil
         let outcome = try await deletion(of: uid, here: true) { [weak self] in try await self?.reauthenticate(password) }.run()
         appleCode = nil
-        after(outcome, here: true)
+        after(outcome, uid, here: true)
     }
 
     /// A deletion that lost its connection is finished on the next sign-in. Nothing is
     /// touched for an ordinary account, or when there's no telling.
     private func finishDeletion(_ uid: String) async {
         guard let outcome = try? await deletion(of: uid, here: false, reauthenticate: {}).finishIfStarted() else { return }
-        after(outcome, here: false)
+        after(outcome, uid, here: false)
     }
 
     /// A phone that can't save may hold an account deleted on another device. It is
@@ -354,19 +368,33 @@ final class Account {
     func stopIfDeleted() async {
         guard let uid, !isDeleting, (try? await FirestoreEraser(uid: uid).isErased()) == true, self.uid == uid, !isDeleting else { return }
         store.signOut()
-        after(.unfinished, here: false)
+        after(.unfinished, uid, here: false)
     }
 
-    private func after(_ outcome: AccountDeletion.Outcome, here: Bool) {
+    private func after(_ outcome: AccountDeletion.Outcome, _ uid: String, here: Bool) {
         GIDSignIn.sharedInstance.signOut()
+        if undecided == uid { undecided = nil }
         switch outcome {
         case .deleted:
             notice = here ? "Your account has been deleted." : "This account has been deleted. Any rankings still on this phone are yours to keep or clear."
         case .unfinished:
             try? Auth.auth().signOut()
-            notice = here ? "Your account's rankings have been deleted. Sign in once more to finish."
+            notice = here ? "Your account’s rankings have been deleted. Sign in once more to finish."
                 : "This account has been deleted. The rankings on this phone are still here. If you were deleting it, sign in once more to finish."
         }
+        guard !here else { return }
+        store.release(uid)
+        social.forget(uid)
+        tellSignedOut()
+    }
+
+    /// Says why at once, over whatever is open, for someone who didn't ask to be signed out.
+    /// The Account screen goes on saying it.
+    private func tellSignedOut() {
+        guard let notice, let presenter = Self.presenter else { return }
+        let alert = UIAlertController(title: "You’ve been signed out", message: notice, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        presenter.present(alert, animated: true)
     }
 
     private func deletion(of uid: String, here: Bool, reauthenticate: @escaping () async throws -> Void) -> AccountDeletion {

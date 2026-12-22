@@ -8,7 +8,7 @@ import Testing
     struct Month: Decodable { let month: String, ids: [String] }
     struct Case: Decodable {
         let day, today: String?, valid: Bool?
-        let entries: [Stored]?, months: [Month]?, asked: TitleID?, askedTV, ranked, seen: Bool?, watches: [String]?
+        let entries: [Stored]?, months: [Month]?, asked: TitleID?, askedTV, seen: Bool?, watches: [String]?
     }
     var days = 0, diaries = 0
     for c in try fixture("diary", as: [Case].self) {
@@ -23,7 +23,7 @@ import Testing
         let months = diaryMonths(entries)
         #expect(months.map(\.month) == c.months!.map(\.month))
         #expect(months.map { $0.entries.map(\.id) } == c.months!.map(\.ids))
-        #expect(seenBefore(entries, title: c.asked!, isTV: c.askedTV!, wasRanked: c.ranked!) == c.seen)
+        #expect(seenBefore(entries, title: c.asked!, isTV: c.askedTV!) == c.seen)
         #expect(watchesOf(entries, title: c.asked!, isTV: c.askedTV!).map(\.id) == c.watches)
         diaries += 1
     }
@@ -38,4 +38,14 @@ import Testing
     #expect(dayOf(late, calendar: calendar) == "2026-12-05")
     #expect(dateOf("2026-12-05", calendar: calendar).map { dayOf($0, calendar: calendar) } == "2026-12-05")
     #expect(dateOf("nope", calendar: calendar) == nil)
+}
+
+/// Whatever calendar the phone is set to, days are kept as the website keeps them.
+@Test func daysAreGregorian() throws {
+    #expect(Calendar.stored.identifier == .gregorian)
+    #expect(Calendar.stored.timeZone == .current)
+    let noon = try #require(dateOf("2026-12-05"))
+    #expect(dayOf(noon) == "2026-12-05")
+    #expect(Calendar(identifier: .buddhist).component(.year, from: noon) == 2569)
+    #expect(validDay(dayOf(.now), today: dayOf(.now)))
 }

@@ -25,13 +25,17 @@ final class UpdateCheck {
         defaults.set(version, forKey: "dismissedUpdate")
     }
 
-    /// Asks Apple at most every few hours. Any failure just means nothing to say.
+    /// Asks Apple at most every few hours, once it has answered. Any failure just means nothing to say.
     func check() async {
         if let lastCheck, Date.now.timeIntervalSince(lastCheck) < 6 * 3600 { return }
         lastCheck = .now
         let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let system = UIDevice.current.systemVersion
-        guard let data = await lookup() else { return }
+        guard let data = await lookup() else {
+            // Tried again the next time the app is opened.
+            lastCheck = nil
+            return
+        }
         update = AppUpdate(lookup: data, current: current, system: system)
     }
 
@@ -64,15 +68,17 @@ struct UpdateBanner: View {
             HStack(spacing: 10) {
                 Image(systemName: "arrow.down.app.fill").font(.title3).foregroundStyle(theme.accent)
                     .accessibilityHidden(true)
-                Text("Movirank \(update.version) is out, with new features.")
+                Text("Movirank \(update.version) is out.")
                     .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
-                Button("Update") { openURL(update.url) }
-                    .font(.subheadline.bold()).buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                Button { openURL(update.url) } label: { Text("Update").foregroundStyle(.white) }
+                    .prominent(theme).font(.subheadline.bold()).buttonBorderShape(.capsule)
                     .accessibilityLabel("Update Movirank on the App Store")
-                Button("Not now", systemImage: "xmark") { withAnimation { updates.dismiss() } }
-                    .labelStyle(.iconOnly).font(.subheadline.bold()).foregroundStyle(theme.muted)
+                Button { withAnimation { updates.dismiss() } } label: {
+                    Label("Not now", systemImage: "xmark").labelStyle(.iconOnly).font(.subheadline.bold()).foregroundStyle(theme.muted)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                }
             }
-            .padding(.leading, 12).padding(.trailing, 10).padding(.vertical, 8)
+            .padding(.leading, 12).padding(.vertical, 4)
             .background(theme.surface, in: .rect(cornerRadius: 14))
             .transition(.move(edge: .top).combined(with: .opacity))
         }

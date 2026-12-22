@@ -36,7 +36,7 @@ struct UsernameView: View {
                 } header: {
                     Text("Username")
                 } footer: {
-                    Text(username == typed || username.isEmpty ? status : "@\(username): \(status)").foregroundStyle(check == .available && usernameProblem(username) == nil ? .green : .secondary)
+                    Text(username == typed || username.isEmpty ? status : "@\(username): \(status)").foregroundStyle(check == .available && usernameProblem(username) == nil ? Theme.good : Color.secondary)
                 }
                 Section {
                     TextField("Name", text: $name).textContentType(.name)
@@ -55,10 +55,10 @@ struct UsernameView: View {
                     } header: {
                         Text("Who can see your rankings?")
                     } footer: {
-                        Text("Your name and photo are always visible. You can change this later.")
+                        Text("Your name, username, photo and how many titles you’ve ranked are always visible. You can change this later.")
                     }
                 }
-                if let problem { Section { Text(problem).foregroundStyle(.red) } }
+                if let problem { Section { Text(problem).foregroundStyle(Theme.problem) } }
             }
             .disabled(isBusy)
             .navigationTitle(current == nil ? "Pick a username" : "Edit profile")
@@ -70,6 +70,7 @@ struct UsernameView: View {
                 }
             }
         }
+        .announces(problem)
         .interactiveDismissDisabled(isBusy)
         .task { await begin() }
         .task(id: username) { await verify() }
@@ -82,7 +83,7 @@ struct UsernameView: View {
         case .none, .checking: "Checking…"
         case .available: "Available"
         case .taken: "That username is taken."
-        case .failed: "Couldn't check. Try again in a moment."
+        case .failed: "Couldn’t check. Try again in a moment."
         }
     }
 
@@ -126,7 +127,7 @@ struct UsernameView: View {
                 problem = "Someone just took that username. Try another."
                 check = .taken
             } catch {
-                problem = "Couldn't save. Check your connection and try again."
+                problem = "Couldn’t save. Check your connection and try again."
             }
             isBusy = false
         }

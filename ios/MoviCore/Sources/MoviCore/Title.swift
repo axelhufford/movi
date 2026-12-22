@@ -64,7 +64,8 @@ public struct Title: Hashable, Sendable, Codable, Identifiable {
         else if let number = try? c.decode(Int.self, forKey: .year) { year = String(number) }
         else { year = "" }
         genre = (try? c.decode(String.self, forKey: .genre)) ?? ""
-        poster = try? c.decode(String.self, forKey: .poster)
-        rating = try? c.decode(Double.self, forKey: .rating)
+        // Often missing, and expecting them would make each one an error to catch.
+        poster = try? c.decodeIfPresent(String.self, forKey: .poster)
+        rating = try? c.decodeIfPresent(Double.self, forKey: .rating)
     }
 }

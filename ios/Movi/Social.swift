@@ -27,6 +27,7 @@ final class Social {
     private(set) var feedFailed = false
     /// Lists of the people followed, for comparing with yours. Nil until loaded.
     private(set) var rankings: [String: Rankings]?
+    private(set) var followingFailed = false
     /// Who liked each post, by post id, loaded as posts come into view.
     private(set) var likes: [String: [Like]] = [:]
     /// Likes on this account's posts, newest first. Nil until loaded.
@@ -37,6 +38,8 @@ final class Social {
     private(set) var activityShownSince = Date.distantFuture
     /// This account's diary, newest first. Nil until loaded.
     private(set) var diary: [DiaryEntry]?
+    /// It couldn't be loaded, which isn't the same as an empty one.
+    private(set) var diaryFailed = false
 
     /// Each person once, in the first list they fit.
     struct Suggestions: Equatable {
@@ -80,6 +83,13 @@ final class Social {
     @ObservationIgnored private var rankingsFor: Set<String>?
     @ObservationIgnored private var likesAsked: Set<String> = []
     @ObservationIgnored private var isLoadingActivity = false
+    /// How often this account's own posts were loaded by themselves.
+    @ObservationIgnored private var ownLoads = 0
+    /// The order of the lists when the ranks on this account's reviews were last right.
+    @ObservationIgnored private var ranksKept: [[TitleID]]?
+    /// How often its reviews were changed here.
+    @ObservationIgnored private var reviewChanges = 0
+    @ObservationIgnored private var matched: (movies: [Title], tvShows: [Title], theirs: [String: Rankings], scores: [String: Int])?
 
     private static let feedLength = 60, mostCompared = 50
 
@@ -145,6 +155,8 @@ final class Social {
         hasConnections = false
         feedFor = nil
         rankingsFor = nil
+        ranksKept = nil
+        matched = nil
         uid = nil
         connections = Connections()
         seenFollowersAt = .distantFuture
@@ -155,7 +167,9 @@ final class Social {
         people = [:]
         posts = nil
         diary = nil
+        diaryFailed = false
         feedFailed = false
+        followingFailed = false
         rankings = nil
         suggestions = nil
         likes = [:]
@@ -168,12 +182,10 @@ final class Social {
         state = .signedOut
     }
 
-    /// After this account has been deleted.
+    /// After this account has been deleted: nothing kept for it stays on this phone.
     func forget(_ uid: String) {
         if self.uid == uid { signOut() }
-        defaults.removeObject(forKey: seenKey(uid))
-        defaults.removeObject(forKey: hiddenKey(uid))
-        defaults.removeObject(forKey: activityKey(uid))
+        for key in [seenKey(uid), dismissedKey(uid), hiddenKey(uid), activityKey(uid)] { defaults.removeObject(forKey: key) }
     }
 
     /// Starts over after a failure, or to see whether a username has been picked.
@@ -191,12 +203,13 @@ final class Social {
         let uids = following.union([uid])
         if !force, let feedFor, feedFor.uids == uids, feedFor.at.timeIntervalSinceNow > -30, !feedFailed { return }
         // Asked for before a follow or sign-out: what comes back is out of date.
-        let mine = generation
+        let mine = generation, loads = ownLoads
         do {
-            remember(try await backend.people(Array(uids).sorted()), for: mine)
-            let found = try await Self.posts(FeedPlan(uids.sorted(), people: people), from: backend)
+            let found = try await feedPosts(uids.sorted(), from: backend, mine)
             guard mine == generation, following.union([uid]) == uids else { return }
-            posts = newest(found, limit: Self.feedLength)
+            // Something posted here in the meantime may be too new for these answers.
+            let own = loads == ownLoads ? [] : (posts ?? []).filter { $0.uid == uid }
+            posts = newest(own + found, limit: Self.feedLength)
             feedFailed = false
             feedFor = (uids, .now)
         } catch {
@@ -204,24 +217,43 @@ final class Social {
         }
     }
 
-    /// One person may just have gone private or blocked this account; the rest still
-    /// show. Only everything failing is a failure.
-    private static func posts(_ plan: FeedPlan, from backend: any SocialBackend) async throws -> [Post] {
-        let questions = plan.open.map { (uids: $0, publicOnly: true) } + plan.closed.map { (uids: [$0], publicOnly: false) }
-        let asked = questions.map { question in
-            Task { try await backend.posts(by: question.uids, publicOnly: question.publicOnly, limit: feedLength) }
+    /// Everyone's cards and public posts, then what each private person has posted since the
+    /// last of those that show. One person may just have gone private or blocked this
+    /// account; the rest still show. Without the cards, or with everything else failing,
+    /// it's a failure.
+    private func feedPosts(_ uids: [String], from backend: any SocialBackend, _ mine: Int) async throws -> [Post] {
+        func ask(_ uids: [String], publicOnly: Bool, since: Date? = nil) -> Task<[Post], any Error> {
+            Task { try await backend.posts(by: uids, publicOnly: publicOnly, limit: Self.feedLength, since: since) }
         }
         var found: [Post] = [], problem: (any Error)?, worked = false
-        for answer in asked {
-            switch await answer.result {
-            case .success(let posts):
-                found += posts
-                worked = true
-            case .failure(let error): problem = error
+        func take(_ asked: [Task<[Post], any Error>]) async {
+            for answer in asked {
+                switch await answer.result {
+                case .success(let posts):
+                    found += posts
+                    worked = true
+                case .failure(let error): problem = error
+                }
             }
         }
+        let open = FeedPlan.open(uids).map { ask($0, publicOnly: true) }
+        remember(try await backend.people(uids), for: mine)
+        await take(open)
+        let since = FeedPlan.since(found, limit: Self.feedLength)
+        await take(FeedPlan.closed(uids, people: people).map { ask([$0], publicOnly: false, since: since) })
         if let problem, !worked { throw problem }
         return found
+    }
+
+    /// Shows what this account has just posted, once the feed is there, without asking for
+    /// everyone else's again.
+    func loadMine() async {
+        guard state == .ready, let uid, let backend, posts != nil else { return }
+        let mine = generation
+        guard let found = try? await backend.posts(by: [uid], publicOnly: false, limit: 5, since: nil), mine == generation, let shown = posts else { return }
+        // The new copies first: the rank on a review may have moved.
+        posts = newest(found + shown, limit: Self.feedLength)
+        ownLoads += 1
     }
 
     // MARK: Likes
@@ -263,7 +295,7 @@ final class Social {
         } catch {
             guard mine == generation else { return nil }
             likes[post.id] = before
-            return liked ? "Couldn't take the like back. Try again." : "Couldn't like that. Check your connection and try again."
+            return liked ? "Couldn’t take the like back. Check your connection and try again." : "Couldn’t like that. Check your connection and try again."
         }
     }
 
@@ -331,10 +363,13 @@ final class Social {
             }
             guard mine == generation, following == uids else { return }
             rankings = found
+            followingFailed = false
             // Asks again next time for any that failed.
             if !isWhole { rankingsFor = nil }
         } catch {
-            if mine == generation { rankingsFor = nil }
+            guard mine == generation else { return }
+            rankingsFor = nil
+            followingFailed = true
         }
     }
 
@@ -361,6 +396,30 @@ final class Social {
                       theirMovies: theirs.movies.map(\.id), theirTV: theirs.tvShows.map(\.id))
     }
 
+    /// `match` for everyone followed. Kept until a list changes, as the Following page asks
+    /// each time it's drawn.
+    func matches(_ library: Library) -> [String: Int] {
+        let theirs = rankings ?? [:]
+        if let matched, matched.movies == library.movies, matched.tvShows == library.tvShows, matched.theirs == theirs { return matched.scores }
+        let movies = ListPlaces(library.movies.map(\.id)), tv = ListPlaces(library.tvShows.map(\.id))
+        let scores = theirs.compactMapValues { lists in
+            compatibility(myMovies: movies, myTV: tv, theirMovies: ListPlaces(lists.movies.map(\.id)), theirTV: ListPlaces(lists.tvShows.map(\.id)))
+        }
+        matched = (library.movies, library.tvShows, theirs, scores)
+        return scores
+    }
+
+    /// What decides what a page about someone shows, as far as is known here: the sign-in,
+    /// whether they follow each other, and on this account's own pages, everyone it does.
+    struct Standing: Equatable {
+        let visit: Int, isFollowing, followsMe: Bool, mine: Connections?
+    }
+
+    func standing(with person: String) -> Standing {
+        Standing(visit: generation, isFollowing: following.contains(person), followsMe: connections.followers[person] != nil,
+                 mine: person == uid ? connections : nil)
+    }
+
     // MARK: Following
 
     /// Each says what happened, to show for a moment.
@@ -382,7 +441,7 @@ final class Social {
         }
     }
 
-    private static let failed = "That didn't work. Check your connection and try again."
+    private static let failed = "That didn’t work. Check your connection and try again."
     private static func followed(_ person: Person, pending: Bool) -> String {
         pending ? "Asked to follow \(person.displayName)" : "Following \(person.displayName)"
     }
@@ -437,10 +496,20 @@ final class Social {
         return try await backend.follows(of: uid, side)
     }
 
-    func load(_ uids: some Collection<String>) async {
+    /// How many that is, up to the 200 a list shows.
+    func followCount(of uid: String, _ side: FollowSide) async throws -> Int? {
+        guard let backend else { return nil }
+        do { return try await backend.followCount(of: uid, side) } catch { return try await backend.follows(of: uid, side)?.count }
+    }
+
+    /// Cards not seen yet. False if they couldn't be had.
+    @discardableResult
+    func load(_ uids: some Collection<String>) async -> Bool {
         let missing = uids.filter { people[$0] == nil }.sorted(), mine = generation
-        guard !missing.isEmpty, let backend, let found = try? await backend.people(missing) else { return }
+        guard !missing.isEmpty else { return true }
+        guard let backend, let found = try? await backend.people(missing) else { return false }
         remember(found, for: mine)
+        return true
     }
 
     /// People who follow you, friends of friends, people who follow the same people
@@ -452,16 +521,17 @@ final class Social {
         // Who each of the first 15 people I follow follows, and who follows them.
         let friendsAsked = following.sorted().prefix(15).map { friend in (friend, Task { try await backend.follows(of: friend, .following) ?? [] }) }
         let followersAsked = following.sorted().prefix(15).map { friend in (friend, Task { try await backend.follows(of: friend, .followers) ?? [] }) }
+        let top = CardFields(library).top
+        // Too few to go on.
+        async let sharingAsked = top.count < 3 ? [] : (try? await backend.sharing(top, limit: 60)) ?? []
+        async let newestAsked = (try? await backend.newest(limit: 60)) ?? []
         var pairs: [(follower: String, followee: String)] = [], theirs: [(follower: String, followee: String)] = []
         for (friend, answer) in friendsAsked { pairs += (try? await answer.value)?.map { (friend, $0) } ?? [] }
         for (friend, answer) in followersAsked { theirs += (try? await answer.value)?.map { ($0, friend) } ?? [] }
         let friends = Array(friendsOfFriends(pairs, me: uid, following: known, hidden: hidden).prefix(24))
         let alike = Array(similarFollows(theirs, me: uid, following: known, hidden: hidden).prefix(24))
         await load(Set(back + (friends + alike).flatMap { [$0.uid] + $0.via }))
-        let top = CardFields(library).top
-        // Too few to go on.
-        let sharing = top.count < 3 ? [] : (try? await backend.sharing(top, limit: 60)) ?? []
-        let newest = (try? await backend.newest(limit: 60)) ?? []
+        let (sharing, newest) = await (sharingAsked, newestAsked)
         guard mine == generation else { return }
         remember(sharing)
         remember(newest)
@@ -519,10 +589,16 @@ final class Social {
         await attempt { me, backend in try await backend.unblock(me, person.uid) } ?? "Unblocked \(person.displayName)"
     }
 
+    /// The most a report's details can hold, in UTF-16 units as on the website.
+    static let reportLimit = 500
+
     /// Nil when it was sent. `post` is the review reported, when it's one.
     func report(_ person: Person, _ reason: ReportReason, details: String, post: String? = nil) async -> String? {
-        let details = String(details.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500))
-        return await attempt { me, backend in try await backend.report(me, person.uid, reason, details: details, post: post) }
+        var details = details.trimmingCharacters(in: .whitespacesAndNewlines)
+        while details.utf16.count > Self.reportLimit { details.removeLast() }
+        let sent = details
+        let failed = await attempt { me, backend in try await backend.report(me, person.uid, reason, details: sent, post: post) }
+        return failed == nil ? nil : "Couldn’t send the report. Check your connection and try again."
     }
 
     // MARK: Reviews
@@ -538,6 +614,12 @@ final class Social {
         return titleReviews(found, me: uid, following: following, blocked: connections.blocked)
     }
 
+    /// This account's own review of a title, or nil if it hasn't written one.
+    func myReview(of title: TitleID, isTV: Bool) async throws -> Post? {
+        guard let uid, let backend else { return nil }
+        return try await backend.myReview(uid, of: title, isTV: isTV)
+    }
+
     /// Writes a new review or rewords this account's. Nil when saved.
     func saveReview(_ title: Title, isTV: Bool, text: String, spoilers: Bool, rank: Int?, isNew: Bool, isPrivate: Bool) async -> String? {
         let me = self.me, review = Review(text: cleanReview(text), spoilers: spoilers, rank: rank)
@@ -546,7 +628,10 @@ final class Social {
             try await backend.saveReview(uid, title, isTV: isTV, review, isNew: isNew, isPrivate: isPrivate,
                                          name: me?.displayName ?? "Someone", photo: me?.photo?.absoluteString)
         }
-        if failed != nil { return "Couldn't save the review. Check your connection and try again." }
+        // Its rank is looked at again with the next change, in case the lists moved meanwhile.
+        reviewChanges += 1
+        ranksKept = nil
+        if failed != nil { return "Couldn’t save the review. Check your connection and try again." }
         // The feed shows it on its next look.
         feedFor = nil
         return nil
@@ -555,47 +640,71 @@ final class Social {
     /// Moves the rank on this account's reviews to where their titles stand in its lists
     /// now. Quietly tries again on the next change if it can't.
     func keepReviewRanks(movies: [Title], tv: [Title]) async {
-        guard state == .ready, let uid, let backend, let mine = try? await backend.myReviews(uid) else { return }
-        let changes = reviewRankChanges(mine, movies: movies, tv: tv)
-        guard !changes.isEmpty, (try? await backend.moveRanks(changes)) != nil else { return }
-        // Reviews already loaded show the new ranks on their next look.
-        feedFor = nil
+        // Nothing has moved since the last look, as after a change to a watchlist.
+        let order = [movies.map(\.id), tv.map(\.id)]
+        guard state == .ready, let uid, let backend, order != ranksKept else { return }
+        let mine = generation, before = reviewChanges
+        guard let reviews = try? await backend.myReviews(uid) else { return }
+        let changes = reviewRankChanges(reviews, movies: movies, tv: tv)
+        if !changes.isEmpty {
+            guard (try? await backend.moveRanks(changes)) != nil, mine == generation else { return }
+            // Reviews already loaded show the new ranks on their next look.
+            feedFor = nil
+        }
+        // Not if a review was changed meanwhile, which this look may have missed.
+        if mine == generation, before == reviewChanges { ranksKept = order }
+        if !changes.isEmpty { reviewChanges += 1 }
     }
 
     // MARK: Diary
 
+    /// Whether this account can keep a diary, which takes no username, as on the website.
+    var keepsDiary: Bool { state == .ready || state == .needsUsername }
+
+    private static let diaryProblem = "Couldn’t update your diary. Check your connection and try again."
+
     /// Loads this account's diary again.
     func loadDiary() async {
-        guard state == .ready, let uid, let backend else { return }
+        guard keepsDiary, let uid, let backend else { return }
         let mine = generation
-        guard let found = try? await backend.diary(of: uid, limit: 1000), mine == generation else { return }
-        diary = sortDiary(found)
+        do {
+            let found = try await backend.diary(of: uid, limit: 1000)
+            guard mine == generation else { return }
+            diary = sortDiary(found)
+            diaryFailed = false
+        } catch {
+            if mine == generation { diaryFailed = true }
+        }
     }
 
-    /// Someone's diary, newest first. Throws when this account may not see it.
+    /// Someone's diary, newest first, as they or others may see it. Throws when this
+    /// account may not.
     func diary(of uid: String) async throws -> [DiaryEntry] {
         if uid == self.uid {
             if diary == nil { await loadDiary() }
             if let diary { return diary }
         }
         guard let backend else { return [] }
-        return sortDiary(try await backend.diary(of: uid, limit: 500))
+        let found = try await backend.diary(of: uid, limit: 500)
+        guard uid != self.uid else { return sortDiary(found) }
+        return sortDiary(found.map { DiaryEntry(id: $0.id, title: shownToOthers($0.title), isTV: $0.isTV, day: $0.day, rewatch: $0.rewatch, at: $0.at) })
     }
 
-    /// Nil when it's in the diary. Shows at once; offline, it's sent on reconnecting.
+    /// Nil when it's in the diary. Shows at once; taken back if it couldn't be sent.
     func logWatch(_ title: Title, isTV: Bool, day: String, rewatch: Bool) async -> String? {
-        guard state == .ready, let uid, let backend else { return "Sign in to keep a diary." }
+        guard keepsDiary, let uid, let backend else { return "Sign in to keep a diary." }
         guard validDay(day, today: dayOf(.now)) else { return "Pick a day up to today." }
         if diary == nil { await loadDiary() }
         let mine = generation
         let entry = DiaryEntry(id: backend.newWatchID(uid), title: Title(id: title.id, title: title.title, year: title.year, poster: title.poster),
                                isTV: isTV, day: day, rewatch: rewatch, at: .now)
-        diary = sortDiary((diary ?? []) + [entry])
+        // One that couldn't be loaded stays that way, rather than seem to hold only this.
+        diary = diary.map { sortDiary($0 + [entry]) }
         do {
             try await backend.logWatch(uid, entry)
         } catch {
             if mine == generation { diary?.removeAll { $0.id == entry.id } }
-            return "Couldn't add it to your diary. Try again."
+            return Self.diaryProblem
         }
         return nil
     }
@@ -604,7 +713,7 @@ final class Social {
     func changeWatch(_ entry: DiaryEntry, day: String, rewatch: Bool) async -> String? {
         guard let uid, let backend else { return Self.failed }
         guard validDay(day, today: dayOf(.now)) else { return "Pick a day up to today." }
-        let mine = generation, before = diary
+        let mine = generation
         var changed = entry
         changed.day = day
         changed.rewatch = rewatch
@@ -612,8 +721,8 @@ final class Social {
         do {
             try await backend.changeWatch(uid, entry.id, day: day, rewatch: rewatch)
         } catch {
-            if mine == generation { diary = before }
-            return "Couldn't change it. Try again."
+            if mine == generation { diary = diary.map { sortDiary($0.map { $0.id == entry.id ? entry : $0 }) } }
+            return Self.diaryProblem
         }
         return nil
     }
@@ -621,20 +730,20 @@ final class Social {
     /// Nil when it's gone.
     func deleteWatch(_ entry: DiaryEntry) async -> String? {
         guard let uid, let backend else { return Self.failed }
-        let mine = generation, before = diary
+        let mine = generation
         diary?.removeAll { $0.id == entry.id }
         do {
             try await backend.deleteWatch(uid, entry.id)
         } catch {
-            if mine == generation { diary = before }
-            return "Couldn't take it out of your diary. Try again."
+            if mine == generation { diary = diary.map { sortDiary($0.filter { $0.id != entry.id } + [entry]) } }
+            return Self.diaryProblem
         }
         return nil
     }
 
     /// Nil when deleted.
     func deleteReview(_ post: Post) async -> String? {
-        if await attempt({ _, backend in try await backend.deleteReview(post.id) }) != nil { return "Couldn't delete the review. Try again." }
+        if await attempt({ _, backend in try await backend.deleteReview(post.id) }) != nil { return "Couldn’t delete the review. Check your connection and try again." }
         posts?.removeAll { $0.id == post.id }
         likes[post.id] = nil
         return nil

@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { getScore } from "../src/core/score.mjs";
-import { createSession, recordChoice } from "../src/core/ranking.mjs";
+import { createSession, positionIn, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
 import { computeStats } from "../src/core/stats.mjs";
+import { countGenres } from "../src/core/genres.mjs";
 import { mergeImported, parseLetterboxdRatings, ratingsFileName } from "../src/core/letterboxd.mjs";
 
 const fixture = name => JSON.parse(readFileSync(new URL(`../shared/fixtures/${name}.json`, import.meta.url)));
@@ -28,10 +29,42 @@ test("ranking sessions match the fixtures", () => {
   }
 });
 
+test("places in a list that has changed match the fixtures", () => {
+  for (const c of fixture("position")) {
+    const s = c.choices.reduce(recordChoice, createSession(c.newMovie, c.list));
+    assert.equal(positionIn(s, asList(c.current)), c.position);
+  }
+});
+
+// Written by hand, so a wrong rule can't bless itself.
+test("a title lands where its matchups said, though the list has changed", () => {
+  const session = createSession({ id: 9 }, asList([1, 2, 3, 4]));
+  assert.equal(positionIn(session, asList([1, 2, 3, 4])), null, "not finished");
+  const done = [false, true].reduce(recordChoice, session); // below 3, above 4
+  assert.equal(done.insertIndex, 3);
+  const place = list => positionIn(done, asList(list));
+  assert.equal(place([1, 2, 3, 4]), 3);
+  assert.equal(place([7, 8, 1, 2, 3, 4]), 5, "two arrived at the top");
+  assert.equal(place([1, 2, 4]), 2, "the one above has gone, so under the next above");
+  assert.equal(place([5, 4]), 1, "nothing above is left, so just over what was below");
+  assert.equal(place([9, 1, 2, 3, 4]), 3, "its own copy doesn't count");
+  assert.equal(place(["1", "2", "3", "4"]), 3, "ids are the same as text");
+  assert.equal(place([]), 0);
+});
+
 test("compatibility matches the fixtures", () => {
   for (const c of fixture("compatibility")) {
     assert.deepEqual(computeListCompatibility(asList(c.myMovies), asList(c.theirMovies)), c.movies);
     assert.equal(computeCompatibility(asList(c.myMovies), asList(c.myTv), asList(c.theirMovies), asList(c.theirTv)), c.overall);
+  }
+});
+
+test("a list compared again gives the same answer", () => {
+  const lists = fixture("compatibility").slice(0, 12).flatMap(c => [c.myMovies, c.theirMovies]), kept = lists.map(asList);
+  for (let again = 0; again < 2; again++) {
+    lists.forEach((a, i) => lists.forEach((b, j) => {
+      assert.deepEqual(computeListCompatibility(kept[i], kept[j]), computeListCompatibility(asList(a), asList(b)));
+    }));
   }
 });
 
@@ -116,7 +149,18 @@ test("merging again changes nothing", () => {
 test("stats match the fixtures", () => {
   const stats = fixture("stats");
   assert.ok(stats.length >= 100);
-  for (const c of stats) assert.deepEqual(computeStats(c.list, c.options), c.stats);
+  for (const c of stats) assert.deepEqual(computeStats(c.list, { ...c.options, known: id => c.known[id] }), c.stats);
+});
+
+test("stats count every genre a title has, as the genre buttons do", () => {
+  const list = [{ id: 1, genre: "Action" }, { id: 2, genre: "Drama" }, { id: 3, genre: "" }, { id: 4, genre: "Science Fiction" }];
+  const known = { 1: ["Action", "Comedy"], 2: ["Drama", "Comedy"], 4: ["Sci-Fi", "Action"] };
+  const s = computeStats(list, { known: id => known[id] });
+  assert.deepEqual(s.genres, [["Action", 2], ["Comedy", 2], ["Drama", 1], ["Unknown", 1], ["Sci-Fi", 1]]);
+  for (const { name, count } of countGenres(list, id => known[id])) assert.equal(new Map(s.genres).get(name), count, name);
+  assert.equal(s.total, 4);
+  // Looked up and found to have none: the one its list keeps still counts.
+  assert.deepEqual(computeStats([{ id: 1, genre: "War" }], { known: () => [] }).genres, [["War", 1]]);
 });
 
 test("stats read years and genres as the website always has", () => {
@@ -130,9 +174,19 @@ test("stats read years and genres as the website always has", () => {
   assert.equal(s.topGenre, "Drama");
   assert.equal(s.watchlist, 4);
   assert.deepEqual(s.insights.map(i => i.icon), ["🎬", "📅", "🔮"]);
-  assert.equal(s.insights[1].text, "Most of your movies are from the 2010s");
+  assert.equal(s.insights[1].text, "Your biggest decade is the 2010s");
   assert.equal(s.insights[2].text, "33% of your list is from the 21st century");
   assert.deepEqual(computeStats([]).insights, []);
+});
+
+test("stats count one title as one, and say nothing of an unknown genre", () => {
+  const said = (list, options) => computeStats(list, options).insights[0].text;
+  assert.equal(said([{ year: "", genre: "Drama" }]), "Your #1 genre is Drama with 1 movie");
+  assert.equal(said([{ year: "", genre: "Drama" }], { isTV: true }), "Your #1 genre is Drama with 1 TV show");
+  assert.equal(said([{ year: "", genre: "Drama" }, { year: "", genre: "Drama" }], { isTV: true }), "Your #1 genre is Drama with 2 TV shows");
+  assert.equal(said([{ year: "", genre: "" }]), "0% of your list is from the 21st century");
+  // Older lists hold the longer name for the same genre.
+  assert.deepEqual(computeStats([{ year: "2019", genre: "Science Fiction" }, { year: "1999", genre: "Sci-Fi" }]).genres, [["Sci-Fi", 2]]);
 });
 
 test("Letterboxd imports match the fixtures", () => {

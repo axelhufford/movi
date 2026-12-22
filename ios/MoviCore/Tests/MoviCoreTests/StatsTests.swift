@@ -15,12 +15,12 @@ import Testing
         }
     }
     struct Expected: Decodable { let total, watchlist: Int, topGenre: String, genres, decades: [Pair], insights: [Insight] }
-    struct Case: Decodable { let list: [Item], options: Options, stats: Expected }
+    struct Case: Decodable { let list: [Item], options: Options, known: [String: [String]], stats: Expected }
     let cases = try fixture("stats", as: [Case].self)
     #expect(cases.count >= 100)
     for c in cases {
         let titles = c.list.map { Title(id: .tmdb($0.id), title: "", year: $0.year, genre: $0.genre) }
-        let s = Stats(titles, isTV: c.options.isTV, watchlist: c.options.watchlist, nytSeen: c.options.nytSeen)
+        let s = Stats(titles, isTV: c.options.isTV, watchlist: c.options.watchlist, nytSeen: c.options.nytSeen) { c.known["\($0)"] }
         #expect(s.total == c.stats.total)
         #expect(s.watchlist == c.stats.watchlist)
         #expect(s.topGenre == c.stats.topGenre)

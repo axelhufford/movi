@@ -1,4 +1,5 @@
-// Step 10: diaries, reviews whose rank follows the lists, and push settings. (Before: rollout/9-moderation.rules.)
+// Step 11: posts, cards and usernames hold only what the website and the app write, and a
+// block counts for more than a follow. The admin can remove an account, for good. Not published yet. (Before: rollout/10-diary-and-push.rules.)
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -22,10 +23,10 @@ service cloud.firestore {
         && get(doc('follows', a + '_' + b)).data.status == 'active';
     }
     // Someone's lists, activity and connections: themselves, approved followers,
-    // and anyone at all if they're public (unless they blocked you).
+    // and anyone at all if they're public (but nobody they blocked).
     function canSee(uid) {
       return (signedIn() && me() == uid)
-        || (signedIn() && follows(me(), uid))
+        || (signedIn() && follows(me(), uid) && !blocked(uid, me()))
         || (isPublic(uid) && (!signedIn() || !blocked(uid, me())));
     }
     // Someone who deleted their account. Every device treats a missing profile as a
@@ -95,10 +96,11 @@ service cloud.firestore {
     }
 
     // Holds only when. Made in the same commit that takes the profile and card away,
-    // so an account can't be marked while it still has rankings. It stays.
+    // so an account can't be marked while it still has rankings. It stays. The admin makes
+    // one to remove somebody else, as that person's devices would put a bare profile back.
     match /deleted/{uid} {
-      allow get: if signedIn() && me() == uid;
-      allow create: if signedIn() && me() == uid
+      allow get: if isAdmin() || (signedIn() && me() == uid);
+      allow create: if (isAdmin() || (signedIn() && me() == uid))
         && request.resource.data.keys().hasOnly(['at'])
         && request.resource.data.at == request.time
         && !existsAfter(doc('profiles', uid))
@@ -108,6 +110,33 @@ service cloud.firestore {
     function POST_FIELDS() {
       return ['uid', 'displayName', 'photoURL', 'timestamp', 'type', 'movie', 'rank', 'count', 'isTV', 'visibility'];
     }
+    // Who a post is by, and the title it's about. The sizes are far beyond real ones: a
+    // post that is refused is lost without a word.
+    function validAuthor(d) {
+      return d.displayName is string && d.displayName.size() <= 1000
+        && (d.photoURL == null || (d.photoURL is string && d.photoURL.size() <= 4000));
+    }
+    function validTitle(m) {
+      return m is map && m.keys().hasOnly(['id', 'title', 'poster'])
+        && (m.id is int || (m.id is string && m.id.size() <= 100))
+        && m.title is string && m.title.size() <= 2000
+        && (m.poster == null || (m.poster is string && m.poster.size() <= 1000));
+    }
+    // Any post but a review. Its id is one of Firestore's own, which never have an
+    // underscore; a review's always does, so this can't take the place of one.
+    function newPost(post) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(POST_FIELDS())
+        && post.matches('^[^_]+$')
+        && d.type in ['joined', 'milestone', 'top10', 'ranked']
+        && d.timestamp == request.time
+        && validAuthor(d)
+        && (d.movie == null || validTitle(d.movie))
+        && (d.rank == null || d.rank is int)
+        && (d.count == null || d.count is int)
+        && d.get('isTV', false) is bool;
+    }
+
     // A short review is a post too, so likes, privacy and deleting an account treat it
     // like the rest. One per person per title, kept at {uid}_review_{m or t}{title id}
     // so it can be found and reworded. Only someone with a card writes one.
@@ -117,7 +146,8 @@ service cloud.firestore {
     // The apps hold reviews to 500 characters; this leaves room for however the
     // rules count them.
     function validReview(d) {
-      return d.text is string && d.text.size() > 0 && d.text.size() <= 2000
+      return validAuthor(d)
+        && d.text is string && d.text.size() > 0 && d.text.size() <= 2000
         && d.spoilers is bool
         && (d.rank == null || d.rank is int)
         && exists(doc('users', me()));
@@ -125,7 +155,7 @@ service cloud.firestore {
     function newReview(post) {
       let d = request.resource.data;
       return d.keys().hasOnly(POST_FIELDS().concat(['text', 'spoilers']))
-        && d.movie is map && d.movie.keys().hasOnly(['id', 'title', 'poster']) && d.movie.title is string
+        && validTitle(d.movie)
         && post == reviewId(d)
         && d.timestamp == request.time
         && validReview(d);
@@ -154,9 +184,7 @@ service cloud.firestore {
       allow create: if signedIn() && request.resource.data.uid == me()
         && validVisibility(request.resource.data.visibility)
         && !isDeleted(me())
-        && (request.resource.data.get('type', null) == 'review'
-          ? newReview(post)
-          : request.resource.data.keys().hasOnly(POST_FIELDS()));
+        && (request.resource.data.get('type', null) == 'review' ? newReview(post) : newPost(post));
       // Going private, or public again, changes who can see older posts. A review's
       // author can also reword it, or move its rank.
       allow update: if signedIn() && resource.data.uid == me() && (visibilityOnly() || reviewEdit() || rankOnly());
@@ -184,16 +212,31 @@ service cloud.firestore {
       }
     }
 
-    // Every like on my posts, for my Activity, and every like I gave, to clear.
+    // Every like on my posts, for my Activity, and every like I gave, to clear. The admin
+    // finds them the same way when removing an account.
     match /{path=**}/likes/{liker} {
-      allow read: if signedIn() && (resource.data.owner == me() || resource.data.liker == me());
+      allow read: if isAdmin() || (signedIn() && (resource.data.owner == me() || resource.data.liker == me()));
     }
 
     // Small public cards: what search, requests and lists of people show.
     match /users/{uid} {
       allow read: if true;
-      allow create, update: if (signedIn() && me() == uid && validCard(uid));
-      allow delete: if isAdmin() || (signedIn() && me() == uid);
+      allow create: if signedIn() && me() == uid && validCard(uid)
+        && request.resource.data.createdAt == request.time;
+      allow update: if signedIn() && me() == uid && validCard(uid) && keepsJoinDate()
+        && (request.resource.data.username == resource.data.username || letsGoOf(resource.data.username, uid));
+      // Along with its username, so an account never holds one without a card.
+      allow delete: if isAdmin()
+        || (signedIn() && me() == uid && (resource == null || letsGoOf(resource.data.username, uid)));
+    }
+    // createdAt is when someone joined. A card without one may be given one.
+    function keepsJoinDate() {
+      let was = resource.data.get('createdAt', null);
+      let now = request.resource.data.get('createdAt', null);
+      return now == was || (!(was is timestamp) && now == request.time);
+    }
+    function letsGoOf(name, uid) {
+      return !existsAfter(doc('usernames', name)) || getAfter(doc('usernames', name)).data.uid != uid;
     }
     function validCard(uid) {
       let d = request.resource.data;
@@ -212,6 +255,13 @@ service cloud.firestore {
         && (d.isPrivate == false || d.top.size() == 0);
     }
 
+    // Names nobody can have (RESERVED in src/core/people.mjs).
+    function RESERVED() {
+      return ['admin', 'administrator', 'movi', 'movirank', 'support', 'help', 'about', 'privacy', 'terms', 'settings',
+        'login', 'signin', 'signup', 'signout', 'me', 'you', 'everyone', 'official', 'staff', 'team', 'moderator', 'mod',
+        'root', 'system', 'null', 'undefined', 'anonymous', 'user', 'users', 'movie', 'movies', 'tv', 'feed', 'search', 'invite'];
+    }
+
     // One document per taken username. Claiming one means pointing your card at
     // it in the same commit; letting one go means your card has moved on.
     match /usernames/{name} {
@@ -220,6 +270,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['uid'])
         && request.resource.data.uid == me()
         && name.matches('^[a-z0-9_]{3,20}$')
+        && !(name in RESERVED())
         && getAfter(doc('users', me())).data.username == name);
       allow delete: if isAdmin() || (signedIn() && resource.data.uid == me()
         && (!existsAfter(doc('users', me())) || getAfter(doc('users', me())).data.username != name));
@@ -228,10 +279,10 @@ service cloud.firestore {
     // follower_followee. Pending until a private account approves it.
     match /follows/{id} {
       // Each line stands alone, so a query that only fixes one side still passes.
-      allow read: if signedIn() && (resource.data.followee == me()
+      allow read: if isAdmin() || (signedIn() && (resource.data.followee == me()
         || resource.data.follower == me()
         || (resource.data.status == 'active' && canSee(resource.data.followee))
-        || (resource.data.status == 'active' && canSee(resource.data.follower)));
+        || (resource.data.status == 'active' && canSee(resource.data.follower))));
       allow create: if (signedIn()
         && request.resource.data.keys().hasOnly(['follower', 'followee', 'status', 'createdAt'])
         && request.resource.data.follower == me()
@@ -245,7 +296,7 @@ service cloud.firestore {
       allow update: if signedIn() && resource.data.followee == me()
         && resource.data.status == 'pending' && request.resource.data.status == 'active'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
-      allow delete: if signedIn() && (me() == resource.data.follower || me() == resource.data.followee);
+      allow delete: if isAdmin() || (signedIn() && (me() == resource.data.follower || me() == resource.data.followee));
     }
 
     // blocker_blocked. Nobody else can see who blocked whom.

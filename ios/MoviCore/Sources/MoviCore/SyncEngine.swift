@@ -47,6 +47,8 @@ public struct SyncEdits: Equatable, Sendable {
     public var addedShows: [TitleID] = []
     public var topMoviesChanged = false
     public var topShowsChanged = false
+    /// The top 10 from before it first changed.
+    var topMoviesWas: [TitleID]?, topShowsWas: [TitleID]?
 
     public init() {}
     public var isEmpty: Bool { self == SyncEdits() }
@@ -61,15 +63,24 @@ public struct SyncEdits: Equatable, Sendable {
         }
         addedMovies = added(\.movies, addedMovies)
         addedShows = added(\.tvShows, addedShows)
-        topMoviesChanged = topMoviesChanged || topChanged(\.movies)
-        topShowsChanged = topShowsChanged || topChanged(\.tvShows)
+        if !topMoviesChanged, topChanged(\.movies) { (topMoviesChanged, topMoviesWas) = (true, before.movies.prefix(10).map(\.id)) }
+        if !topShowsChanged, topChanged(\.tvShows) { (topShowsChanged, topShowsWas) = (true, before.tvShows.prefix(10).map(\.id)) }
+    }
+
+    /// Undone before it was saved, as an import can be: no longer news.
+    mutating func dropUndone(in library: Library) {
+        let movies = Set(library.movies.map(\.id)), shows = Set(library.tvShows.map(\.id))
+        addedMovies.removeAll { !movies.contains($0) }
+        addedShows.removeAll { !shows.contains($0) }
+        if topMoviesChanged, topMoviesWas == library.movies.prefix(10).map(\.id) { (topMoviesChanged, topMoviesWas) = (false, nil) }
+        if topShowsChanged, topShowsWas == library.tvShows.prefix(10).map(\.id) { (topShowsChanged, topShowsWas) = (false, nil) }
     }
 
     mutating func join(_ later: SyncEdits) {
         addedMovies += later.addedMovies.filter { !addedMovies.contains($0) }
         addedShows += later.addedShows.filter { !addedShows.contains($0) }
-        topMoviesChanged = topMoviesChanged || later.topMoviesChanged
-        topShowsChanged = topShowsChanged || later.topShowsChanged
+        if !topMoviesChanged { (topMoviesChanged, topMoviesWas) = (later.topMoviesChanged, later.topMoviesWas) }
+        if !topShowsChanged { (topShowsChanged, topShowsWas) = (later.topShowsChanged, later.topShowsWas) }
     }
 }
 
@@ -153,14 +164,19 @@ public struct SyncEdits: Equatable, Sendable {
     }
 
     public var isPending: Bool { cancelSave != nil || isSaving }
+    /// The account's own lists haven't been seen since signing in, so what's here may not be all.
+    public var isAwaitingLists: Bool { uid != nil && !isReady }
 
     // MARK: Edits
 
     /// The lists after something the user did.
     public func update(_ next: Library) {
         let next = next.stored()
-        guard next != library else { return }
-        if !isQuiet { edits.note(from: library, to: next) }
+        guard next != library else {
+            isQuiet = false // nothing changed, so the next edit is news again
+            return
+        }
+        if isQuiet { edits.dropUndone(in: next) } else { edits.note(from: library, to: next) }
         isQuiet = false
         library = next
         onChange?()
@@ -221,7 +237,7 @@ public struct SyncEdits: Equatable, Sendable {
         // With no connection the listener just stays quiet.
         let mine = generation
         cancelPatience = clock.after(10) { [weak self] in
-            guard let self, mine == self.generation, self.status == .loading else { return }
+            guard let self, mine == self.generation, !self.isReady else { return }
             self.status = .waiting
         }
     }
@@ -264,6 +280,22 @@ public struct SyncEdits: Equatable, Sendable {
         }
         onChange?()
         return isCurrent
+    }
+
+    /// For an account that was deleted on another device: its lists stay on this phone
+    /// and belong to nobody, so the next account to sign in keeps them, like any ranked
+    /// signed out.
+    @discardableResult
+    public func disown(_ goneUID: String) -> Bool {
+        if uid == goneUID { signOut() }
+        guard state.owner == goneUID else { return false }
+        state.owner = nil
+        state.base = nil
+        state.removed = Library.Removals()
+        state.backupDay = nil
+        edits = SyncEdits()
+        onChange?()
+        return true
     }
 
     /// Saves what is waiting now, e.g. when back online or leaving the app. Back once
@@ -405,6 +437,7 @@ public struct SyncEdits: Equatable, Sendable {
             let newer = edits
             edits = sentEdits
             edits.join(newer)
+            edits.dropUndone(in: library)
             // Two devices saving at once look like a refusal to the slower one. That
             // sorts itself out on the first retry, so it isn't worth a warning.
             if failures > 0 { status = .waiting }

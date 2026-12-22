@@ -21,7 +21,7 @@ public struct BrowseList: Hashable, Identifiable, Sendable {
             : [("Horror", 27), ("Animation", 16), ("Comedy", 35), ("Romance", 10749)]
         let sources: [(String, Source)] = [
             (isTV ? "Shows You May Like" : "Movies You May Like", .forYou),
-            ("Popular", .popular), ("Critically Acclaimed", .acclaimed), ("New Releases", .newReleases(since: year - 1)),
+            ("Popular", .popular), ("Highest Rated", .acclaimed), ("New Releases", .newReleases(since: year - 1)),
         ] + genres.map { ($0.0, .genre(id: $0.1)) } + [("Classics", .classics(through: isTV ? 2005 : 1990))]
         return sources.map { BrowseList(name: $0.0, source: $0.1, isTV: isTV) }
     }
@@ -118,7 +118,10 @@ public struct TMDBEndpoint: Hashable, Sendable {
 
 /// A page of TMDB titles, with the fields a profile stores.
 public struct TMDBPage: Sendable {
+    /// All of them, as a search or an import needs.
     public let titles: [Title]
+    /// The ones to browse: those lists are walls of posters.
+    public var browsable: [Title] { titles.filter { $0.poster != nil } }
     public let totalPages: Int
 
     public init(titles: [Title], totalPages: Int) {
@@ -142,10 +145,10 @@ public struct TMDBPage: Sendable {
         let page = try JSONDecoder().decode(Page.self, from: data)
         let genres = tmdbGenres(isTV: isTV)
         titles = page.results.compactMap(\.entry).compactMap { entry in
-            guard let title = isTV ? entry.name : entry.title, !title.isEmpty, let poster = entry.poster_path else { return nil }
+            guard let title = isTV ? entry.name : entry.title, !title.isEmpty else { return nil }
             let rating = entry.vote_average.flatMap { $0 == 0 ? nil : $0 }
             return Title(id: .tmdb(entry.id), title: title, year: String(((isTV ? entry.first_air_date : entry.release_date) ?? "").prefix(4)),
-                         genre: entry.genre_ids?.first.flatMap { genres[$0] } ?? "Drama", poster: poster, rating: rating)
+                         genre: entry.genre_ids?.first.flatMap { genres[$0] } ?? "Drama", poster: entry.poster_path, rating: rating)
         }
         totalPages = page.total_pages ?? 1
     }

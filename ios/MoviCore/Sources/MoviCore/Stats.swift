@@ -22,34 +22,47 @@ public struct Stats: Equatable, Sendable {
             && a.decades.map(\.name) == b.decades.map(\.name) && a.decades.map(\.count) == b.decades.map(\.count)
     }
 
-    /// `nytSeen` is the website's alone: how many are on NYT's 100 best.
-    public init(_ ranked: [Title], isTV: Bool, watchlist: Int, nytSeen: Int = 0) {
-        let label = isTV ? "shows" : "movies"
+    /// Every genre of a title counts, as with the genre buttons above a list. `known` gives
+    /// the ones looked up for a title; without them, those its list keeps. `nytSeen` is the
+    /// website's alone: how many are on NYT's 100 best.
+    public init(_ ranked: [Title], isTV: Bool, watchlist: Int, nytSeen: Int = 0, known: (TitleID) -> [String]? = { _ in nil }) {
+        func label(_ count: Int) -> String { (isTV ? "TV show" : "movie") + (count == 1 ? "" : "s") }
         total = ranked.count
         self.watchlist = watchlist
-        genres = counted(ranked.flatMap { ($0.genre.isEmpty ? "Unknown" : $0.genre).split(separator: ",", omittingEmptySubsequences: false).map { trimmed(String($0)) } })
+        genres = counted(ranked.flatMap { countedGenres($0, known: known($0.id)) })
         decades = counted(ranked.compactMap(decade)).sorted { (leadingNumber($0.name) ?? 0) > (leadingNumber($1.name) ?? 0) }
         topGenre = genres.first?.name ?? "N/A"
 
         var insights: [Insight] = []
         if total > 0 {
-            if let top = genres.first { insights.append(.init(icon: "🎬", text: "Your #1 genre is \(top.name) with \(top.count) \(label)")) }
+            if let top = genres.first, top.name != "Unknown" {
+                insights.append(.init(icon: "🎬", text: "Your #1 genre is \(top.name) with \(top.count) \(label(top.count))"))
+            }
             if var top = decades.first {
                 for next in decades.dropFirst() where next.count > top.count { top = next }
-                insights.append(.init(icon: "📅", text: "Most of your \(label) are from the \(top.name)"))
+                insights.append(.init(icon: "📅", text: "Your biggest decade is the \(top.name)"))
             }
             if total >= 3, Set(ranked.prefix(3).compactMap(decade)).count == 3 {
-                insights.append(.init(icon: "🌟", text: "Your top 3 are all from different decades!"))
+                insights.append(.init(icon: "🌟", text: "Your top 3 are all from different decades"))
             }
             let recent = ranked.filter { (leadingNumber($0.year) ?? 0) >= 2000 }.count
             let percent = Int((Double(recent) / Double(total) * 100).rounded())
             insights.append(.init(icon: "🔮", text: "\(percent)% of your list is from the 21st century"))
-            if nytSeen > 0 { insights.append(.init(icon: "📰", text: "You've ranked \(nytSeen) of NYT's 100 best \(isTV ? "TV shows" : "movies") of the century")) }
-            if genres.count >= 5 { insights.append(.init(icon: "🎭", text: "You've explored \(genres.count) different genres")) }
+            if nytSeen > 0 { insights.append(.init(icon: "📰", text: "You’ve ranked \(nytSeen) of NYT’s 100 best \(label(100)) of the century")) }
+            if genres.count >= 5 { insights.append(.init(icon: "🎭", text: "You’ve explored \(genres.count) different genres")) }
         }
         self.insights = insights
     }
 }
+
+private func countedGenres(_ title: Title, known: [String]?) -> [String] {
+    var seen = Set<String>()
+    let names = Genres.of(title, known: known).map(genreName).filter { seen.insert($0).inserted }
+    return names.isEmpty ? ["Unknown"] : names
+}
+
+/// Lists from before the bundled titles agreed on a name can hold the longer one.
+private func genreName(_ name: String) -> String { name == "Science Fiction" ? "Sci-Fi" : name }
 
 private func counted(_ names: [String]) -> [(name: String, count: Int)] {
     var order: [String] = [], counts: [String: Int] = [:]
