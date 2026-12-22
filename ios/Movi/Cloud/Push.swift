@@ -18,9 +18,9 @@ final class Push: NSObject {
         var label: String {
             switch self {
             case .followers: "New followers and requests"
-            case .approvals: "Requests approved"
+            case .approvals: "Your follow requests approved"
             case .likes: "Likes on your posts"
-            case .reviews: "Reviews of titles you've ranked"
+            case .reviews: "Reviews of titles you’ve ranked"
             }
         }
 
@@ -32,6 +32,7 @@ final class Push: NSObject {
     private(set) var permission: UNAuthorizationStatus = .notDetermined
     /// What's been turned off; anything missing is on.
     private(set) var settings: [Kind: Bool] = [:]
+    @ObservationIgnored private var hasSettings = false
     /// Where a tapped notification goes. The app opens it, then clears it.
     var opened: URL?
 
@@ -42,6 +43,9 @@ final class Push: NSObject {
     @ObservationIgnored private let canMessage: Bool
     @ObservationIgnored private var uid: String?
     @ObservationIgnored private var token: String?
+    /// Set while whoever was signed in before may still have this phone's address.
+    private static let oldAddress = "push-old-address"
+    @ObservationIgnored private var givingUp: Task<Bool, Never>?
     @ObservationIgnored private let defaults = UserDefaults.standard
 
     /// This install of the app: one device however often its token changes.
@@ -51,8 +55,6 @@ final class Push: NSObject {
         defaults.set(id, forKey: "push-device")
         return id
     }
-
-    private var notify: DocumentReference? { uid.map { Firestore.firestore().collection("notify").document($0) } }
 
     init(isAvailable: Bool, canMessage: Bool = false) {
         self.isAvailable = isAvailable
@@ -77,23 +79,33 @@ final class Push: NSObject {
     }
 
     /// Whether notifications are allowed, which can change in Settings while the app is away.
+    /// Also gets what couldn't be had without a connection.
     func refresh() async {
         guard isAvailable else { return }
         permission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-        if isAllowed, canMessage { UIApplication.shared.registerForRemoteNotifications() }
+        if let uid, !hasSettings { await loadSettings(uid) }
+        guard canMessage, await giveUpOldAddress(), let uid, isAllowed else { return }
+        UIApplication.shared.registerForRemoteNotifications()
+        // register() is newer, but gives an id that firebase/functions can't send to.
+        if token == nil, let found = try? await Messaging.messaging().token(), self.uid == uid { received(found) }
     }
 
-    /// Returns what went wrong, if anything; the switch goes back.
+    /// Returns what went wrong, if anything; the switch goes back. A transaction, as those
+    /// fail without a connection, where a plain write would wait and be lost on quitting.
     func set(_ kind: Kind, on: Bool) async -> String? {
-        guard let notify else { return nil }
+        guard let uid else { return nil }
         let before = settings[kind]
         settings[kind] = on
         do {
-            try await notify.setData([kind.rawValue: on], merge: true)
+            try await FirestoreSocial.transact { transaction in
+                transaction.setData([kind.rawValue: on], forDocument: Firestore.firestore().collection("notify").document(uid), merge: true)
+                return true
+            }
             return nil
         } catch {
+            guard self.uid == uid else { return nil }
             settings[kind] = before
-            return "Couldn't save that. Check your connection."
+            return "Couldn’t save that. Check your connection and try again."
         }
     }
 
@@ -101,25 +113,51 @@ final class Push: NSObject {
         guard isAvailable, self.uid != uid else { return }
         self.uid = uid
         settings = [:]
+        hasSettings = false
         Task {
-            await loadSettings(uid)
-            if token == nil, isAllowed, canMessage { token = try? await Messaging.messaging().token() }
+            await refresh()
             await saveDevice()
         }
     }
 
     /// Before signing out, while this phone can still remove itself: whoever signs in
-    /// next mustn't get this account's notifications.
+    /// next mustn't get this account's notifications. Without a connection this gives up
+    /// after 3 seconds, and the old address goes before anyone else gets one here.
     func signingOut() async {
         guard let uid else { return }
-        try? await Firestore.firestore().collection("notify").document(uid).collection("devices").document(device).delete()
-        if canMessage { try? await Messaging.messaging().deleteToken() }
-        token = nil
+        let mine = Firestore.firestore().collection("notify").document(uid).collection("devices").document(device)
+        signedOut()
+        await waitAtMost(.seconds(3)) {
+            let removing = Task { try? await mine.delete() }
+            _ = await self.giveUpOldAddress()
+            await removing.value
+        }
     }
 
+    /// Notifications stop coming to this phone at once, with or without a connection.
     func signedOut() {
         uid = nil
         settings = [:]
+        hasSettings = false
+        guard canMessage else { return }
+        if token != nil { defaults.set(true, forKey: Self.oldAddress) }
+        token = nil
+        UIApplication.shared.unregisterForRemoteNotifications()
+    }
+
+    /// False if the last account's address couldn't be given up yet. Until it is, a new
+    /// one could bring their notifications here too.
+    private func giveUpOldAddress() async -> Bool {
+        if let givingUp { return await givingUp.value }
+        guard defaults.bool(forKey: Self.oldAddress) else { return true }
+        let task = Task {
+            guard (try? await Messaging.messaging().deleteToken()) != nil else { return false }
+            defaults.removeObject(forKey: Self.oldAddress)
+            return true
+        }
+        givingUp = task
+        defer { givingUp = nil }
+        return await task.value
     }
 
     private func loadSettings(_ uid: String) async {
@@ -127,6 +165,7 @@ final class Push: NSObject {
         var loaded: [Kind: Bool] = [:]
         for kind in Kind.allCases { if let on = snap.get(kind.rawValue) as? Bool { loaded[kind] = on } }
         settings = loaded
+        hasSettings = true
     }
 
     private func saveDevice() async {
@@ -136,6 +175,7 @@ final class Push: NSObject {
     }
 
     fileprivate func received(_ token: String?) {
+        guard !defaults.bool(forKey: Self.oldAddress) else { return }
         self.token = token
         Task { await saveDevice() }
     }
@@ -156,6 +196,27 @@ extension Push: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let link = (response.notification.request.content.userInfo["link"] as? String).flatMap(URL.init(string:))
         await MainActor.run { self.opened = link }
+    }
+}
+
+/// Waits for some work, but no longer than this. It goes on by itself after that.
+func waitAtMost(_ limit: Duration, for work: @escaping () async -> Void) async {
+    await withCheckedContinuation { (answer: CheckedContinuation<Void, Never>) in
+        var isOver = false
+        func finish() {
+            guard !isOver else { return }
+            isOver = true
+            answer.resume()
+        }
+        let timer = Task {
+            try? await Task.sleep(for: limit)
+            finish()
+        }
+        Task {
+            await work()
+            timer.cancel()
+            finish()
+        }
     }
 }
 

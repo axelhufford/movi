@@ -29,6 +29,18 @@ struct RatingTests {
         #expect(ranker.ratingMoments == 0)
     }
 
+    @Test func saysWhereATitleLanded() {
+        let ranker = Ranker(store: store(), defaults: defaults)
+        ranker.start(title(1))
+        #expect(ranker.notice == "T1 ranked #1 (10.0).")
+        ranker.start(title(1))
+        #expect(ranker.notice == "That’s your only ranked movie.")
+        ranker.finish(title(2), at: 1, in: .movies)
+        #expect(ranker.notice == "T2 ranked #2 (0.0).")
+        ranker.finish(title(2), at: 0, in: .movies)
+        #expect(ranker.notice == "T2 re-ranked #1 (10.0).")
+    }
+
     @Test func theCountOutlastsARestart() {
         let library = store()
         let first = Ranker(store: library, defaults: defaults)

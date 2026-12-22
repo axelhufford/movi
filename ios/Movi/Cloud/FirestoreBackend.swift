@@ -112,7 +112,9 @@ final class FirestoreBackend: SyncBackend {
     func backups(_ uid: String) async throws -> [Backup] {
         let found = try await profile(uid).collection("backups").getDocuments(source: .server)
         return found.documents.compactMap { document in
-            (try? document.data(as: Library.self)).map { Backup(label: document.documentID, library: $0) }
+            (try? document.data(as: Library.self)).map {
+                Backup(label: document.documentID, library: $0, savedAt: (document.get("savedAt") as? Timestamp)?.dateValue())
+            }
         }
         .sorted { $0.label > $1.label }
     }

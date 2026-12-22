@@ -58,7 +58,7 @@ final class Ranker {
         // Nothing is stored until the last choice, so cancelling changes nothing.
         let others = ranked.filter { $0.id != title.id }
         if others.isEmpty && !ranked.isEmpty {
-            withAnimation { notice = "That's your only ranked \(kind.noun)." }
+            withAnimation { notice = "That’s your only ranked \(kind.noun)." }
             return
         }
         let session = RankingSession(newTitle: title, list: others)
@@ -82,7 +82,7 @@ final class Ranker {
             if Self.askForRatingAfter.contains(count) { ratingMoments += 1 }
         }
         let value = score(index: index, total: store.ranked(kind).count)
-        withAnimation { notice = "\(title.title) ranked #\(index + 1) (\(value.formatted(.number.precision(.fractionLength(1)))))" }
+        withAnimation { notice = "\(title.title) \(isNew ? "ranked" : "re-ranked") #\(index + 1) (\(String(format: "%.1f", value)))." }
         shareable = ShareItem(title.id, in: store.ranked(kind), isTV: kind == .tv)
         reviewable = ReviewTarget(title: title, kind: kind)
         if isNew { loggable = ReviewTarget(title: title, kind: kind) }
@@ -102,7 +102,7 @@ final class Ranker {
         let kind = kind ?? self.kind
         if isOnWatchlist(title.id, in: kind) {
             store.remove(title.id, from: kind.watchlist)
-            withAnimation { notice = "\(title.title) removed from your watchlist" }
+            withAnimation { notice = "\(title.title) removed from your watchlist." }
         } else {
             watchLater(title, in: kind)
         }
@@ -112,6 +112,6 @@ final class Ranker {
     func watchLater(_ title: Title, in kind: MediaKind) {
         matchup = nil
         guard store.addToWatchlist(title, in: kind) else { return }
-        withAnimation { notice = "\(title.title) added to your watchlist" }
+        withAnimation { notice = "\(title.title) added to your watchlist." }
     }
 }

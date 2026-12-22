@@ -3,6 +3,23 @@ import MoviCore
 import Testing
 @testable import Movi
 
+/// One account's profile, answering at once. Saves go when a test says so.
+private final class FakeSync: SyncBackend, SyncClock {
+    var profile: CloudProfile?
+    var backups: [String] = []
+    func watch(_ uid: String, onProfile: @escaping @MainActor (CloudProfile?) -> Void, onError: @escaping @MainActor (any Error) -> Void) -> @MainActor () -> Void {
+        onProfile(profile)
+        return {}
+    }
+    func transact(_ uid: String, decide: @escaping @Sendable (CloudProfile?) -> SyncOutcome) async throws -> SyncOutcome {
+        let outcome = decide(profile)
+        if outcome.writes { profile = CloudProfile(library: outcome.merged, rev: outcome.rev) }
+        return outcome
+    }
+    func backup(_ uid: String, library: Library, label: String) async throws { backups.append(label) }
+    func after(_ seconds: Double, _ action: @escaping @MainActor () -> Void) -> @MainActor () -> Void { {} }
+}
+
 @MainActor
 struct LibraryStoreTests {
     let file = URL.temporaryDirectory.appending(path: UUID().uuidString + ".json")
@@ -49,6 +66,73 @@ struct LibraryStoreTests {
         #expect(store.ranked(.tv).map(\.id) == [4])
         #expect(store.restore(backup) == 0)
         #expect(LibraryStore(file: file).ranked(.movies).count == 4)
+    }
+
+    /// Signed in, with these ranked in the account and every announcement noted.
+    private func syncing(_ ids: [Int]) -> (store: LibraryStore, cloud: FakeSync, news: () -> [SyncEdits]) {
+        final class News { var edits: [SyncEdits] = [] }
+        let cloud = FakeSync(), news = News()
+        var library = Library()
+        library.movies = ids.map(title)
+        cloud.profile = CloudProfile(library: library, rev: 1)
+        let store = LibraryStore(file: file, backend: cloud, clock: cloud) { news.edits.append($0.edits) }
+        store.signIn("ann")
+        return (store, cloud, { news.edits })
+    }
+
+    @Test func restoringABackupIsNotNews() async {
+        let (store, cloud, news) = syncing(Array(1...12))
+        var backup = Library()
+        backup.movies = [title(20)] + (1...12).reversed().map(title)
+        #expect(store.restore(backup) == 1)
+        await store.flush()
+        #expect(cloud.profile?.library.movies.map(\.id).first == 20)
+        #expect(news().isEmpty)
+        // Restoring what's there already changes nothing, and leaves the next ranking news.
+        #expect(store.restore(backup) == 0)
+        store.place(title(30), at: 0, in: .movies)
+        await store.flush()
+        #expect(news().map(\.addedMovies) == [[30]])
+    }
+
+    @Test func undoingAnImportTakesBackOnlyThatAndQuietly() async {
+        let (store, cloud, news) = syncing(Array(1...12))
+        for id in [40, 41, 42, 43] { store.addToWatchlist(title(id), in: .movies) }
+        let added = store.importMovies([41, 43, 50, 51, 52, 2].map { ImportMatch(title: title($0), lbRating: 5) })
+        #expect(Set(added.map(\.id)) == [41, 43, 50, 51, 52])
+        #expect(store.watchlist(.movies).map(\.id) == [40, 42])
+        await store.flush()
+        #expect(cloud.profile?.library.watchlist.map(\.id) == [40, 42])
+        let told = news().count
+
+        store.addToWatchlist(title(44), in: .movies)
+        store.remove(added.map(\.id), from: .movies)
+        #expect(store.ranked(.movies).map(\.id) == (1...12).map(TitleID.tmdb))
+        #expect(store.watchlist(.movies).map(\.id) == [40, 41, 42, 43, 44])
+        await store.flush()
+        #expect(news().count == told)
+        #expect(cloud.profile?.library.movies.map(\.id) == (1...12).map(TitleID.tmdb))
+        #expect(cloud.profile?.library.watchlist.map(\.id) == [40, 41, 42, 43, 44])
+        // As a big removal, it is preceded by a copy of its own.
+        #expect(cloud.backups.contains { $0.count > 10 })
+        // Nothing more to put back.
+        store.remove([40], from: .watchlist)
+        store.remove([1], from: .movies)
+        #expect(store.watchlist(.movies).map(\.id) == [41, 42, 43, 44])
+    }
+
+    @Test func listsOfAnAccountDeletedElsewhereGoToTheNextOne() async {
+        let (store, cloud, _) = syncing([1, 2])
+        store.release("bob")
+        #expect(store.status == .synced)
+        store.release("ann")
+        #expect(store.status == .signedOut)
+        #expect(LibraryStore(file: file).ranked(.movies).map(\.id) == [1, 2])
+        cloud.profile = nil
+        store.signIn("new")
+        #expect(store.ranked(.movies).map(\.id) == [1, 2])
+        await store.flush()
+        #expect(cloud.profile?.library.movies.map(\.id) == [1, 2])
     }
 
     @Test func importingFromLetterboxdOnlyAdds() throws {
@@ -172,6 +256,48 @@ struct LibraryStoreTests {
         #expect(store.loadError != nil)
         store.place(title(1), at: 0, in: .movies)
         #expect(try Data(contentsOf: file) == damaged)
+        #expect(store.restore(Library()) == nil)
+    }
+
+    /// Copies of a saved file that couldn't be read, kept beside it.
+    private func setAside() throws -> [Data] {
+        let name = file.deletingPathExtension().lastPathComponent + "-unreadable"
+        return try FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix(name) }.map { try Data(contentsOf: $0) }
+    }
+
+    @Test func startingOverKeepsTheDamagedFile() throws {
+        let damaged = Data("not json".utf8)
+        try damaged.write(to: file)
+        let store = LibraryStore(file: file)
+        #expect(store.startOver())
+        #expect(store.loadError == nil)
+        #expect(try setAside() == [damaged])
+        store.place(title(1), at: 0, in: .movies)
+        #expect(LibraryStore(file: file).ranked(.movies).map(\.id) == [1])
+    }
+
+    @Test func signingInGetsPastADamagedFile() throws {
+        let damaged = Data("not json".utf8)
+        try damaged.write(to: file)
+        let (store, _, _) = syncing([1, 2])
+        #expect(store.loadError == nil && store.status == .synced)
+        #expect(store.ranked(.movies).map(\.id) == [1, 2])
+        #expect(try setAside() == [damaged])
+    }
+
+    @Test func backupsShowWhenTheyWereMade() throws {
+        let saved = Date(timeIntervalSince1970: 1_796_100_000)
+        #expect(Backup(label: "2026-12-01", library: Library(), savedAt: saved).date == saved)
+        var calendar = Calendar(identifier: .gregorian)
+        // Without a time of its own, the day in the label, here.
+        let day = try #require(Backup(label: "2026-12-01", library: Library()).date)
+        #expect(calendar.dateComponents([.year, .month, .day], from: day) == DateComponents(year: 2026, month: 12, day: 1))
+        // A label with a time is in UTC.
+        let before = Backup(label: "2026-12-01T03-04-05", library: Library())
+        calendar.timeZone = .gmt
+        #expect(try calendar.dateComponents([.day, .hour, .minute], from: #require(before.date)) == DateComponents(day: 1, hour: 3, minute: 4))
+        #expect(before.isBeforeRemoval)
     }
 
     @Test func movingMatchesTheSystemList() {
