@@ -253,8 +253,8 @@ struct AccountView: View {
             ForEach(account.providers, id: \.self) { provider in
                 Label(provider == "apple.com" ? "Apple" : provider == "google.com" ? "Google" : "Email and password", systemImage: "checkmark.circle.fill")
             }
-            if !account.providers.contains("apple.com") { Button("Add Apple") { run(with: "Apple") { try await account.addApple() } } }
-            if !account.providers.contains("google.com"), account.canUseGoogle { Button("Add Google") { run(with: "Google") { try await account.addGoogle() } } }
+            if !account.providers.contains("apple.com") { Button("Add Sign in with Apple") { run(with: "Apple") { try await account.addApple() } } }
+            if !account.providers.contains("google.com"), account.canUseGoogle { Button("Add Google sign-in") { run(with: "Google") { try await account.addGoogle() } } }
         } header: {
             Text("Sign-in methods")
         } footer: {
