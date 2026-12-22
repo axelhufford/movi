@@ -543,6 +543,8 @@ test("a tab that missed a sign-in puts that account's lists away before another 
   await w.run(5000);
   a.sync.signOut(); // the session ended, and the other tab never heard of any of it
   assert.equal(b.sync._state().saved.owner, null);
+  b.sync.removed("movies", [9]); // taking a title off there doesn't make the lists nobody's
+  assert.equal(JSON.parse(b.store["movi-sync"]).owner, "ann");
   b.sync.adopt({ ...a.ui, isPrivate: false }); // what the page does on seeing whose lists are stored
   b.sync.signIn("bob");
   a.sync.signOut();

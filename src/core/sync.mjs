@@ -374,7 +374,8 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
         Promise.resolve(backend.backup(uid, copy, new Date().toISOString().slice(0, 19).replace(/:/g, "-"))).catch(() => {});
       }
       saved.removed = { ...saved.removed, [name]: [...saved.removed[name], ...add] };
-      persist();
+      // Nobody's note never goes over an account's: this tab missed it signing in. See adopt.
+      if (saved.owner || !readSaved().owner) persist();
     },
     removedIds: () => saved.removed,
 

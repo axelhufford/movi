@@ -3449,6 +3449,8 @@
         if (stands) sync.quietly(); // the tab it was done in says so
         const elsewhere = stands && storedOwner(); // another account, signed in there already
         if (elsewhere) sync.adopt({ ...now, isPrivate: browserStore.get("movi-private") === "true" });
+        // Stored here too: if it is back to what was last drawn, nothing else would store it.
+        if (!elsewhere) browserStore.set("movi-private", next.isPrivate ? "true" : "false");
         setIsPrivate(elsewhere ? browserStore.get("movi-private") === "true" : next.isPrivate);
         setSession(null);
         setTvSession(null);
