@@ -16,6 +16,8 @@ final class GenreBook {
 
     /// TMDB allows far more, but a long list shouldn't crowd out posters.
     static let atOnce = 6
+    /// How many answers to show together: each time some are shown, the whole list is drawn again.
+    static let together = 40
 
     init(file: URL = URL.applicationSupportDirectory.appending(path: "genres.json"),
          lookUp: @escaping LookUp = { try await TMDB().genres($0, isTV: $1) }) {
@@ -40,7 +42,7 @@ final class GenreBook {
         asking.formUnion(keys)
         defer { asking.subtract(keys) }
         let isTV = kind == .tv, lookUp = lookUp
-        var queue = missing[...], found = 0
+        var queue = missing[...], found = 0, new: [String: [String]] = [:]
         await withTaskGroup(of: (Int, [String]?).self) { group in
             for _ in 0..<Self.atOnce {
                 guard let id = queue.popFirst() else { break }
@@ -48,10 +50,16 @@ final class GenreBook {
             }
             for await (id, names) in group {
                 if let names {
-                    known[Self.key(.tmdb(id), kind)] = names
+                    new[Self.key(.tmdb(id), kind)] = names
                     found += 1
                 }
-                if !Task.isCancelled, let next = queue.popFirst() { group.addTask { (next, try? await lookUp(next, isTV)) } }
+                if !Task.isCancelled, let next = queue.popFirst() {
+                    group.addTask { (next, try? await lookUp(next, isTV)) }
+                    if new.count < Self.together { continue }
+                }
+                // The last few don't wait for each other.
+                if !new.isEmpty { known.merge(new) { $1 } }
+                new = [:]
             }
         }
         if found > 0 { save() }
