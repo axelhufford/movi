@@ -407,6 +407,49 @@ func cloud(_ ids: [Int], rev: Int = 0) -> CloudProfile { CloudProfile(library: l
         #expect(cloudMovies(w, "cat") == [5])
     }
 
+    @Test func listsOfAnAccountDeletedElsewhereJoinTheNextOne() async {
+        let w = World()
+        w.docs["ann"] = cloud([1, 2], rev: 3)
+        w.docs["bob"] = cloud([7, 1], rev: 1)
+        w.docs["bob"]?.library.removed.movies = [2]
+        let d = Device(w, "ann")
+        d.boot()
+        await w.run(5)
+        d.remove(1)
+        d.add(3)
+        d.close()
+        #expect(!d.engine.disown("bob"))
+        #expect(d.engine.disown("ann"))
+        #expect(d.movies == [3, 2])
+        #expect(d.storedState == SyncEngine.State())
+        // Still there after a restart, and nothing was taken off Bob's own list.
+        d.uid = nil
+        d.boot()
+        #expect(d.movies == [3, 2])
+        d.engine.signIn("bob")
+        await w.run(20)
+        #expect(Set(d.movies) == [1, 2, 3, 7] && d.movies.count == 4)
+        #expect(cloudMovies(w, "bob") == d.movies)
+    }
+
+    @Test func aRestoreIsQuietAndOneThatChangesNothingDoesntSilenceTheNext() async {
+        let w = World()
+        w.docs["u"] = cloud([1, 2])
+        let a = Device(w, "u")
+        a.boot()
+        await w.run(5)
+        a.engine.quietly()
+        a.add(7)
+        await w.run(20)
+        #expect(cloudMovies(w) == [7, 1, 2])
+        #expect(a.saves.isEmpty)
+        a.engine.quietly()
+        a.engine.update(a.engine.library)
+        a.add(9)
+        await w.run(20)
+        #expect(a.saves.map(\.edits.addedMovies) == [[9]])
+    }
+
     @Test func listsThatBelongToNobodyAreNeverForgotten() async {
         let w = World(), d = Device(w, nil)
         d.boot()

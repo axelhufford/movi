@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { USERNAME, cardFields, chunks, cleanUsername, displayNameProblem, followBack, friendsOfFriends, hasBlockedWord, matchesSearch, nameKeys, searchKey, similarFollows, similarTaste, suggestUsernames, usernameProblem, newcomers } from "../src/core/people.mjs";
+import { USERNAME, cardFields, chunks, cleanUsername, displayNameProblem, followBack, friendsOfFriends, hasBlockedWord, matchesSearch, nameKeys, safePhoto, searchKey, shownToOthers, similarFollows, similarTaste, suggestUsernames, usernameProblem, newcomers } from "../src/core/people.mjs";
 
 test("usernames", () => {
   for (const ok of ["axel", "a_b", "movie_fan_99", "x".repeat(20), "scunthorpe_fan", "matsushita"]) assert.equal(usernameProblem(ok), null, ok);
@@ -101,7 +101,7 @@ test("follow back lists followers I don't follow, newest first", () => {
 test("new on Movirank: public, from the last 30 days, newest first", () => {
   const now = 100 * 86_400_000, day = n => now - n * 86_400_000;
   const cards = [{ uid: "old", joined: day(31) }, { uid: "a", joined: day(2) }, { uid: "b", joined: day(1) }, { uid: "shy", isPrivate: true, joined: day(1) },
-    { uid: "me", joined: day(0) }, { uid: "known", joined: day(0) }, { uid: "undated" }];
+    { uid: "me", joined: day(0) }, { uid: "known", joined: day(0) }, { uid: "undated" }, { uid: "to come", joined: day(-1) }];
   assert.deepEqual(newcomers(cards, "me", new Set(["known"]), new Set(), now), ["b", "a"]);
 });
 
@@ -109,6 +109,25 @@ test("similar follows needs two people in common", () => {
   const follows = [["x", "nora"], ["x", "theo"], ["y", "nora"], ["me", "nora"], ["z", "nora"], ["z", "theo"], ["z", "ann"]].map(([follower, followee]) => ({ follower, followee }));
   assert.deepEqual(similarFollows(follows, "me", new Set(["nora", "theo", "ann"])), [{ uid: "z", via: ["nora", "theo", "ann"] }, { uid: "x", via: ["nora", "theo"] }]);
   assert.deepEqual(similarFollows(follows, "me", new Set(["x"])).map(s => s.uid), ["z"]);
+});
+
+test("ties between suggestions go by id, capitals first, as in the app", () => {
+  const follows = ["b", "B", "a", "Z"].map(followee => ({ follower: "x", followee }));
+  assert.deepEqual(friendsOfFriends(follows, "me", new Set(["x"])).map(s => s.uid), ["B", "Z", "a", "b"]);
+});
+
+test("a typed-in title with a blocked word is hidden from others, and only Google's photos open", () => {
+  assert.deepEqual(shownToOthers({ id: "custom_1", title: "Sh1t show", year: "2020", genre: "Drama", poster: "/p", rating: 5 }),
+    { id: "custom_1", title: "Hidden title", year: "", genre: "", poster: null, rating: null });
+  const real = { id: 500, title: "Shit Year" };
+  assert.equal(shownToOthers(real), real, "TMDB's titles are its own");
+  assert.equal(shownToOthers(null), null);
+  assert.equal(safePhoto("https://lh3.googleusercontent.com/a/x=s96-c"), "https://lh3.googleusercontent.com/a/x=s96-c");
+  assert.equal(safePhoto("https://example.com/a.jpg"), null);
+  for (const c of JSON.parse(readFileSync(new URL("../shared/fixtures/others.json", import.meta.url)))) {
+    if ("title" in c) assert.deepEqual(shownToOthers(c.title), c.shown);
+    else assert.equal(safePhoto(c.photo) !== null, c.opens, c.photo);
+  }
 });
 
 test("suggestions match the fixtures the iPhone app is held to", () => {

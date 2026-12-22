@@ -27,6 +27,24 @@ test("everyone gets one badge and no label is given twice", () => {
   assert.equal(badges.get("new").label, "Fresh Face");
 });
 
+const shown = people => [...computeTrophies(people).flatMap(t => [t.name, t.detail, TROPHY_DESCRIPTIONS[t.name]]), ...[...computePersonalBadges(people).values()].flatMap(b => [b.label, b.tooltip])];
+
+test("award texts count one as one, and claim only what was compared", () => {
+  const one = [person("ann", [title(1)], [title(50)], { watchlistCount: 1, tvWatchlistCount: 0 }), person("bo", [], [], { tvWatchlistCount: 1 })];
+  const texts = [...shown(one), ...shown(group), ...shown([...group, person("dee", range(1, 9, { year: "1931" })), ...one])];
+  assert.ok(texts.includes("1 movie") && texts.includes("1 TV show"));
+  for (const text of texts) {
+    assert.doesNotMatch(text, /^1 \w+s\b|community|compatib|users|[!—–"']/, text);
+  }
+});
+
+test("the top five's lowest rating isn't pinned on one place", () => {
+  const rated = [9, 6.8, 8, 8.5, 7.2].map((rating, i) => title(i + 1, { rating, year: String(1950 + i * 13), genre: "G" + (i % 4) }));
+  const badges = [...computePersonalBadges([person("ann", rated)]).values()];
+  assert.equal(badges.length, 1);
+  assert.ok(!badges[0].tooltip.includes("#5"));
+});
+
 // The app carries a built copy. Rebuild it with: npm run ios:awards
 test("the iPhone app's copy is up to date and gives the same awards", async () => {
   const file = new URL("../ios/Movi/Resources/awards.js", import.meta.url);

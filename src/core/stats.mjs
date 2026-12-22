@@ -12,6 +12,9 @@ function decadeOf(title) {
   return isNaN(year) ? null : Math.floor(year / 10) * 10 + "s";
 }
 
+// Lists from before the bundled titles agreed on a name can hold the longer one.
+const genreName = name => (name === "Science Fiction" ? "Sci-Fi" : name);
+
 // Most first; a tie keeps the order first seen.
 function counted(names) {
   const counts = new Map();
@@ -22,26 +25,26 @@ function counted(names) {
 // isTV picks the words; nytSeen is how many of the list are on NYT's 100 best (the
 // website's alone, so the app passes 0).
 export function computeStats(ranked, { isTV = false, watchlist = 0, nytSeen = 0 } = {}) {
-  const label = isTV ? "shows" : "movies";
+  const label = count => (isTV ? "TV show" : "movie") + (count === 1 ? "" : "s");
   const total = ranked.length;
-  const genres = counted(ranked.flatMap(m => (m.genre || "Unknown").split(",").map(g => g.trim())));
+  const genres = counted(ranked.flatMap(m => (m.genre || "Unknown").split(",").map(g => genreName(g.trim()))));
   const decades = [...counted(ranked.map(decadeOf).filter(Boolean))].sort((a, b) => parseInt(b[0]) - parseInt(a[0]));
   const topGenre = genres.length ? genres[0][0] : "N/A";
 
   const insights = [];
   if (total > 0) {
-    if (genres.length) insights.push({ icon: "🎬", text: `Your #1 genre is ${topGenre} with ${genres[0][1]} ${label}` });
+    if (topGenre !== "Unknown") insights.push({ icon: "🎬", text: `Your #1 genre is ${topGenre} with ${genres[0][1]} ${label(genres[0][1])}` });
     if (decades.length) {
       const top = decades.reduce((a, b) => a[1] >= b[1] ? a : b);
-      insights.push({ icon: "📅", text: `Most of your ${label} are from the ${top[0]}` });
+      insights.push({ icon: "📅", text: `Your biggest decade is the ${top[0]}` });
     }
     if (total >= 3 && new Set(ranked.slice(0, 3).map(decadeOf).filter(Boolean)).size === 3) {
-      insights.push({ icon: "🌟", text: "Your top 3 are all from different decades!" });
+      insights.push({ icon: "🌟", text: "Your top 3 are all from different decades" });
     }
     const recent = ranked.filter(m => yearOf(m) >= 2000).length;
     insights.push({ icon: "🔮", text: `${Math.round((recent / total) * 100)}% of your list is from the 21st century` });
-    if (nytSeen > 0) insights.push({ icon: "📰", text: `You've ranked ${nytSeen} of NYT's 100 best ${isTV ? "TV shows" : "movies"} of the century` });
-    if (genres.length >= 5) insights.push({ icon: "🎭", text: `You've explored ${genres.length} different genres` });
+    if (nytSeen > 0) insights.push({ icon: "📰", text: `You’ve ranked ${nytSeen} of NYT’s 100 best ${label()} of the century` });
+    if (genres.length >= 5) insights.push({ icon: "🎭", text: `You’ve explored ${genres.length} different genres` });
   }
   return { total, watchlist, topGenre, genres, decades, insights };
 }

@@ -20,11 +20,11 @@ struct ShareTests {
     // Checked against the website's buildShareCaption.
     @Test func captionsAreTheWebsites() {
         let item = ShareItem(2, in: list, isTV: false)!
-        #expect(item.caption(name: "Ann Lee", link: home) == "T2 (2002) just landed at #2 of 5 in Ann's movie ranking — 7.5/10.\n\nRank yours: https://movirank.com\n\n#movirank #letterboxd #filmtwitter")
+        #expect(item.caption(name: "Ann Lee", link: home) == "T2 (2002) just landed at #2 of 5 in Ann’s movie ranking: 7.5/10.\n\nRank yours: https://movirank.com\n\n#movirank #letterboxd #filmtwitter")
         #expect(item.caption(name: nil, link: home).contains("in my movie ranking"))
         #expect(item.caption(name: "  ", link: home).contains("in my movie ranking"))
         let show = ShareItem("custom_1", in: [Title(id: "custom_1", title: "Home")], isTV: true)!
-        #expect(show.caption(name: nil, link: home) == "Home just landed at #1 of 1 in my show ranking — 10.0/10.\n\nRank yours: https://movirank.com\n\n#movirank #tvshows #ranking")
+        #expect(show.caption(name: nil, link: home) == "Home just landed at #1 of 1 in my TV show ranking: 10.0/10.\n\nRank yours: https://movirank.com\n\n#movirank #tvshows #ranking")
     }
 
     @Test func tagsGoWhenXWouldCutThemOff() {
@@ -39,7 +39,11 @@ struct ShareTests {
         let item = ShareItem(1, in: list, isTV: false)!
         #expect(item.byline(name: "Ann Lee") == "Ann’s movie ranking · 5 ranked")
         #expect(item.byline(name: nil) == "My movie ranking · 5 ranked")
-        #expect(ShareItem(1, in: [list[0]], isTV: true)!.byline(name: "Ann") == "My first ranked show")
+        #expect(ShareItem(1, in: [list[0]], isTV: true)!.byline(name: "Ann") == "My first ranked TV show")
+    }
+
+    @Test func scoresAlwaysHaveOneDecimalAndADot() {
+        #expect([10, 8.6, 0, 7.96].map(formatScore) == ["10.0", "8.6", "0.0", "8.0"])
     }
 
     @Test func fileNames() {

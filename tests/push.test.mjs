@@ -44,6 +44,18 @@ test("a review's words, cut short, and kept back when they spoil", () => {
   assert.ok(long.endsWith("…"));
 });
 
+test("no push carries a slur or a hidden title", () => {
+  const rude = { id: "custom_1", title: "Sh1t show" };
+  assert.equal(reviewPush(sam, { movie: heat, text: "what a kike" }).body, "Open it to read.");
+  assert.equal(reviewPush(sam, { movie: rude, text: "Yes." }).title, "Sam reviewed Hidden title");
+  assert.equal(likesPush(sam, { type: "review", movie: rude }, 1, "p1").body, "Sam liked your review of Hidden title");
+  assert.equal(followPush({ username: "sam", displayName: "Kike" }, false).body, "@sam started following you");
+  assert.equal(followPush({ displayName: "Kike" }, false).body, "Someone started following you");
+  const ann = [{ uid: "ann", profile: { movies: [{ id: 949 }] } }];
+  assert.deepEqual(reviewAudience({ uid: "sam", movie: heat, text: "what a kike" }, ann), [], "the apps hide it, so nobody is told");
+  assert.deepEqual(reviewAudience({ uid: "sam", movie: heat, text: "The fucking best" }, ann), ["ann"]);
+});
+
 test("who hears about a review: followers who ranked the title and want to", () => {
   assert.equal(hasRanked({ movies: [{ id: 949 }] }, "949", false), true);
   assert.equal(hasRanked({ movies: [{ id: 949 }] }, 949, true), false, "a show with the same number");

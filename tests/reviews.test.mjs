@@ -10,6 +10,7 @@ test("the words as saved", () => {
   assert.equal(reviewProblem("👍".repeat(500)), null, "an emoji counts once");
   assert.equal(reviewProblem("x".repeat(501)), "Keep it to 500 characters. This is 501.");
   assert.equal(reviewLength("  ab  "), 2);
+  assert.equal(reviewProblem("what a kike"), "Reviews can’t include slurs.");
 });
 
 test("one per person per title", () => {

@@ -2,6 +2,8 @@
 // Sent from firebase/functions; the iPhone app turns each kind on or off
 // (notify/{uid}: followers, approvals, likes, reviews — on unless set to false).
 import { likedWhat } from "./likes.mjs";
+import { shownToOthers } from "./people.mjs";
+import { hasSlur } from "./reviews.mjs";
 
 export const PUSH_KINDS = ["followers", "approvals", "likes", "reviews"];
 
@@ -15,7 +17,12 @@ const titleLink = (movie, isTV) => {
   const id = movie && movie.id;
   return Number.isInteger(id) && id > 0 ? `${SITE}/${isTV ? "tv" : "movie"}/${id}` : null;
 };
-const nameOf = card => (card && card.displayName) || (card && card.username ? "@" + card.username : "Someone");
+// Whatever a card holds, no slur goes on anyone's Lock Screen.
+const nameOf = card => {
+  const { displayName, username } = card || {};
+  if (displayName && !hasSlur(displayName)) return displayName;
+  return username && !hasSlur(username) ? "@" + username : "Someone";
+};
 
 // Someone followed you, or asked to. card: the follower's users/{uid}.
 export function followPush(card, pending) {
@@ -51,10 +58,10 @@ export const REVIEW_PREVIEW = 140;
 
 // Someone you follow reviewed a title you've ranked. card: theirs.
 export function reviewPush(card, review) {
-  const title = (review.movie && review.movie.title) || "a title";
+  const title = (review.movie && shownToOthers(review.movie).title) || "a title";
   const words = String(review.text || "").replace(/\s+/g, " ").trim();
   const chars = Array.from(words);
-  const preview = review.spoilers ? "Has spoilers. Open it to read." : chars.length > REVIEW_PREVIEW ? chars.slice(0, REVIEW_PREVIEW - 1).join("").trimEnd() + "…" : words;
+  const preview = hasSlur(words) ? "Open it to read." : review.spoilers ? "Has spoilers. Open it to read." : chars.length > REVIEW_PREVIEW ? chars.slice(0, REVIEW_PREVIEW - 1).join("").trimEnd() + "…" : words;
   return {
     kind: "reviews",
     title: `${nameOf(card)} reviewed ${title}`,
@@ -71,8 +78,10 @@ export function hasRanked(profile, titleId, isTV) {
 }
 
 // Of the people who follow a review's author, those to tell: they've ranked the
-// title and want to hear. followers: [{ uid, profile, settings }].
+// title and want to hear. Nobody hears of one with a slur, which the apps hide.
+// followers: [{ uid, profile, settings }].
 export function reviewAudience(review, followers) {
+  if (hasSlur(review.text)) return [];
   const id = review.movie && review.movie.id;
   return followers
     .filter(f => f.uid !== review.uid && wants(f.settings, "reviews") && hasRanked(f.profile, id, !!review.isTV))

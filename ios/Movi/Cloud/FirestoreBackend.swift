@@ -15,7 +15,7 @@ final class FirestoreBackend: SyncBackend {
     var identity = Identity()
 
     private let db = Firestore.firestore()
-    private nonisolated static let keepBackups = 30, maxRemoved = 1000
+    private nonisolated static let keepBackups = 30, maxRemoved = 5000
 
     private func profile(_ uid: String) -> DocumentReference { db.collection("profiles").document(uid) }
 

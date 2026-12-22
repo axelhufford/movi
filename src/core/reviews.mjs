@@ -49,7 +49,7 @@ export function reviewProblem(text) {
   const n = reviewLength(text);
   if (n === 0) return "Write something first.";
   if (n > REVIEW_LIMIT) return `Keep it to ${REVIEW_LIMIT} characters. This is ${n}.`;
-  if (hasSlur(text)) return "Reviews can't include slurs.";
+  if (hasSlur(text)) return "Reviews can’t include slurs.";
   return null;
 }
 

@@ -22,13 +22,11 @@ public struct ShareItem: Hashable, Identifiable, Sendable {
         below = index + 1 < ranked.count ? ranked[index + 1] : nil
     }
 
-    private var scoreText: String { String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), score) }
-
     private static func first(_ name: String?) -> String? { name?.split(whereSeparator: \.isWhitespace).first.map(String.init) }
 
     /// Under the logo on the card.
     public func byline(name: String?) -> String {
-        if total <= 1 { return "My first ranked \(isTV ? "show" : "movie")" }
+        if total <= 1 { return "My first ranked \(isTV ? "TV show" : "movie")" }
         return "\(Self.first(name).map { "\($0)’s" } ?? "My") \(isTV ? "TV" : "movie") ranking · \(total) ranked"
     }
 
@@ -36,8 +34,8 @@ public struct ShareItem: Hashable, Identifiable, Sendable {
     public func caption(name: String?, link: URL) -> String {
         let link = link.absoluteString
         let year = title.year.isEmpty ? "" : " (\(title.year))"
-        let body = "\(title.title)\(year) just landed at #\(rank) of \(total) in \(Self.first(name).map { "\($0)'s" } ?? "my") "
-            + "\(isTV ? "show" : "movie") ranking — \(scoreText)/10.\n\nRank yours: \(link)"
+        let body = "\(title.title)\(year) just landed at #\(rank) of \(total) in \(Self.first(name).map { "\($0)’s" } ?? "my") "
+            + "\(isTV ? "TV show" : "movie") ranking: \(formatScore(score))/10.\n\nRank yours: \(link)"
         let tags = isTV ? "#movirank #tvshows #ranking" : "#movirank #letterboxd #filmtwitter"
         // X counts every link as 23 characters, and allows 280.
         let billed = body.utf16.count - link.utf16.count + 23 + tags.utf16.count + 2

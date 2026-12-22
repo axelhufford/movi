@@ -64,6 +64,51 @@ struct SocialTests {
     }
 }
 
+/// The answers the website's src/core/people.mjs gave (shared/fixtures/others.json).
+@Test func whatOthersSeeMatchesTheWebsite() throws {
+    struct Case: Decodable { let title, shown: Title?, photo: String?, opens: Bool? }
+    var titles = 0, photos = 0
+    for c in try fixture("others", as: [Case].self) {
+        if let title = c.title {
+            #expect(shownToOthers(title) == c.shown, "\(title)")
+            titles += 1
+        } else {
+            #expect((safePhoto(c.photo) != nil) == c.opens, "\(c.photo ?? "none")")
+            photos += 1
+        }
+    }
+    #expect(titles == 9 && photos == 15)
+}
+
+/// The answers the website's src/core/feed.mjs gave (shared/fixtures/posts.json).
+@Test func postsReadAsOnTheWebsite() throws {
+    struct Stored: Decodable {
+        let post: StoredPost?
+        init(from decoder: any Decoder) { post = try? StoredPost(from: decoder) }
+    }
+    struct Read: Decodable { let displayName: String, photo: Bool, title, poster, year: String?, rank, count: Int?, text: String?, spoilers: Bool?, isTV: Bool }
+    struct Case: Decodable { let post: Stored, read: Read? }
+    let cases = try fixture("posts", as: [Case].self)
+    #expect(cases.count > 30)
+    for (index, c) in cases.enumerated() {
+        let post = c.post.post?.post(id: "p")
+        guard let read = c.read, let post else {
+            #expect((c.read == nil) == (post == nil), "post \(index)")
+            continue
+        }
+        #expect(post.displayName == read.displayName && (post.photo != nil) == read.photo && post.isTV == read.isTV, "post \(index)")
+        #expect(post.aboutTitle?.title == read.title || post.aboutTitle == nil, "post \(index)")
+        #expect(post.aboutTitle?.poster == read.poster || post.aboutTitle == nil, "post \(index)")
+        #expect(post.aboutTitle?.year == read.year || post.aboutTitle == nil, "post \(index)")
+        switch post.event {
+        case .milestone(let count): #expect(count == read.count)
+        case .ranked(_, let rank): #expect(rank == read.rank)
+        case .review(_, let review): #expect(review.text == read.text && review.rank == read.rank && review.spoilers == (read.spoilers ?? false))
+        case .joined, .topTen: break
+        }
+    }
+}
+
 @Test func typedInTitlesAreFilteredForOthers() {
     let rude = Title(id: "custom_1", title: "Sh1t show", year: "2020", poster: "/p")
     #expect(shownToOthers(rude) == Title(id: "custom_1", title: "Hidden title"))

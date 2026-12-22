@@ -32,7 +32,7 @@ public struct Person: Hashable, Sendable, Identifiable {
 /// Only photos from Google accounts, where they all come from. People can write any
 /// address on their own card, and opening one would tell its server who looked.
 public func safePhoto(_ address: String?) -> URL? {
-    guard let address, let url = URL(string: address), url.scheme == "https", let host = url.host(),
+    guard let address, let url = URL(string: address), url.scheme?.lowercased() == "https", let host = url.host()?.lowercased(),
           host == "googleusercontent.com" || host.hasSuffix(".googleusercontent.com") else { return nil }
     return url
 }
