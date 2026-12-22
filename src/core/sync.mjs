@@ -254,7 +254,7 @@ export function createSync({ backend, storage, library, onLibrary, onSaved, onSt
     const seen = local;
     local = emptyLibrary();
     if (!stands) persist();
-    onLibrary(local, seen, true);
+    onLibrary(local, seen, true, stands);
   }
 
   function dropCopy(owner) {

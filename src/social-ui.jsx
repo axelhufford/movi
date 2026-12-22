@@ -1,5 +1,7 @@
 // Feed, following, finding people, and account settings.
-import { cleanUsername, displayNameProblem, suggestUsernames, usernameProblem } from "./core/people.mjs";
+import { cleanUsername, displayNameProblem, safePhoto, suggestUsernames, usernameProblem } from "./core/people.mjs";
+import { useDialog } from "./dialog.mjs";
+import { firstLetter, suggestionNote } from "./others.mjs";
 import { confirmsDeletion, deletionPhrase } from "./core/deletion.mjs";
 import { accountProof } from "./core/joining.mjs";
 import { qr } from "./core/qr.mjs";
@@ -13,24 +15,32 @@ const EMPTY = { following: new Map(), requested: new Map(), followers: new Map()
 const SITE = "https://movirank.com";
 export const profileLink = card => SITE + "/u/" + card.username;
 
-// My card and connections, kept current. `card` is undefined while loading and
-// null when this account hasn't picked a username.
-export function useSocial(social, user) {
+// My card and connections, kept current. `card` is undefined until the server has
+// answered, and null only when it says this account hasn't picked a username. `failed`
+// is tried again when the connection comes back, or `online` turns true.
+export function useSocial(social, user, online) {
   const uid = user ? user.uid : null;
   const [card, setCard] = useState(undefined);
   const [connections, setConnections] = useState(EMPTY);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const current = useRef(uid);
+  current.current = uid;
 
+  // Keeps the card there is if it can't be read again.
   const reloadCard = useCallback(async () => {
-    if (!social || !uid) return null;
-    const got = (await social.getCards([uid], { fresh: true })).get(uid) || null;
-    setCard(got);
-    return got;
+    if (!social || !uid) return;
+    try {
+      const got = (await social.getCards([uid], { fresh: true })).get(uid) || null;
+      if (current.current === uid) setCard(got);
+    } catch (e) { console.error("The card couldn't be read again:", e); }
   }, [social, uid]);
 
   useEffect(() => {
     setCard(undefined);
     setConnections(EMPTY);
+  }, [social, uid]);
+  useEffect(() => {
     setFailed(false);
     if (!social || !uid) return;
     let on = true;
@@ -38,36 +48,52 @@ export function useSocial(social, user) {
     social.getCards([uid], { fresh: true }).then(m => { if (on) setCard(m.get(uid) || null); }, fail);
     const stop = social.watchConnections(uid, c => { if (on) setConnections(c); }, fail);
     return () => { on = false; stop(); };
-  }, [social, uid]);
+  }, [social, uid, attempt]);
 
-  return { uid, card, setCard, reloadCard, connections, failed };
+  const retry = useCallback(() => setAttempt(n => n + 1), []);
+  useEffect(() => { if (failed && online) retry(); }, [online]);
+  useEffect(() => {
+    if (!failed) return;
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [failed]);
+
+  // For the moment after switching accounts, before the first effect runs.
+  const mine = card && card.uid !== uid ? undefined : card;
+  return { uid, card: mine, connections, failed: failed && (mine === undefined || !connections.ready), retry, setCard, reloadCard };
 }
 
-export function Avatar({ person, size = 40 }) {
-  const [failed, setFailed] = useState(false);
-  const style = { width: size, height: size };
-  return person && person.photoURL && !failed
-    ? <img src={person.photoURL} alt="" className="person-avatar" style={style} referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-    : <div className="person-avatar person-avatar-ph" style={{ ...style, fontSize: size * 0.42 }}>{((person && person.displayName) || "?")[0]}</div>;
+// Someone's photo, or the first letter of their name.
+export function Avatar({ person, size = 40, className = "person-avatar", letterClass = "person-avatar person-avatar-ph" }) {
+  const photo = person ? safePhoto(person.photoURL) : null;
+  const [failed, setFailed] = useState(null);
+  const style = size ? { width: size, height: size } : null;
+  return photo && failed !== photo
+    ? <img src={photo} alt="" className={className} style={style} referrerPolicy="no-referrer" onError={() => setFailed(photo)} />
+    : <div className={letterClass} style={size ? { ...style, fontSize: size * 0.42 } : null} aria-hidden="true">{firstLetter(person && person.displayName)}</div>;
+}
+
+// ─── Dialogs ────────────────────────────────────────────────
+
+// What every dialog does: takes the focus and gives it back, keeps Tab inside, holds
+// the page behind it still, and closes on Escape (the top one only) or a click beside
+// it. Without onClose it stays open.
+export function Dialog({ label, onClose, overlay = "import-overlay", className = "import-modal social-modal", children }) {
+  const dialog = useDialog(true, onClose, label);
+  return (
+    <div className={overlay} {...dialog.backdrop}>
+      <div className={className} {...dialog.box}>{children}</div>
+    </div>
+  );
 }
 
 function Modal({ title, onClose, children, closeLabel = "Close" }) {
-  const box = useRef(null);
-  useEffect(() => {
-    const before = document.activeElement;
-    if (box.current) box.current.focus();
-    const key = e => { if (e.key === "Escape" && onClose) onClose(); };
-    document.addEventListener("keydown", key);
-    return () => { document.removeEventListener("keydown", key); if (before && before.focus) before.focus(); };
-  }, []);
   return (
-    <div className="import-overlay" onClick={onClose}>
-      <div className="import-modal social-modal" ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} onClick={e => e.stopPropagation()}>
-        <h3>{title}</h3>
-        {children}
-        {onClose && <div className="import-btns"><button className="import-btn import-btn-secondary" onClick={onClose}>{closeLabel}</button></div>}
-      </div>
-    </div>
+    <Dialog label={title} onClose={onClose}>
+      <h3>{title}</h3>
+      {children}
+      {onClose && <div className="import-btns"><button className="import-btn import-btn-secondary" onClick={onClose}>{closeLabel}</button></div>}
+    </Dialog>
   );
 }
 
@@ -81,9 +107,9 @@ export function FollowButton({ person, ctx, small }) {
   const label = { blocked: "Unblock", following: "Following", requested: "Requested", none: followers.has(person.uid) ? "Follow back" : person.isPrivate ? "Request" : "Follow" }[state];
   async function click(e) {
     e.stopPropagation();
-    if (!uid) return onSignIn();
+    if (!uid) return onSignIn(`Sign in to follow ${person.displayName}.`);
     if (needUsername()) return;
-    if (state === "following" && person.isPrivate && !window.confirm(`Unfollow ${person.displayName}? You'd need to ask again to see their rankings.`)) return;
+    if (state === "following" && person.isPrivate && !window.confirm(`Unfollow ${person.displayName}? You’d need to ask again to see their rankings.`)) return;
     setBusy(true);
     await act[{ blocked: "unblock", following: "unfollow", requested: "unfollow", none: "follow" }[state]](person);
     setBusy(false);
@@ -100,7 +126,7 @@ function PersonRow({ person, ctx, note, badge, score, actions }) {
     <div className="person-row" role="button" tabIndex={0} onClick={open} onKeyDown={e => { if (e.key === "Enter" && e.target === e.currentTarget) open(); }}>
       <Avatar person={person} />
       <div className="person-info">
-        <div className="person-name">{person.displayName}{person.isPrivate && <span title="Private account"> 🔒</span>}</div>
+        <div className="person-name">{person.displayName}{person.isPrivate && <span role="img" aria-label="Private account" title="Private account"> 🔒</span>}</div>
         <div className="person-username">{person.username ? "@" + person.username : "No username yet"}{note ? ` · ${note}` : ""}</div>
         {badge && <BadgeChip badge={badge} name={person.uid === ctx.uid ? null : person.displayName} />}
       </div>
@@ -114,13 +140,13 @@ function PersonRow({ person, ctx, note, badge, score, actions }) {
 // What a match % means: matches computeCompatibility (src/core/compatibility.mjs),
 // mostly how alike shared titles are placed, partly how many are shared.
 function matchExplanation(name) {
-  return `How alike ${name ? `your rankings and ${name}'s` : "your rankings"} are. It looks at the movies and shows you've both ranked: mostly whether you put them in similar places, and partly how many you have in common.`;
+  return `How alike ${name ? `your rankings and ${name}’s` : "your rankings"} are. It looks at the movies and shows you’ve both ranked: mostly whether you put them in similar places, and partly how many you have in common.`;
 }
 
 // A match %, explained on hover, and in a card on a click or tap.
 function MatchChip({ score, name, className, tipSide, children }) {
   const [open, setOpen] = useState(false);
-  const close = e => { e.stopPropagation(); setOpen(false); };
+  const close = () => setOpen(false);
   const text = matchExplanation(name);
   return <>
     <button type="button" className={className + " has-tip"} aria-label={`${score}% match. ${text}`}
@@ -129,16 +155,14 @@ function MatchChip({ score, name, className, tipSide, children }) {
       <span className={"personal-badge-tip" + (tipSide === "right" ? " tip-right" : "")} role="tooltip">{text}</span>
     </button>
     {open && (
-      <div className="badge-modal-backdrop" onClick={close}>
-        <div className="badge-modal" role="dialog" aria-modal="true" aria-label={`${score}% match`} onClick={e => e.stopPropagation()}>
-          <button className="badge-modal-close" aria-label="Close" onClick={close}>&times;</button>
-          <div className="badge-modal-emoji">{score}%</div>
-          <div className="badge-modal-label">Match{name ? ` with ${name}` : ""}</div>
-          <div className="badge-modal-tooltip">{text}</div>
-          <div className="badge-modal-who" style={{ marginTop: 12, marginBottom: 0 }}>100% would be the same titles in the same order.</div>
-          <button className="badge-modal-action" onClick={close} autoFocus>Got it</button>
-        </div>
-      </div>
+      <Dialog label={`${score}% match`} onClose={close} overlay="badge-modal-backdrop" className="badge-modal">
+        <button className="badge-modal-close" aria-label="Close" onClick={close}>&times;</button>
+        <div className="badge-modal-emoji">{score}%</div>
+        <div className="badge-modal-label">Match{name ? ` with ${name}` : ""}</div>
+        <div className="badge-modal-tooltip">{text}</div>
+        <div className="badge-modal-who" style={{ marginTop: 12, marginBottom: 0 }}>100% would be the same titles in the same order.</div>
+        <button className="badge-modal-action" onClick={close} autoFocus>Got it</button>
+      </Dialog>
     )}
   </>;
 }
@@ -147,7 +171,7 @@ function MatchChip({ score, name, className, tipSide, children }) {
 // `name` is whose it is; null for your own.
 function BadgeChip({ badge, name }) {
   const [open, setOpen] = useState(false);
-  const close = e => { e.stopPropagation(); setOpen(false); };
+  const close = () => setOpen(false);
   return <>
     <button type="button" className="personal-badge" aria-label={`${badge.label}: ${badge.tooltip}`}
       onClick={e => { e.stopPropagation(); setOpen(true); }} onKeyDown={e => e.stopPropagation()}>
@@ -155,43 +179,55 @@ function BadgeChip({ badge, name }) {
       <span className="personal-badge-tip" role="tooltip">{badge.tooltip}</span>
     </button>
     {open && (
-      <div className="badge-modal-backdrop" onClick={close}>
-        <div className="badge-modal" role="dialog" aria-modal="true" aria-label={badge.label} onClick={e => e.stopPropagation()}>
-          <button className="badge-modal-close" aria-label="Close" onClick={close}>&times;</button>
-          <div className="badge-modal-emoji" aria-hidden="true">{badge.emoji}</div>
-          <div className="badge-modal-label">{badge.label}</div>
-          <div className="badge-modal-who">{name ? `${name}'s award` : "Your award"} among the people you follow</div>
-          <div className="badge-modal-tooltip">{badge.tooltip}</div>
-          <button className="badge-modal-action" onClick={close} autoFocus>Got it</button>
-        </div>
-      </div>
+      <Dialog label={badge.label} onClose={close} overlay="badge-modal-backdrop" className="badge-modal">
+        <button className="badge-modal-close" aria-label="Close" onClick={close}>&times;</button>
+        <div className="badge-modal-emoji" aria-hidden="true">{badge.emoji}</div>
+        <div className="badge-modal-label">{badge.label}</div>
+        <div className="badge-modal-who">{name ? `${name}’s award` : "Your award"} among the people you follow</div>
+        <div className="badge-modal-tooltip">{badge.tooltip}</div>
+        <button className="badge-modal-action" onClick={close} autoFocus>Got it</button>
+      </Dialog>
     )}
   </>;
 }
 
+// The cards of these people, in this order: { people, failed, retry }. `people` is
+// null while loading. Anyone without a card any more is left out.
 function usePeople(ctx, uids) {
   const key = uids ? uids.join() : null;
   const [people, setPeople] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (key === null) return;
     let on = true;
-    ctx.social.getCards(uids).then(m => { if (on) setPeople(uids.map(u => m.get(u)).filter(Boolean)); }, e => { console.error(e); if (on) setPeople([]); });
+    setFailed(false);
+    ctx.social.getCards(uids).then(m => { if (on) setPeople(uids.map(u => m.get(u)).filter(Boolean)); },
+      e => { console.error("People couldn't load:", e); if (on) setFailed(true); });
     return () => { on = false; };
-  }, [key]);
-  return people;
+  }, [key, attempt]);
+  return { people, failed, retry: () => setAttempt(n => n + 1) };
 }
+
+const byName = (a, b) => a.displayName.localeCompare(b.displayName) || (a.uid < b.uid ? -1 : 1);
 
 const Loading = () => <div className="social-loading"><div className="spinner"></div></div>;
 const Empty = ({ children }) => <div className="community-empty">{children}</div>;
+const Failed = ({ what, onRetry }) => (
+  <div className="community-empty" role="status">
+    <p>Couldn’t load {what}. Check your connection and try again.</p>
+    <button className="import-btn import-btn-secondary" onClick={onRetry}>Try again</button>
+  </div>
+);
 
-export function PeopleModal({ title, uids, ctx, onClose, empty }) {
-  const people = usePeople(ctx, uids);
+export function PeopleModal({ title, uids, ctx, onClose, sorted }) {
+  const { people, failed, retry } = usePeople(ctx, uids);
   return (
     <Modal title={title} onClose={onClose}>
-      {uids === null ? <p>These are visible to approved followers only.</p>
+      {failed ? <Failed what="these people" onRetry={retry} />
         : !people ? <Loading />
-        : people.length === 0 ? <p>{empty || "Nobody yet."}</p>
-        : <div className="person-list">{people.map(p => <PersonRow key={p.uid} person={p} ctx={{ ...ctx, onViewProfile: u => { onClose(); ctx.onViewProfile(u); } }} />)}</div>}
+        : people.length === 0 ? <p>Nobody yet.</p>
+        : <div className="person-list">{(sorted ? [...people].sort(byName) : people).map(p => <PersonRow key={p.uid} person={p} ctx={{ ...ctx, onViewProfile: u => { onClose(); ctx.onViewProfile(u); } }} />)}</div>}
     </Modal>
   );
 }
@@ -208,7 +244,7 @@ function UsernameField({ value, onChange, social, uid, current, onState }) {
     let on = true;
     const t = setTimeout(() => social.usernameFree(value, uid).then(
       free => { if (on) set(free ? { text: "Available", ok: true } : { text: "That username is taken.", ok: false }); },
-      () => { if (on) set({ text: "Couldn't check. Try again in a moment.", ok: false }); }), 400);
+      () => { if (on) set({ text: "Couldn’t check. Try again in a moment.", ok: false }); }), 400);
     return () => { on = false; clearTimeout(t); };
   }, [value, current]);
   return (
@@ -216,7 +252,7 @@ function UsernameField({ value, onChange, social, uid, current, onState }) {
       <span>Username</span>
       <div className="username-input"><span>@</span><input className="auth-input" value={value} maxLength={20} autoCapitalize="none" autoCorrect="off" spellCheck={false}
         onChange={e => onChange(cleanUsername(e.target.value))} aria-describedby="username-state" /></div>
-      <small id="username-state" role="status" className={state.ok ? "ok" : ""}>{state.text || "3 to 20 letters, numbers or underscores."}</small>
+      <small id="username-state" role="status" className={state.ok ? "ok" : ""}>{state.text || "Use 3 to 20 letters, numbers or underscores."}</small>
     </label>
   );
 }
@@ -251,28 +287,30 @@ export function UsernameModal({ ctx, user, library, isPrivate, onDone, onLater, 
       onDone(card, choice, created);
     } catch (e) {
       console.error("Couldn't claim the username:", e);
-      setError(e.code === "taken" ? "Someone just took that username. Try another." : "Couldn't save. Check your connection and try again.");
+      setError(e.code === "taken" ? "Someone just took that username. Try another." : "Couldn’t save. Check your connection and try again.");
       setBusy(false);
     }
   }
   return (
-    <Modal title="Pick your username" onClose={onLater} closeLabel="Later">
-      <p>{reason || "It's how friends find and follow you. You can change it later."}</p>
+    <Modal title="Pick a username" onClose={busy ? null : onLater} closeLabel="Later">
+      <p>{reason || "It’s how friends find and follow you. You can change it later."}</p>
       <UsernameField value={name} onChange={setName} social={social} uid={user.uid} onState={setOk} />
       <label className="social-field"><span>Name</span><input className="auth-input" value={shown} maxLength={50} onChange={e => setShown(e.target.value)} /></label>
       <fieldset className="social-choice">
         <legend>Who can see your rankings?</legend>
         <label><input type="radio" name="privacy" checked={!hidden} onChange={() => setChoice(false)} /><span><b>Everyone</b><small>Anyone can follow you and see your lists and activity.</small></span></label>
-        <label><input type="radio" name="privacy" checked={hidden} onChange={() => setChoice(true)} /><span><b>Followers you approve</b><small>Your name and photo are visible; your lists and activity aren't.</small></span></label>
+        <label><input type="radio" name="privacy" checked={hidden} onChange={() => setChoice(true)} /><span><b>Followers you approve</b><small>Only they see your lists and activity.</small></span></label>
+        <small>Your name and photo are always visible. You can change this later.</small>
       </fieldset>
+      <p><small>Others see your name, username and photo. By saving you agree to <a href="/support#rules" target="_blank" rel="noopener noreferrer">Movirank’s rules</a>: no harassment, hateful or sexual content, or pretending to be someone else. Accounts that break them are removed.</small></p>
       {error && <div className="auth-error" role="alert">{error}</div>}
-      <button className="import-btn import-btn-primary social-wide" disabled={!ok || busy} onClick={save}>{busy ? "Saving…" : "Continue"}</button>
+      <button className="import-btn import-btn-primary social-wide" disabled={!ok || busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
     </Modal>
   );
 }
 
 // ─── Account settings ───────────────────────────────────────
-export function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onInvite, onBackups, onDelete, onAddMethod, onClose, onToast, onCard }) {
+export function AccountModal({ ctx, user, card, isPrivate, canTogglePrivate, onTogglePrivate, onInvite, onBackups, onDelete, onAddMethod, onClose, onToast, onCard }) {
   const { social } = ctx;
   const [view, setView] = useState("main");
   const [name, setName] = useState(card.username);
@@ -293,7 +331,7 @@ export function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onIn
       onToast("Saved.");
     } catch (e) {
       console.error("Couldn't save the account:", e);
-      setError(e.code === "taken" ? "That username is taken." : "Couldn't save. Check your connection and try again.");
+      setError(e.code === "taken" ? "Someone just took that username. Try another." : "Couldn’t save. Check your connection and try again.");
     }
     setBusy(false);
   }
@@ -312,7 +350,7 @@ export function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onIn
       <button className="import-btn import-btn-primary social-wide" disabled={!changed || !ok || busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
       <label className="social-switch">
         <span><b>Private account</b><small>{isPrivate ? "Only followers you approve see your lists and activity." : "Anyone can follow you and see your lists and activity."}</small></span>
-        <input type="checkbox" role="switch" checked={isPrivate} onChange={onTogglePrivate} />
+        <input type="checkbox" role="switch" checked={isPrivate} disabled={!canTogglePrivate} onChange={onTogglePrivate} />
       </label>
       <div className="social-links">
         <button onClick={onInvite}>Invite friends</button>
@@ -327,12 +365,12 @@ export function AccountModal({ ctx, user, card, isPrivate, onTogglePrivate, onIn
 }
 
 function BlockedModal({ ctx, onClose }) {
-  const people = usePeople(ctx, [...ctx.connections.blocked]);
+  const { people, failed, retry } = usePeople(ctx, [...ctx.connections.blocked].sort());
   return (
     <Modal title="Blocked people" onClose={onClose} closeLabel="Back">
-      <p>They can't follow you or see your rankings while signed in, and aren't told.</p>
-      {!people ? <Loading /> : people.length === 0 ? <p>You haven't blocked anyone.</p>
-        : <div className="person-list">{people.map(p => <PersonRow key={p.uid} person={p} ctx={{ ...ctx, onViewProfile: () => {} }} />)}</div>}
+      <p>They can’t follow you or see your rankings while signed in, and aren’t told.</p>
+      {failed ? <Failed what="these people" onRetry={retry} /> : !people ? <Loading /> : people.length === 0 ? <p>You haven’t blocked anyone.</p>
+        : <div className="person-list">{[...people].sort(byName).map(p => <PersonRow key={p.uid} person={p} ctx={ctx} />)}</div>}
     </Modal>
   );
 }
@@ -347,10 +385,10 @@ export function InviteModal({ card, onClose, onToast }) {
     else copy();
   };
   const copy = () => navigator.clipboard ? navigator.clipboard.writeText(link).then(() => onToast("Link copied."), () => onToast(link)) : onToast(link);
-  const message = `Follow me on Movirank, where I rank the movies and shows I've seen: ${link}`;
+  const message = `Follow me on Movirank, where I rank the movies and shows I’ve seen: ${link}`;
   return (
     <Modal title="Invite friends" onClose={onClose}>
-      <p>They'll see your profile with a Follow button.</p>
+      <p>They’ll see your profile with a Follow button.</p>
       <svg className="invite-qr" viewBox={`0 0 ${n} ${n}`} role="img" aria-label={`QR code for ${link}`} shapeRendering="crispEdges"><rect width={n} height={n} fill="#fff" /><path d={path} fill="#000" /></svg>
       <div className="invite-link">{link.replace("https://", "")}</div>
       <div className="import-btns">
@@ -383,7 +421,7 @@ export function NewcomerModal({ onStartNew, onJoin, onJoined, onCancel }) {
       <p>This Apple Account is new to Movirank. If you have an account here or in the app, sign in to it so your rankings stay together.</p>
       {view === "ask" ? <>
         <button className="import-btn import-btn-primary social-wide" onClick={() => setView("join")}>I already have an account</button>
-        <button className="import-btn import-btn-secondary social-wide" onClick={onStartNew}>I'm new here</button>
+        <button className="import-btn import-btn-secondary social-wide" onClick={onStartNew}>I’m new here</button>
       </> : <>
         <button className="import-btn import-btn-primary social-wide" disabled={busy} onClick={() => join()}>Sign in with Google</button>
         <form onSubmit={e => { e.preventDefault(); if (email && password && !busy) join(email, password); }}>
@@ -405,7 +443,7 @@ export function AddAppleModal({ onAdd, onClose }) {
     try { if (await onAdd()) onClose(); } catch (e) { setError(e.message); }
   }
   return (
-    <Modal title="You're signed in" onClose={onClose} closeLabel="Not now">
+    <Modal title="You’re signed in" onClose={onClose} closeLabel="Not now">
       <p>Add Apple to your account to sign in with it from now on.</p>
       {error && <div className="auth-error" role="alert">{error}</div>}
       <button className="import-btn import-btn-primary social-wide" onClick={add}>Add Sign in with Apple</button>
@@ -438,15 +476,15 @@ export function DeleteAccountModal({ username, providers, counts, onSaveCopy, on
   }
   return (
     <Modal title="Delete your account?" onClose={busy ? null : onClose} closeLabel="Cancel">
-      <p><b>This can't be undone.</b> It removes your {counts.ranked} ranked {counts.ranked === 1 ? "title" : "titles"}, your watchlists, backups, posts, reviews, likes, followers and who you follow{username ? <>, and frees <b>@{username}</b></> : null}. They go from this device too.</p>
-      <p>Copies on your other devices stay there until you clear them, but can't be uploaded again.</p>
+      <p><b>This can’t be undone.</b> It removes your {counts.ranked > 0 && <>{counts.ranked} ranked {counts.ranked === 1 ? "title" : "titles"}, your </>}watchlists, diary, backups, posts, reviews, likes, followers and who you follow{username ? <>, and frees <b>@{username}</b></> : null}. They go from this device too.</p>
+      <p>Copies on your other devices stay there until you clear them, but can’t be uploaded again.</p>
       <button className="import-btn import-btn-secondary social-wide" onClick={onSaveCopy} disabled={busy}>Save a copy of my rankings first</button>
       <form onSubmit={go}>
         <label className="social-field"><span>Type <b>{deletionPhrase(username)}</b> to confirm</span>
           <input className="auth-input" value={typed} onChange={e => setTyped(e.target.value)} autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} disabled={busy} /></label>
         {hasPassword
           ? <label className="social-field"><span>Your password</span><input className="auth-input" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} disabled={busy} /></label>
-          : <p><small>You'll be asked to sign in with {proof === "apple" ? "Apple" : "Google"} once more.</small></p>}
+          : <p><small>You’ll be asked to sign in with {proof === "apple" ? "Apple" : "Google"} once more.</small></p>}
         {error && <div className="auth-error" role="alert">{error}</div>}
         <button type="submit" className="import-btn social-wide social-delete" disabled={!ready || busy}>{busy ? "Deleting…" : "Delete my account"}</button>
       </form>
@@ -465,24 +503,30 @@ export function ReportModal({ person, ctx, onClose, onToast, post }) {
     setBusy(true);
     try {
       await ctx.social.report(ctx.uid, person.uid, reason, details, post && post._id);
-      onToast("Thanks. We'll take a look.");
+      onToast("Thanks. We’ll take a look.");
       onClose();
-    } catch (e) { console.error(e); onToast("Couldn't send the report. Try again."); setBusy(false); }
+    } catch (e) { console.error(e); onToast("Couldn’t send the report. Check your connection and try again."); setBusy(false); }
   }
   return (
     <Modal title={`Report ${person.displayName}`} onClose={onClose} closeLabel="Cancel">
-      <fieldset className="social-choice"><legend>What's wrong?</legend>
+      <fieldset className="social-choice"><legend>What’s wrong?</legend>
         {reasons.map(([id, text]) => <label key={id}><input type="radio" name="reason" checked={reason === id} onChange={() => setReason(id)} /><span><b>{text}</b></span></label>)}
       </fieldset>
       <label className="social-field"><span>Anything else? (optional)</span><textarea className="auth-input" rows={3} maxLength={500} value={details} onChange={e => setDetails(e.target.value)} /></label>
+      <p>They aren’t told. You can also block them.</p>
       <button className="import-btn import-btn-primary social-wide" disabled={busy} onClick={send}>Send report</button>
     </Modal>
   );
 }
 
+const confirmRemove = p => window.confirm(`Remove ${p.displayName} from your followers? They won’t be told, and can follow you again.`);
+
 // ─── Profile header ─────────────────────────────────────────
 export function ProfileHeader({ person, ctx, score, onToast }) {
+  // Each undefined until loaded, null when only their followers may see.
   const [lists, setLists] = useState({ followers: undefined, following: undefined });
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [open, setOpen] = useState(null);
   const [menu, setMenu] = useState(false);
   const [reporting, setReporting] = useState(false);
@@ -490,33 +534,47 @@ export function ProfileHeader({ person, ctx, score, onToast }) {
   const iFollow = connections.following.has(person.uid);
   useEffect(() => {
     let on = true;
-    setLists({ followers: undefined, following: undefined });
-    if (!uid) return;
+    setFailed(false);
+    if (!uid) return setLists({ followers: undefined, following: undefined });
     Promise.all([social.people(person.uid, "followee"), social.people(person.uid, "follower")])
-      .then(([followers, following]) => { if (on) setLists({ followers, following }); }, e => { console.error(e); if (on) setLists({ followers: null, following: null }); });
+      .then(([followers, following]) => { if (on) setLists({ followers, following }); }, e => { console.error(e); if (on) setFailed(true); });
     return () => { on = false; };
-  }, [person.uid, uid, iFollow]);
-  const count = list => (list === undefined ? "–" : list === null ? "🔒" : list.length >= 200 ? "200+" : list.length);
+  }, [person.uid, uid, iFollow, attempt]);
+  // The menu closes on Escape, or a click anywhere else.
+  const menuBox = useRef(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = e => { if (e.type === "keydown" ? e.key === "Escape" : !(menuBox.current && menuBox.current.contains(e.target))) setMenu(false); };
+    document.addEventListener("keydown", close);
+    document.addEventListener("click", close);
+    return () => { document.removeEventListener("keydown", close); document.removeEventListener("click", close); };
+  }, [menu]);
+  // A count that couldn't load shows a dash; tapping it tries again.
+  const show = side => (lists[side] ? setOpen(side) : setAttempt(n => n + 1));
+  const shut = side => !lists[side] && !(failed && lists[side] === undefined);
+  const count = list => (list === undefined ? "–" : list === null ? <span role="img" aria-label="Only for approved followers">🔒</span> : list.length >= 200 ? "200+" : list.length);
   const followsMe = connections.followers.has(person.uid);
   const blocked = connections.blocked.has(person.uid);
   return (
     <div className="profile-social">
       <div className="person-username">@{person.username}{followsMe && <span className="follows-you">Follows you</span>}</div>
       {uid && <div className="profile-counts">
-        <button disabled={!lists.followers} onClick={() => setOpen("followers")}><b>{count(lists.followers)}</b> {lists.followers && lists.followers.length === 1 ? "follower" : "followers"}</button>
-        <button disabled={!lists.following} onClick={() => setOpen("following")}><b>{count(lists.following)}</b> following</button>
+        <button disabled={shut("followers")} onClick={() => show("followers")}><b>{count(lists.followers)}</b> {lists.followers && lists.followers.length === 1 ? "follower" : "followers"}</button>
+        <button disabled={shut("following")} onClick={() => show("following")}><b>{count(lists.following)}</b> following</button>
         {score != null && <MatchChip score={score} name={person.displayName} className="profile-match"><b>{score}%</b> match</MatchChip>}
       </div>}
+      <div ref={menuBox}>
       <div className="profile-actions">
         <FollowButton person={person} ctx={ctx} />
         {uid && uid !== person.uid && <button className="follow-btn" aria-haspopup="menu" aria-expanded={menu} aria-label="More" onClick={() => setMenu(m => !m)}>•••</button>}
       </div>
       {menu && <div className="social-links profile-menu" role="menu">
-        {followsMe && <button role="menuitem" onClick={() => { setMenu(false); act.removeFollower(person); }}>Remove follower</button>}
-        <button role="menuitem" onClick={() => { setMenu(false); if (blocked) act.unblock(person); else if (window.confirm(`Block ${person.displayName}? You'll stop following each other, and they won't be told.`)) act.block(person); }}>{blocked ? "Unblock" : "Block"}</button>
+        {followsMe && <button role="menuitem" onClick={() => { setMenu(false); if (confirmRemove(person)) act.removeFollower(person); }}>Remove follower</button>}
+        <button role="menuitem" onClick={() => { setMenu(false); if (blocked) act.unblock(person); else if (window.confirm(`Block ${person.displayName}? You’ll stop following each other, and they won’t be told.`)) act.block(person); }}>{blocked ? "Unblock" : "Block"}</button>
         <button role="menuitem" onClick={() => { setMenu(false); setReporting(true); }}>Report</button>
       </div>}
-      {open && <PeopleModal title={open === "followers" ? "Followers" : "Following"} uids={lists[open]} ctx={ctx} onClose={() => setOpen(null)} />}
+      </div>
+      {open && <PeopleModal title={open === "followers" ? "Followers" : "Following"} uids={lists[open]} sorted ctx={ctx} onClose={() => setOpen(null)} />}
       {reporting && <ReportModal person={person} ctx={ctx} onClose={() => setReporting(false)} onToast={onToast} />}
     </div>
   );
@@ -535,12 +593,29 @@ function ReviewText({ review, mine }) {
   return <p className="review-text">{review.text}</p>;
 }
 
+// The text boxes holding a review that would be lost.
+const unsavedReviews = new Set();
+// False when they'd rather keep writing. Ask before closing `inside`, a selector for
+// whatever holds the editor.
+export const mayLeaveReview = inside => ![...unsavedReviews].some(box => box.closest(inside)) || confirmDiscard();
+const confirmDiscard = () => window.confirm("Discard your review? What you’ve written won’t be saved.");
+
 function ReviewEditor({ review, onSave, onCancel }) {
   const [text, setText] = useState(review ? review.text : "");
   const [spoilers, setSpoilers] = useState(review ? !!review.spoilers : false);
   const [busy, setBusy] = useState(false);
   const n = reviewLength(text);
   const problem = reviewProblem(text);
+  const box = useRef(null);
+  const changed = cleanReview(text) !== (review ? cleanReview(review.text) : "");
+  useEffect(() => {
+    if (!changed) return;
+    const words = box.current;
+    unsavedReviews.add(words);
+    const ask = e => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", ask);
+    return () => { unsavedReviews.delete(words); window.removeEventListener("beforeunload", ask); };
+  }, [changed]);
   async function save() {
     if (problem) return;
     setBusy(true);
@@ -548,7 +623,7 @@ function ReviewEditor({ review, onSave, onCancel }) {
   }
   return (
     <div className="review-editor">
-      <textarea className="auth-input" rows={4} autoFocus value={text} onChange={e => setText(e.target.value)}
+      <textarea ref={box} className="auth-input" rows={4} autoFocus value={text} onChange={e => setText(e.target.value)}
         placeholder="What did you think?" aria-label="Your review" />
       <div className="review-editor-row">
         <label className="review-spoiler-check"><input type="checkbox" checked={spoilers} onChange={e => setSpoilers(e.target.checked)} /> Has spoilers</label>
@@ -556,7 +631,7 @@ function ReviewEditor({ review, onSave, onCancel }) {
       </div>
       {n > 0 && n <= REVIEW_LIMIT && problem && <p className="review-problem" role="alert">{problem}</p>}
       <div className="review-editor-row">
-        <button className="title-page-btn" onClick={onCancel} disabled={busy}>Cancel</button>
+        <button className="title-page-btn" onClick={() => { if (!changed || confirmDiscard()) onCancel(); }} disabled={busy}>Cancel</button>
         <button className="title-page-btn primary" onClick={save} disabled={busy || !!problem}>{busy ? "Saving…" : review ? "Save" : "Post review"}</button>
       </div>
     </div>
@@ -571,21 +646,27 @@ export function TitleReviews({ ctx, movie, isTV, myRank, startWriting, timeAgo }
   const [writing, setWriting] = useState(!!startWriting);
   const [reporting, setReporting] = useState(null);
   const [again, setAgain] = useState(0);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!ctx.social || !movie) return;
     let on = true;
-    ctx.social.reviewsOf(movie.id, isTV, ctx.uid, following).then(r => { if (on) setReviews(r); });
+    setFailed(false);
+    ctx.social.reviewsOf(movie.id, isTV, ctx.uid, following).then(r => { if (on) setReviews(r); }, e => { console.error("Reviews couldn't load:", e); if (on) setFailed(true); });
     return () => { on = false; };
   }, [movie && movie.id, isTV, ctx.uid, following.join(), again]);
   useEffect(() => { if (startWriting) setWriting(true); }, [startWriting]);
   const shown = useMemo(() => titleReviews(reviews || [], ctx.uid, new Set(following), ctx.connections.blocked), [reviews, following, ctx.connections.blocked, ctx.uid]);
-  const people = usePeople(ctx, reviews ? [...new Set(shown.map(r => r.uid))] : null);
+  const authors = usePeople(ctx, reviews ? [...new Set(shown.map(r => r.uid))] : null);
+  const { people } = authors;
   if (!ctx.social || !movie) return null;
   const mine = shown.find(r => r.uid === ctx.uid) || null;
   const canWrite = !!ctx.uid && myRank != null;
   const named = new Map((people || []).map(p => [p.uid, p]));
-  const others = shown.filter(r => r.uid !== ctx.uid);
-  if (reviews && !others.length && !mine && !canWrite) return null;
+  const others = shown.filter(r => r.uid !== ctx.uid && named.has(r.uid));
+  const count = others.length + (mine ? 1 : 0);
+  // Never offer to write one before knowing whether there is one already.
+  const writable = !!reviews && (canWrite || !!mine);
+  if (reviews && people && !others.length && !mine && !canWrite) return null;
 
   async function save(text, spoilers) {
     if (ctx.needUsername()) return false;
@@ -597,7 +678,7 @@ export function TitleReviews({ ctx, movie, isTV, myRank, startWriting, timeAgo }
       return true;
     } catch (e) {
       console.error(e);
-      ctx.toast("Couldn't save the review. Check your connection and try again.");
+      ctx.toast("Couldn’t save the review. Check your connection and try again.");
       return false;
     }
   }
@@ -607,20 +688,22 @@ export function TitleReviews({ ctx, movie, isTV, myRank, startWriting, timeAgo }
       await ctx.social.deleteReview(mine);
       setAgain(a => a + 1);
       ctx.toast("Review deleted");
-    } catch (e) { console.error(e); ctx.toast("Couldn't delete the review. Try again."); }
+    } catch (e) { console.error(e); ctx.toast("Couldn’t delete the review. Check your connection and try again."); }
   }
   const head = (r, person) => (
     <div className="review-head">
-      <button className="feed-avatar" aria-label={`See ${person.displayName}'s profile`} onClick={() => ctx.onViewProfile(r.uid)}><Avatar person={person} size={28} /></button>
-      <button className="review-name" onClick={() => ctx.onViewProfile(r.uid)}>{r.uid === ctx.uid ? "You" : person.displayName}</button>
+      {r.uid === ctx.uid ? <><Avatar person={person} size={28} /><span className="review-name">You</span></> : <>
+        <button className="feed-avatar" aria-label={`See ${person.displayName}’s profile`} onClick={() => ctx.onViewProfile(r.uid)}><Avatar person={person} size={28} /></button>
+        <button className="review-name" onClick={() => ctx.onViewProfile(r.uid)}>{person.displayName}</button>
+      </>}
       {Number.isInteger(r.rank) && <span className="review-rank">{r.uid === ctx.uid ? "rank" : "ranks"} it #{r.rank}</span>}
       <span className="activity-time">{timeAgo(r.at)}{r.editedAt ? " · edited" : ""}</span>
     </div>
   );
   return (
     <section className="reviews" aria-label="Reviews">
-      <h3 className="reviews-title">Reviews{others.length + (mine ? 1 : 0) > 0 ? ` (${others.length + (mine ? 1 : 0)})` : ""}</h3>
-      {writing && canWrite ? <ReviewEditor review={mine} onSave={save} onCancel={() => setWriting(false)} />
+      <h3 className="reviews-title">Reviews{people && count > 0 ? ` (${count})` : ""}</h3>
+      {writing && writable ? <ReviewEditor key={mine ? "edit" : "new"} review={mine} onSave={save} onCancel={() => setWriting(false)} />
         : mine ? (
           <div className="review mine">
             {head(mine, { ...ctx.identity(), uid: ctx.uid })}
@@ -631,8 +714,8 @@ export function TitleReviews({ ctx, movie, isTV, myRank, startWriting, timeAgo }
               <button onClick={remove}>Delete</button>
             </div>
           </div>
-        ) : canWrite ? <button className="title-page-btn review-write" onClick={() => { if (!ctx.needUsername()) setWriting(true); }}>Write a review</button> : null}
-      {!reviews ? <Loading /> : others.filter(r => named.has(r.uid)).map(r => (
+        ) : writable ? <button className="title-page-btn review-write" onClick={() => { if (!ctx.needUsername()) setWriting(true); }}>Write a review</button> : null}
+      {failed || authors.failed ? <Failed what="reviews" onRetry={() => { setAgain(a => a + 1); authors.retry(); }} /> : !reviews || !people ? <Loading /> : others.map(r => (
         <div key={r._id} className="review">
           {head(r, named.get(r.uid))}
           <ReviewText review={r} />
@@ -672,16 +755,18 @@ function WatchForm({ entry, rewatch, onSave, onCancel, onRemove }) {
 }
 
 // On a title's page: when I watched it, and a way to add another.
-export function TitleDiary({ ctx, movie, isTV, isRanked }) {
+export function TitleDiary({ ctx, movie, isTV }) {
   const [watches, setWatches] = useState(null);
+  const [failed, setFailed] = useState(false);
   const [editing, setEditing] = useState(null);
   const [again, setAgain] = useState(0);
   const signedIn = !!(ctx.social && ctx.uid);
   useEffect(() => {
     if (!signedIn || !movie) return;
     let on = true;
+    setFailed(false);
     ctx.social.watchesOfTitle(ctx.uid, movie.id, isTV).then(w => { if (on) setWatches(sortDiary(w)); },
-      e => { console.error("Diary couldn't load:", e); if (on) setWatches([]); });
+      e => { console.error("Diary couldn't load:", e); if (on) setFailed(true); });
     return () => { on = false; };
   }, [ctx.uid, movie && movie.id, isTV, again]);
   if (!signedIn || !movie) return null;
@@ -694,7 +779,7 @@ export function TitleDiary({ ctx, movie, isTV, isRanked }) {
       return true;
     } catch (e) {
       console.error(e);
-      ctx.toast("Couldn't update your diary. Check your connection and try again.");
+      ctx.toast("Couldn’t update your diary. Check your connection and try again.");
       return false;
     }
   }
@@ -703,10 +788,11 @@ export function TitleDiary({ ctx, movie, isTV, isRanked }) {
     <section className="diary" aria-label="Diary">
       <div className="diary-head">
         <h3 className="reviews-title">Diary</h3>
-        {editing === null && <button className="title-page-btn" onClick={() => setEditing("new")}>Log a watch</button>}
+        {watches && editing === null && <button className="title-page-btn" onClick={() => setEditing("new")}>Log a watch</button>}
       </div>
-      {editing === "new" && <WatchForm rewatch={seenBefore(list, movie.id, isTV, isRanked)} onCancel={() => setEditing(null)}
+      {editing === "new" && <WatchForm rewatch={seenBefore(list, movie.id, isTV)} onCancel={() => setEditing(null)}
         onSave={w => act(() => ctx.social.logWatch(ctx.uid, { movie, isTV, ...w }), "Added to your diary")} />}
+      {failed ? <Failed what="your diary" onRetry={() => setAgain(a => a + 1)} /> : !watches && <Loading />}
       {watches && !list.length && editing !== "new" && <p className="diary-empty">Keep track of when you watched it.</p>}
       {list.map(w => editing && editing._id === w._id
         ? <WatchForm key={w._id} entry={w} onCancel={() => setEditing(null)}
@@ -724,22 +810,23 @@ export function TitleDiary({ ctx, movie, isTV, isRanked }) {
 export function DiaryList({ ctx, uid, onMovieClick }) {
   const [entries, setEntries] = useState(null);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!ctx.social) return;
     let on = true;
     setEntries(null);
     setFailed(false);
-    ctx.social.diary(uid).then(e => { if (on) setEntries(e); }, e => { console.error("Diary couldn't load:", e); if (on) setFailed(true); });
+    ctx.social.diary(uid, ctx.uid).then(e => { if (on) setEntries(e); }, e => { console.error("Diary couldn't load:", e); if (on) setFailed(true); });
     return () => { on = false; };
-  }, [uid]);
-  if (failed) return <p className="diary-empty">Couldn't load the diary.</p>;
+  }, [uid, ctx.uid, attempt]);
+  if (failed) return <Failed what="the diary" onRetry={() => setAttempt(n => n + 1)} />;
   if (!entries) return <Loading />;
-  if (!entries.length) return <p className="diary-empty">{uid === ctx.uid ? "Nothing logged yet. Log a watch from any title's page." : "Nothing logged yet."}</p>;
+  if (!entries.length) return <p className="diary-empty">{uid === ctx.uid ? "Nothing logged yet. Log a watch from any title’s page." : "Nothing logged yet."}</p>;
   return (
     <div className="diary-list">
-      {diaryMonths(entries).map(m => (
-        <section key={m.month} aria-label={m.month}>
-          <h3 className="diary-month">{new Date(m.month + "-01T12:00:00").toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h3>
+      {diaryMonths(entries).map(m => ({ ...m, name: new Date(m.month + "-01T12:00:00").toLocaleDateString(undefined, { month: "long", year: "numeric" }) })).map(m => (
+        <section key={m.month} aria-label={m.name}>
+          <h3 className="diary-month">{m.name}</h3>
           {m.entries.map(e => {
             const date = new Date(e.day + "T12:00:00");
             const movie = { id: e.titleId, title: e.title, year: e.year, poster: e.poster };
@@ -764,10 +851,9 @@ function Likes({ ev, likers, ctx, onToggle, onShow }) {
   const mine = ev.uid === ctx.uid;
   const liked = likers.includes(ctx.uid);
   const n = likers.length;
-  const who = ev.displayName || "this";
   return (
-    <div className="like-group" onClick={e => e.stopPropagation()}>
-      {!mine && <button className={"like-btn" + (liked ? " liked" : "")} aria-pressed={liked} aria-label={liked ? "Unlike" : "Like"}
+    <div className={"like-group" + (mine ? " mine" : "")} onClick={e => e.stopPropagation()}>
+      {!mine && <button className={"like-btn" + (liked ? " liked" : "")} aria-pressed={liked} aria-label="Like"
         title={liked ? "Unlike" : "Like"} onClick={() => onToggle(ev, liked)}>{liked ? "♥" : "♡"}</button>}
       {n > 0 && <button className="like-count" aria-label={`${n} ${n === 1 ? "like" : "likes"}. See who liked it.`} onClick={() => onShow(ev)}>{mine && "♥ "}{n}</button>}
     </div>
@@ -776,23 +862,24 @@ function Likes({ ev, likers, ctx, onToggle, onShow }) {
 
 function FeedPost({ ev, person, ctx, onMovieClick, timeAgo, likes }) {
   const label = ev.isTV ? "TV show" : "movie";
-  const name = <strong>{person ? person.displayName : ev.displayName}</strong>;
+  const who = (person && person.displayName) || ev.displayName || "Someone";
+  const name = <strong>{who}</strong>;
   const ending = n => (n % 100 >= 11 && n % 100 <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th");
   const text = ev.type === "ranked" && ev.movie ? <>{name} ranked <strong>{ev.movie.title}</strong> at #{ev.rank}{ev.isTV ? " (TV)" : ""}</>
     : ev.type === "top10" ? <>{name}’s top 10 {ev.isTV ? "TV shows" : "movies"} changed</>
-    : ev.type === "milestone" ? <>🎉 {name} ranked their {ev.count}{ending(ev.count)} {label}!</>
-    : ev.type === "joined" ? <>{name} joined Movirank!</>
+    : ev.type === "milestone" ? <>🎉 {name} ranked their {ev.count}{ending(ev.count)} {label}</>
+    : ev.type === "joined" ? <>{name} joined Movirank</>
     : ev.type === "review" && ev.movie ? <>{name} reviewed <strong>{ev.movie.title}</strong>{ev.isTV ? " (TV)" : ""}{Number.isInteger(ev.rank) ? <span className="review-rank"> · ranks it #{ev.rank}</span> : null}</> : null;
   if (!text) return null;
   const aboutTitle = (ev.type === "ranked" || ev.type === "review") && ev.movie;
   const open = aboutTitle ? () => onMovieClick(ev.movie, !!ev.isTV) : () => ctx.onViewProfile(ev.uid);
   return (
     <div className="activity-item clickable" role="button" tabIndex={0} onClick={open} onKeyDown={e => { if (e.key === "Enter" && e.target === e.currentTarget) open(); }}>
-      <button className="feed-avatar" aria-label={`See ${person ? person.displayName : ev.displayName}'s profile`} onClick={e => { e.stopPropagation(); ctx.onViewProfile(ev.uid); }}><Avatar person={person || ev} size={34} /></button>
+      <button className="feed-avatar" aria-label={`See ${who}’s profile`} onClick={e => { e.stopPropagation(); ctx.onViewProfile(ev.uid); }}><Avatar person={person || ev} size={34} /></button>
       <div className="activity-text">{text}{ev.type === "review" && <ReviewText review={ev} mine={ev.uid === ctx.uid} />}</div>
       {aboutTitle && ev.movie.poster && <img src={"https://image.tmdb.org/t/p/w92" + ev.movie.poster} alt="" className="activity-poster" />}
       <div className="activity-time">{timeAgo(ev.timestamp)}</div>
-      {likes && <Likes ev={{ ...ev, displayName: person ? person.displayName : ev.displayName }} ctx={ctx} {...likes} />}
+      {likes ? <Likes ev={ev} ctx={ctx} {...likes} /> : <div className="like-group" />}
     </div>
   );
 }
@@ -802,6 +889,8 @@ function Feed({ ctx, onMovieClick, timeAgo, onFind, onLoaded }) {
   const uids = useMemo(() => [...connections.following.keys(), uid].sort(), [connections.following, uid]);
   const key = uids.join();
   const [posts, setPosts] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [people, setPeople] = useState(new Map());
   const [shown, setShown] = useState(20);
   const [likes, setLikes] = useState(new Map()); // post id -> [{ liker, at }]
@@ -809,12 +898,13 @@ function Feed({ ctx, onMovieClick, timeAgo, onFind, onLoaded }) {
   useEffect(() => {
     if (!connections.ready) return;
     let on = true;
-    social.feed(uids, 60).then(async p => {
+    setFailed(false);
+    social.feed(uids, 60, uid).then(async p => {
       const cards = await social.getCards([...new Set(p.map(e => e.uid))]);
       if (on) { setPeople(cards); setPosts(p); }
-    }).catch(e => { console.error("Feed couldn't load:", e); if (on) setPosts([]); }).finally(() => { if (on && onLoaded) onLoaded(); });
+    }).catch(e => { console.error("Feed couldn't load:", e); if (on) setFailed(true); }).finally(() => { if (on && onLoaded) onLoaded(); });
     return () => { on = false; };
-  }, [key, connections.ready]);
+  }, [key, connections.ready, attempt]);
   // Likes for the posts on screen, as more are shown.
   useEffect(() => {
     if (!posts) return;
@@ -824,8 +914,10 @@ function Feed({ ctx, onMovieClick, timeAgo, onFind, onLoaded }) {
     social.likes(want).then(got => { if (on) setLikes(m => new Map([...m, ...got])); });
     return () => { on = false; };
   }, [posts, shown]);
+  const sending = useRef(new Set());
   async function toggle(ev, liked) {
-    if (ctx.needUsername()) return;
+    if (ctx.needUsername() || sending.current.has(ev._id)) return;
+    sending.current.add(ev._id);
     const before = likes.get(ev._id) || [];
     const after = liked ? before.filter(l => l.liker !== uid) : [...before, { liker: uid, at: Date.now() }];
     setLikes(m => new Map(m).set(ev._id, after));
@@ -834,49 +926,80 @@ function Feed({ ctx, onMovieClick, timeAgo, onFind, onLoaded }) {
     } catch (e) {
       console.error(e);
       setLikes(m => new Map(m).set(ev._id, before));
-      ctx.toast(liked ? "Couldn't take the like back. Try again." : "Couldn't like that. Check your connection and try again.");
+      ctx.toast(liked ? "Couldn’t take the like back. Try again." : "Couldn’t like that. Check your connection and try again.");
     }
+    sending.current.delete(ev._id);
   }
+  if (failed) return <Failed what="your feed" onRetry={() => setAttempt(n => n + 1)} />;
   if (!posts) return <Loading />;
-  const others = posts.filter(p => p.uid !== uid);
+  // Someone just unfollowed goes at once; the rest of the posts follow.
+  const list = posts.filter(p => p.uid === uid || connections.following.has(p.uid));
+  const others = list.filter(p => p.uid !== uid);
   const likersOf = ev => visibleLikers(likes.get(ev._id) || [], connections.blocked);
   return (
     <>
-      {connections.following.size === 0 && <Empty><p>Your feed shows what people you follow are ranking.</p><button className="import-btn import-btn-primary" onClick={onFind}>Find people</button></Empty>}
+      {connections.following.size === 0 && <Empty><p>Follow people to see what they’re ranking.</p><button className="import-btn import-btn-primary" onClick={onFind}>Find people</button></Empty>}
       {connections.following.size > 0 && others.length === 0 && <Empty><p>Nothing yet from the people you follow.</p></Empty>}
       <div className="activity-feed">
-        {posts.slice(0, shown).map(ev => <FeedPost key={ev._id} ev={ev} person={people.get(ev.uid)} ctx={ctx} onMovieClick={onMovieClick} timeAgo={timeAgo}
+        {list.slice(0, shown).map(ev => <FeedPost key={ev._id} ev={ev} person={people.get(ev.uid)} ctx={ctx} onMovieClick={onMovieClick} timeAgo={timeAgo}
           likes={likes.has(ev._id) ? { likers: likersOf(ev), onToggle: toggle, onShow: setShowing } : null} />)}
-        {posts.length > shown && <button className="activity-more" onClick={() => setShown(s => s + 20)}>Show more</button>}
+        {list.length > shown && <button className="activity-more" onClick={() => setShown(s => s + 20)}>Show more</button>}
       </div>
       {showing && <PeopleModal title="Liked by" uids={likersOf(showing)} ctx={ctx} onClose={() => setShowing(null)} />}
     </>
   );
 }
 
-// Likes on my posts and new followers, newest first. Loaded when the Feed tab
-// opens and again whenever Activity does.
-function useActivity(ctx, active) {
-  const [likes, setLikes] = useState(null);
+// Likes on my posts and new followers, newest first, and how much of it is new since
+// Activity was last opened on this device. Kept by the App, for the Feed tab's count.
+export function useActivity(ctx, on) {
+  const uid = on ? ctx.uid : null;
+  const [found, setFound] = useState(null); // { uid, likes }
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!ctx.uid) return;
+    if (!uid) return;
     let on = true;
-    ctx.social.likesOnMine(ctx.uid).then(l => { if (on) { setLikes(l); setFailed(false); } }, e => { console.error("Activity couldn't load:", e); if (on) setFailed(true); });
+    ctx.social.likesOnMine(uid).then(likes => { if (on) { setFound({ uid, likes }); setFailed(false); } }, e => { console.error("Activity couldn't load:", e); if (on) setFailed(true); });
     return () => { on = false; };
-  }, [ctx.uid, active]);
-  const items = useMemo(() => activityItems(likes || [], ctx.connections.followers, ctx.uid, ctx.connections.blocked),
-    [likes, ctx.connections.followers, ctx.connections.blocked, ctx.uid]);
-  return { items, ready: likes !== null && ctx.connections.ready, failed };
+  }, [uid, attempt]);
+  const likes = found && found.uid === uid ? found.likes : null;
+  const items = useMemo(() => activityItems(likes || [], ctx.connections.followers, uid, ctx.connections.blocked),
+    [likes, ctx.connections.followers, ctx.connections.blocked, uid]);
+
+  // `before` is the look before this one: what came after it is marked new until
+  // Activity is opened again.
+  const key = uid ? "movi-activity-seen-" + uid : null;
+  const [seen, setSeen] = useState({ at: Infinity, before: Infinity });
+  useEffect(() => {
+    if (!key) return setSeen({ at: Infinity, before: Infinity });
+    let at = 0;
+    try { at = Number(localStorage.getItem(key)) || 0; } catch { /* private window */ }
+    // A first visit has nothing new.
+    if (!at) { at = Date.now(); try { localStorage.setItem(key, String(at)); } catch { /* private window */ } }
+    setSeen({ at, before: at });
+  }, [key]);
+  const reload = useCallback(() => { setFailed(false); setAttempt(n => n + 1); }, []);
+  function look() {
+    // Up to the newest too, in case the server's clock runs ahead of this one.
+    const now = Math.max(Date.now(), ...items.map(i => i.at));
+    try { localStorage.setItem(key, String(now)); } catch { /* private window */ }
+    setSeen(s => ({ at: now, before: s.at }));
+    reload();
+  }
+  const ready = likes !== null && ctx.connections.ready;
+  return { items, ready, failed, reload, look, since: seen.before,
+    fresh: ready ? unseen(items, seen.at) : 0, freshLikes: ready ? unseen(items.filter(i => i.kind === "like"), seen.at) : 0 };
 }
 
-function Activity({ ctx, activity, since, onMovieClick, timeAgo }) {
-  const people = usePeople(ctx, activity.ready ? [...new Set(activity.items.map(i => i.uid))] : null);
-  if (activity.failed && !activity.ready) return <Empty><p>Activity couldn't load. Check your connection and try again.</p></Empty>;
+function Activity({ ctx, activity, onMovieClick, timeAgo }) {
+  const { since } = activity;
+  const { people, failed, retry } = usePeople(ctx, activity.ready ? [...new Set(activity.items.map(i => i.uid))] : null);
+  if (activity.failed || failed) return <Failed what="your activity" onRetry={() => { activity.reload(); retry(); }} />;
   if (!activity.ready || !people) return <Loading />;
   const named = new Map(people.map(p => [p.uid, p]));
   const items = activity.items.filter(i => named.has(i.uid));
-  if (!items.length) return <Empty><p>When people like your posts or follow you, you'll see it here.</p></Empty>;
+  if (!items.length) return <Empty><p>When people like your posts or follow you, you’ll see it here.</p></Empty>;
   return (
     <div className="activity-feed">
       {items.map(i => {
@@ -887,7 +1010,7 @@ function Activity({ ctx, activity, since, onMovieClick, timeAgo }) {
         return (
           <div key={i.kind + i.uid + (post ? post._id : "")} className={"activity-item clickable" + (i.at > since ? " unseen" : "")} role="button" tabIndex={0} onClick={open}
             onKeyDown={e => { if (e.key === "Enter" && e.target === e.currentTarget) open(); }}>
-            <button className="feed-avatar" aria-label={`See ${person.displayName}'s profile`} onClick={e => { e.stopPropagation(); ctx.onViewProfile(i.uid); }}><Avatar person={person} size={34} /></button>
+            <button className="feed-avatar" aria-label={`See ${person.displayName}’s profile`} onClick={e => { e.stopPropagation(); ctx.onViewProfile(i.uid); }}><Avatar person={person} size={34} /></button>
             <div className="activity-text">{i.kind === "like" ? <><strong>{person.displayName}</strong> liked {likedWhat(post)}</> : <><strong>{person.displayName}</strong> started following you</>}</div>
             {aboutTitle && post.movie.poster && <img src={"https://image.tmdb.org/t/p/w92" + post.movie.poster} alt="" className="activity-poster" />}
             {i.kind === "follow" && <FollowButton person={person} ctx={ctx} small />}
@@ -900,16 +1023,24 @@ function Activity({ ctx, activity, since, onMovieClick, timeAgo }) {
 }
 
 function Requests({ ctx }) {
-  const uids = [...ctx.connections.requests.keys()];
-  const people = usePeople(ctx, uids);
+  const { requests } = ctx.connections;
+  const uids = [...requests].sort((a, b) => b[1] - a[1]).map(([u]) => u);
+  const { people, failed, retry } = usePeople(ctx, uids);
+  const [busy, setBusy] = useState(false);
   if (!uids.length) return null;
+  async function answer(e, work) {
+    e.stopPropagation();
+    setBusy(true);
+    await work();
+    setBusy(false);
+  }
   return (
     <div className="social-card">
       <div className="community-section-label">Follow requests</div>
-      {!people ? <Loading /> : people.map(p => <PersonRow key={p.uid} person={p} ctx={ctx} actions={<>
-        <button className="follow-btn small primary" onClick={e => { e.stopPropagation(); ctx.act.approve(p); }}>Approve</button>
-        <button className="follow-btn small" onClick={e => { e.stopPropagation(); ctx.act.removeFollower(p, true); }}>Decline</button>
-      </>} />)}
+      {failed ? <Failed what="these people" onRetry={retry} /> : !people ? <Loading /> : people.filter(p => requests.has(p.uid)).map(p => <PersonRow key={p.uid} person={p} ctx={ctx} actions={<div className="person-actions">
+        <button className="follow-btn small primary" aria-label={`Approve ${p.displayName}`} disabled={busy} onClick={e => answer(e, () => ctx.act.approve(p))}>Approve</button>
+        <button className="follow-btn small" aria-label={`Decline ${p.displayName}`} disabled={busy} onClick={e => answer(e, () => ctx.act.removeFollower(p, true))}>Decline</button>
+      </div>} />)}
     </div>
   );
 }
@@ -918,13 +1049,14 @@ function Requests({ ctx }) {
 // Dismissing someone takes them off this list only; they still follow you.
 function NewFollowers({ ctx, since, dismissed, onDismiss }) {
   const uids = [...ctx.connections.followers].filter(([u, at]) => at > since && !(dismissed[u] >= at)).sort((a, b) => b[1] - a[1]).map(([u]) => u).slice(0, 5);
-  const people = usePeople(ctx, uids);
-  if (!uids.length || !people || !people.length) return null;
-  const shown = people.filter(p => uids.includes(p.uid));
-  if (!shown.length) return null;
+  const { people, failed, retry } = usePeople(ctx, uids);
+  if (!uids.length || (!people && !failed)) return null;
+  const shown = failed ? [] : people.filter(p => uids.includes(p.uid));
+  if (!shown.length && !failed) return null;
   return (
     <div className="social-card">
       <div className="community-section-label">New followers</div>
+      {failed && <Failed what="these people" onRetry={retry} />}
       {shown.map(p => <PersonRow key={p.uid} person={p} ctx={ctx} actions={<div className="person-actions">
         <FollowButton person={p} ctx={ctx} small />
         <button className="dismiss-btn" aria-label={`Dismiss ${p.displayName}. They still follow you.`} title="Dismiss"
@@ -938,50 +1070,54 @@ function NewFollowers({ ctx, since, dismissed, onDismiss }) {
 function Followers({ ctx, onFind }) {
   const { connections, act } = ctx;
   const uids = [...connections.followers].sort((a, b) => b[1] - a[1]).map(([u]) => u);
-  const people = usePeople(ctx, connections.ready ? uids : null);
+  const { people, failed, retry } = usePeople(ctx, connections.ready ? uids : null);
+  if (failed) return <Failed what="your followers" onRetry={retry} />;
   if (!connections.ready || (uids.length && !people)) return <Loading />;
   if (!uids.length) return <Empty><p>No followers yet. Invite friends to follow you.</p><button className="import-btn import-btn-primary" onClick={onFind}>Find people</button></Empty>;
   return (
     <div className="social-card">
       {people.filter(p => connections.followers.has(p.uid)).map(p => <PersonRow key={p.uid} person={p} ctx={ctx} actions={<div className="person-actions">
         <FollowButton person={p} ctx={ctx} small />
-        <button className="follow-btn small" onClick={e => {
+        <button className="follow-btn small" aria-label={`Remove ${p.displayName}`} onClick={e => {
           e.stopPropagation();
-          if (window.confirm(`Remove ${p.displayName} from your followers? They won't be told, and can follow you again.`)) act.removeFollower(p);
+          if (confirmRemove(p)) act.removeFollower(p);
         }}>Remove</button>
       </div>} />)}
     </div>
   );
 }
 
-function Following({ ctx, myMovies, myTv, me, tools, onFind }) {
+function Following({ ctx, myMovies, myTv, watchlistCounts, me, tools, onFind }) {
   const { social, connections } = ctx;
   const uids = useMemo(() => [...connections.following.keys()], [connections.following]);
-  const people = usePeople(ctx, connections.ready ? uids : null);
+  const { people, failed, retry } = usePeople(ctx, connections.ready ? uids : null);
   const [profiles, setProfiles] = useState(null);
   const key = uids.join();
   useEffect(() => {
     let on = true;
-    social.visibleProfiles(uids.slice(0, 50)).then(p => { if (on) setProfiles(p); });
+    social.visibleProfiles(uids.slice(0, 50)).then(p => { if (on) setProfiles(p); },
+      // Only the match percentages and awards are missing.
+      e => { console.error("Rankings couldn't load:", e); });
     return () => { on = false; };
   }, [key]);
   const extra = useMemo(() => {
     if (!profiles || !people) return null;
     const named = new Map(people.map(p => [p.uid, p]));
     const all = [...profiles.map(p => ({ ...p, displayName: named.has(p.uid) ? named.get(p.uid).displayName : p.displayName })),
-      { uid: ctx.uid, ...me, movies: myMovies, tvShows: myTv, movieCount: myMovies.length, tvShowCount: myTv.length }];
+      { uid: ctx.uid, ...me, movies: myMovies, tvShows: myTv, movieCount: myMovies.length, tvShowCount: myTv.length, ...watchlistCounts }];
     return {
       trophies: tools.computeTrophies(all), badges: tools.computePersonalBadges(all),
       scores: new Map(profiles.map(p => [p.uid, tools.computeCompatibility(myMovies, myTv, p.movies || [], p.tvShows || [])])),
     };
   }, [profiles, people, myMovies, myTv]);
-  if (!people) return <Loading />;
-  if (!people.length) return <Empty><p>You aren't following anyone yet.</p><button className="import-btn import-btn-primary" onClick={onFind}>Find people</button></Empty>;
+  if (failed) return <Failed what="the people you follow" onRetry={retry} />;
+  if (!connections.ready || !people) return <Loading />;
+  if (!people.length) return <Empty><p>You aren’t following anyone yet.</p><button className="import-btn import-btn-primary" onClick={onFind}>Find people</button></Empty>;
   const score = p => (extra && extra.scores.get(p.uid) != null ? extra.scores.get(p.uid) : null);
-  const sorted = [...people].sort((a, b) => (score(b) ?? -1) - (score(a) ?? -1) || a.displayName.localeCompare(b.displayName));
+  const sorted = [...people].sort((a, b) => (score(b) ?? -1) - (score(a) ?? -1) || byName(a, b));
   return (
     <>
-      {extra && <tools.TrophyShelf title="Awards among people you follow" trophies={extra.trophies} onViewProfile={ctx.onViewProfile} />}
+      {extra && <tools.TrophyShelf title="Awards among people you follow" trophies={extra.trophies} uid={ctx.uid} onViewProfile={ctx.onViewProfile} />}
       <div className="person-list">{sorted.map(p => <PersonRow key={p.uid} person={p} ctx={ctx} score={score(p)} badge={extra && extra.badges.get(p.uid)} />)}</div>
     </>
   );
@@ -996,8 +1132,11 @@ let keptSuggestions = null; // { uid, at, found }
 function useSuggestions(ctx, library, start) {
   const { social, uid, connections } = ctx;
   const [found, setFound] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!connections.ready || !start || found) return;
+    setFailed(false);
     const kept = keptSuggestions;
     if (kept && kept.uid === uid && Date.now() - kept.at < 5 * 60 * 1000) {
       // Not anyone followed since.
@@ -1006,7 +1145,8 @@ function useSuggestions(ctx, library, start) {
       return;
     }
     let on = true;
-    const safe = (promise, what) => promise.catch(e => { console.error(`${what} suggestions couldn't load:`, e); return []; });
+    let problem = null;
+    const safe = (promise, what) => promise.catch(e => { console.error(`${what} suggestions couldn't load:`, e); problem = e; return []; });
     Promise.all([
       social.suggestFollowBack(uid, connections).slice(0, 30),
       safe(social.suggestFriends(uid, connections), "Friends of friends"),
@@ -1014,6 +1154,7 @@ function useSuggestions(ctx, library, start) {
       safe(social.suggestTaste(uid, library, connections), "Similar taste"),
       safe(social.suggestNew(uid, connections), "New account"),
     ]).then(async lists => {
+      if (problem && !lists.flat().length) throw problem;
       const cards = await social.getCards([...new Set(lists.flat().flatMap(s => [s.uid, ...(s.via || [])]))]);
       const seen = new Set();
       const out = {};
@@ -1024,23 +1165,10 @@ function useSuggestions(ctx, library, start) {
       });
       keptSuggestions = { uid, at: Date.now(), found: out };
       if (on) setFound(out);
-    }).catch(e => { console.error("Suggestions couldn't load:", e); if (on) setFound(Object.fromEntries(SUGGESTED.map(kind => [kind, []]))); });
+    }).catch(e => { console.error("Suggestions couldn't load:", e); if (on) setFailed(true); });
     return () => { on = false; };
-  }, [connections.ready, start]);
-  return found;
-}
-
-function suggestionNote(s) {
-  const n = s.names;
-  if (s.kind === "back") return "Follows you";
-  if (s.kind === "fresh") {
-    const day = t => new Date(t).setHours(0, 0, 0, 0);
-    const days = Math.round((day(Date.now()) - day(s.joined)) / 86_400_000);
-    return days < 1 ? "Joined today" : days === 1 ? "Joined yesterday" : `Joined ${days} days ago`;
-  }
-  if (s.kind === "taste") return `${s.shared} shared ${s.shared === 1 ? "favorite" : "favorites"}`;
-  if (s.kind === "alike") return n.length === 2 ? `Follows ${n[0]} and ${n[1]} too` : `Follows ${n[0]} and ${n.length - 1} others you follow`;
-  return n.length === 1 ? `Followed by ${n[0]}` : n.length === 2 ? `Followed by ${n[0]} and ${n[1]}` : `Followed by ${n[0]} and ${n.length - 1} others`;
+  }, [connections.ready, start, attempt]);
+  return { found, failed, retry: () => setAttempt(n => n + 1) };
 }
 
 // A few suggestions at the top of the Feed. ✕ stops suggesting someone, here and in Find.
@@ -1053,7 +1181,7 @@ function SuggestedForYou({ ctx, suggestions, shows, onHide, onSeeAll }) {
       <div className="community-section-label">Suggested for you</div>
       {list.map(s => <PersonRow key={s.uid} person={s.person} ctx={ctx} note={suggestionNote(s)} actions={<div className="person-actions">
         <FollowButton person={s.person} ctx={ctx} small />
-        <button className="dismiss-btn" aria-label={`Stop suggesting ${s.person.displayName}`} title="Don't suggest"
+        <button className="dismiss-btn" aria-label={`Stop suggesting ${s.person.displayName}`} title="Don’t suggest"
           onClick={e => { e.stopPropagation(); onHide(s.uid); }}>&times;</button>
       </div>} />)}
       <button className="activity-more" onClick={onSeeAll}>See more people</button>
@@ -1063,28 +1191,32 @@ function SuggestedForYou({ ctx, suggestions, shows, onHide, onSeeAll }) {
 
 const SUGGESTION_LABELS = { back: "Follows you", friends: "Friends of friends", alike: "Follows the same people", taste: "Similar taste", fresh: "New on Movirank" };
 
-function FindPeople({ ctx, suggestions, shows, onInvite }) {
+function FindPeople({ ctx, suggestions, suggestionsFailed, onRetrySuggestions, shows, onInvite }) {
   const { social, uid, connections } = ctx;
   const [text, setText] = useState("");
   const [found, setFound] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    setFailed(false);
     if (text.trim().length < 2) return setFound(null);
     let on = true;
-    const t = setTimeout(() => social.search(text).then(r => { if (on) setFound(r); }, e => { console.error(e); if (on) setFound([]); }), 300);
+    const t = setTimeout(() => social.search(text).then(r => { if (on) setFound(r); }, e => { console.error("Search failed:", e); if (on) setFailed(true); }), 300);
     return () => { on = false; clearTimeout(t); };
-  }, [text]);
+  }, [text, attempt]);
   const visible = p => p.uid !== uid && !connections.blocked.has(p.uid);
   const sections = suggestions && SUGGESTED.map(kind => [kind, suggestions[kind].filter(shows)]).filter(([, list]) => list.length);
   return (
     <>
       <div className="find-row">
-        <input className="auth-input" type="search" placeholder="Search by name or @username" aria-label="Search for people" value={text} onChange={e => setText(e.target.value)} />
+        <input className="auth-input" type="search" placeholder="Name or @username" aria-label="Search for people" value={text} onChange={e => setText(e.target.value)} />
         <button className="follow-btn primary" onClick={onInvite}>Invite</button>
       </div>
-      {found ? (found.filter(visible).length
+      {failed ? <Empty><p>Couldn’t search. Check your connection and try again.</p><button className="import-btn import-btn-secondary" onClick={() => setAttempt(n => n + 1)}>Try again</button></Empty>
+        : found ? (found.filter(visible).length
         ? <div className="person-list">{found.filter(visible).map(p => <PersonRow key={p.uid} person={p} ctx={ctx} />)}</div>
         : <Empty><p>No one found. Check the spelling, or invite them.</p></Empty>) : <>
-        {!sections ? <Loading /> : sections.length ? sections.map(([kind, list]) => <React.Fragment key={kind}>
+        {suggestionsFailed ? <Failed what="suggestions" onRetry={onRetrySuggestions} /> : !sections ? <Loading /> : sections.length ? sections.map(([kind, list]) => <React.Fragment key={kind}>
           <div className="community-section-label">{SUGGESTION_LABELS[kind]}</div>
           <div className="person-list">{list.map(s => <PersonRow key={s.uid} person={s.person} ctx={ctx} note={kind === "back" ? null : suggestionNote(s)} />)}</div>
         </React.Fragment>) : <Empty><p>No suggestions yet. Search for friends, or invite them.</p></Empty>}
@@ -1093,22 +1225,11 @@ function FindPeople({ ctx, suggestions, shows, onInvite }) {
   );
 }
 
-export function FeedTab({ ctx, user, account, library, tools, onMovieClick, onInvite, onSignIn, onPickUsername, seenAt, dismissed, onDismissFollower, onSeeFollowers, adminPanel }) {
+export function FeedTab({ ctx, user, account, library, tools, activity, onMovieClick, onInvite, onSignIn, onPickUsername, seenAt, dismissed, onDismissFollower, onSeeFollowers, adminPanel }) {
   const [view, setView] = useState("feed");
   const [feedLoaded, setFeedLoaded] = useState(false);
-  const suggestions = useSuggestions(ctx, library, feedLoaded || view !== "feed");
-  const activity = useActivity(ctx, view === "activity");
-  // When Activity was last opened on this device. What came after is marked new
-  // there until it's opened again.
-  const activityKey = ctx.uid ? "movi-activity-seen-" + ctx.uid : null;
-  const [activitySeen, setActivitySeen] = useState({ at: Infinity, before: Infinity });
-  useEffect(() => {
-    let at = 0;
-    try { at = Number(activityKey && localStorage.getItem(activityKey)) || 0; } catch { /* private window */ }
-    // A first visit has nothing new.
-    if (!at) { at = Date.now(); try { localStorage.setItem(activityKey, String(at)); } catch { /* private window */ } }
-    setActivitySeen({ at, before: at });
-  }, [activityKey]);
+  const { found: suggestions, failed: suggestionsFailed, retry: retrySuggestions } = useSuggestions(ctx, library, feedLoaded || view !== "feed");
+  useEffect(() => { if (ctx.uid) activity.reload(); }, []);
   // Suggestions hidden with ✕, kept on this device.
   const hiddenKey = ctx.uid ? "movi-hidden-suggestions-" + ctx.uid : null;
   const [hidden, setHidden] = useState(() => new Set());
@@ -1131,27 +1252,23 @@ export function FeedTab({ ctx, user, account, library, tools, onMovieClick, onIn
   const open = id => {
     setView(id);
     if (id === "followers") onSeeFollowers();
-    if (id === "activity") {
-      const now = Date.now();
-      try { localStorage.setItem(activityKey, String(now)); } catch { /* private window */ }
-      setActivitySeen(s => ({ at: now, before: s.at }));
-    }
+    if (id === "activity") activity.look();
   };
-  if (!user) return <div className="community-section"><Empty><p>Sign in to follow friends and see what they're ranking.</p><button className="import-btn import-btn-primary" onClick={onSignIn}>Sign in</button></Empty></div>;
-  if (account.failed) return <div className="community-section"><Empty><p>Your feed couldn't load. Check your connection and reload the page.</p></Empty></div>;
+  if (!user) return <div className="community-section"><Empty><p>Sign in to follow friends and see what they’re ranking.</p><button className="import-btn import-btn-primary" onClick={() => onSignIn("Sign in to follow friends and see what they’re ranking.")}>Sign in</button></Empty></div>;
+  if (account.failed) return <div className="community-section"><Failed what="your feed" onRetry={account.retry} /></div>;
   if (account.card === undefined) return <div className="community-section"><Loading /></div>;
   if (account.card === null) return <div className="community-section"><Empty><p>Pick a username to follow friends and be found.</p><button className="import-btn import-btn-primary" onClick={onPickUsername}>Pick a username</button></Empty></div>;
   const n = ctx.connections;
-  const fresh = activity.ready && view !== "activity" ? unseen(activity.items, activitySeen.at) : 0;
+  const fresh = view !== "activity" ? activity.fresh : 0;
   const tabs = [["feed", "Feed"], ["activity", <>Activity{fresh > 0 && <span className="tab-count" aria-label={`, ${fresh} new`}>{fresh}</span>}</>], ["following", `Following${n.ready ? ` (${n.following.size})` : ""}`], ["followers", `Followers${n.ready ? ` (${n.followers.size})` : ""}`], ["find", "Find people"]];
   return (
     <div className="community-section">
       <div className="profile-subtabs" role="tablist">{tabs.map(([id, label]) => <button key={id} role="tab" aria-selected={view === id} className={"profile-subtab" + (view === id ? " active" : "")} onClick={() => open(id)}>{label}</button>)}</div>
       {view === "feed" && <><Requests ctx={ctx} /><NewFollowers ctx={ctx} since={seenAt} dismissed={dismissed} onDismiss={onDismissFollower} /><SuggestedForYou ctx={ctx} suggestions={suggestions} shows={inFeed} onHide={hide} onSeeAll={() => setView("find")} /><Feed ctx={ctx} onMovieClick={onMovieClick} timeAgo={tools.timeAgo} onFind={() => setView("find")} onLoaded={() => setFeedLoaded(true)} /></>}
-      {view === "activity" && <Activity ctx={ctx} activity={activity} since={activitySeen.before} onMovieClick={onMovieClick} timeAgo={tools.timeAgo} />}
-      {view === "following" && <Following ctx={ctx} myMovies={library.movies} myTv={library.tvShows} me={account.card} tools={tools} onFind={() => setView("find")} />}
+      {view === "activity" && <Activity ctx={ctx} activity={activity} onMovieClick={onMovieClick} timeAgo={tools.timeAgo} />}
+      {view === "following" && <Following ctx={ctx} myMovies={library.movies} myTv={library.tvShows} watchlistCounts={{ watchlistCount: library.watchlist.length, tvWatchlistCount: library.tvWatchlist.length }} me={account.card} tools={tools} onFind={() => setView("find")} />}
       {view === "followers" && <Followers ctx={ctx} onFind={() => setView("find")} />}
-      {view === "find" && <FindPeople ctx={ctx} suggestions={suggestions} shows={shows} onInvite={onInvite} />}
+      {view === "find" && <FindPeople ctx={ctx} suggestions={suggestions} suggestionsFailed={suggestionsFailed} onRetrySuggestions={retrySuggestions} shows={shows} onInvite={onInvite} />}
       {adminPanel}
     </div>
   );
@@ -1160,30 +1277,35 @@ export function FeedTab({ ctx, user, account, library, tools, onMovieClick, onIn
 // ─── Admin ──────────────────────────────────────────────────
 // One report. A review's report shows the review, which can be deleted with its
 // likes. Opening the row opens the reported person's profile.
-function ReportRow({ report, db, ctx, onDone }) {
+const REASON_TEXT = { ...Object.fromEntries(REASONS), review: "What a review says" };
+const reportedAt = r => (r.createdAt && r.createdAt.toMillis ? r.createdAt.toMillis() : 0);
+function ReportRow({ report, person, db, ctx, timeAgo, onDone }) {
   // undefined while loading, null once gone.
   const [review, setReview] = useState(report.post ? undefined : null);
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!report.post) return;
-    db.collection("activity").doc(report.post).get()
-      .then(d => setReview(d.exists ? { _id: d.id, ...d.data() } : null), e => { console.error(e); setReview(null); });
+    db.collection("activity").doc(report.post).get({ source: "server" })
+      .then(d => setReview(d.exists ? { _id: d.id, ...d.data() } : null), e => { console.error(e); setFailed(true); });
   }, [report.post]);
   async function remove(e) {
     e.stopPropagation();
-    if (!window.confirm(`Delete ${review.displayName || "this person"}'s review of ${review.movie && review.movie.title}? Its likes go with it.`)) return;
+    if (!window.confirm(`Delete ${review.displayName || "this person"}’s review of ${review.movie && review.movie.title}? Its likes go with it.`)) return;
     setBusy(true);
     try { await ctx.social.deleteReview(review); setReview(null); }
-    catch (err) { console.error(err); window.alert("Couldn't delete the review."); }
+    catch (err) { console.error(err); window.alert("Couldn’t delete the review. Check your connection and try again."); }
     setBusy(false);
   }
-  const done = e => { e.stopPropagation(); db.collection("reports").doc(report.id).delete().then(onDone); };
+  const done = e => { e.stopPropagation(); db.collection("reports").doc(report.id).delete().then(onDone, err => { console.error(err); window.alert("Couldn’t close the report. Check your connection and try again."); }); };
   return (
-    <div className="person-row report-row" role="button" tabIndex={0} onClick={() => ctx.onViewProfile(report.reported)}>
+    <div className="person-row report-row" role="button" tabIndex={0} onClick={() => ctx.onViewProfile(report.reported)}
+      onKeyDown={e => { if (e.key === "Enter" && e.target === e.currentTarget) ctx.onViewProfile(report.reported); }}>
       <div className="person-info">
-        <div className="person-name">{report.reason}</div>
+        <div className="person-name">{person ? person.displayName : "Someone without a card"}{person && person.username && <span className="person-username"> @{person.username}</span>}</div>
+        <div className="person-username">{REASON_TEXT[report.reason] || report.reason}{reportedAt(report) ? " · " + timeAgo(report.createdAt) : ""}</div>
         <div className="person-username">{report.details || "No details"}</div>
-        {report.post && (review === undefined ? <div className="person-username">Loading the review…</div>
+        {report.post && (failed ? <div className="person-username">Couldn’t load the review.</div> : review === undefined ? <div className="person-username">Loading the review…</div>
           : review === null ? <div className="person-username">The review is gone.</div>
           : <div className="report-review">
               <div className="person-username">Review of {review.movie && review.movie.title}{review.spoilers ? " · marked as spoilers" : ""}</div>
@@ -1198,30 +1320,45 @@ function ReportRow({ report, db, ctx, onDone }) {
   );
 }
 
-export function AdminPanel({ db, ctx, loadProfiles, deleteProfile }) {
+export function AdminPanel({ db, ctx, timeAgo, loadProfiles, deleteProfile }) {
   const [open, setOpen] = useState(false);
   const [reports, setReports] = useState(null);
   const [profiles, setProfiles] = useState(null);
+  const [failed, setFailed] = useState({ reports: false, profiles: false });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!open) return;
-    db.collection("reports").get().then(s => setReports(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => { console.error(e); setReports([]); });
+    setFailed({ reports: false, profiles: false });
+    const fail = what => e => { console.error(e); setFailed(f => ({ ...f, [what]: true })); };
+    const cardsOf = uids => ctx.social.getCards([...new Set(uids)]).catch(() => new Map());
+    db.collection("reports").get({ source: "server" }).then(async s => {
+      const list = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => reportedAt(b) - reportedAt(a));
+      const cards = await cardsOf(list.map(r => r.reported));
+      setReports(list.map(r => ({ ...r, person: cards.get(r.reported) })));
+    }).catch(fail("reports"));
     loadProfiles().then(async list => {
       // Profiles don't hold usernames; the public cards do.
-      const cards = await ctx.social.getCards(list.map(p => p.uid)).catch(() => new Map());
+      const cards = await cardsOf(list.map(p => p.uid));
       setProfiles(list.map(p => ({ ...p, username: cards.get(p.uid) ? cards.get(p.uid).username : null })));
-    });
-  }, [open]);
+    }).catch(fail("profiles"));
+  }, [open, attempt]);
+  const retry = () => setAttempt(n => n + 1);
+  function remove(p) {
+    if (!window.confirm(`Delete ${p.displayName || "this user"}’s profile?`)) return;
+    deleteProfile(p.uid).then(() => setProfiles(list => list.filter(x => x.uid !== p.uid)),
+      e => { console.error(e); window.alert("Couldn’t delete the profile. Check your connection and try again."); });
+  }
   const person = p => ({ uid: p.uid, displayName: p.displayName || "Anonymous", username: p.username, photoURL: p.photoURL, isPrivate: p.isPrivate });
   return (
     <div className="social-card">
       <button className="activity-more" aria-expanded={open} onClick={() => setOpen(o => !o)}>Admin</button>
       {open && <>
         <div className="community-section-label">Reports</div>
-        {!reports ? <Loading /> : reports.length === 0 ? <p className="person-username">None.</p> : reports.map(r => (
-          <ReportRow key={r.id} report={r} db={db} ctx={ctx} onDone={() => setReports(list => list.filter(x => x.id !== r.id))} />))}
+        {failed.reports ? <Failed what="reports" onRetry={retry} /> : !reports ? <Loading /> : reports.length === 0 ? <p className="person-username">None.</p> : reports.map(r => (
+          <ReportRow key={r.id} report={r} person={r.person} db={db} ctx={ctx} timeAgo={timeAgo} onDone={() => setReports(list => list.filter(x => x.id !== r.id))} />))}
         <div className="community-section-label">Everyone</div>
-        {!profiles ? <Loading /> : profiles.map(p => <PersonRow key={p.uid} person={person(p)} ctx={ctx} actions={
-          p.uid === ctx.uid ? <span /> : <button className="follow-btn small" onClick={e => { e.stopPropagation(); if (window.confirm(`Delete ${p.displayName || "this user"}'s profile?`)) deleteProfile(p.uid).then(() => setProfiles(list => list.filter(x => x.uid !== p.uid))); }}>Delete</button>} />)}
+        {failed.profiles ? <Failed what="profiles" onRetry={retry} /> : !profiles ? <Loading /> : profiles.map(p => <PersonRow key={p.uid} person={person(p)} ctx={ctx} actions={
+          p.uid === ctx.uid ? <span /> : <button className="follow-btn small" onClick={e => { e.stopPropagation(); remove(p); }}>Delete</button>} />)}
       </>}
     </div>
   );
