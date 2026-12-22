@@ -78,3 +78,21 @@ export function recordChoice(session, preferNew) {
   };
   return advanceSession(next);
 }
+
+// Where a finished session's title goes in the list as it is now, which may have
+// changed since the session began: after the nearest title ranked above it that is
+// still there. Counted without the title itself. MoviCore's RankingSession.position(in:)
+// must behave identically (shared/fixtures/position.json).
+export function positionIn(session, current) {
+  if (!session.done) return null;
+  const key = m => String(m.id);
+  const own = key(session.newMovie);
+  const others = current.map(key).filter(id => id !== own);
+  const list = session.list.map(key), at = session.insertIndex;
+  if (others.length === list.length && others.every((id, i) => id === list[i])) return at;
+  const places = new Map();
+  others.forEach((id, i) => { if (!places.has(id)) places.set(id, i); });
+  for (let i = at - 1; i >= 0; i--) if (places.has(list[i])) return places.get(list[i]) + 1;
+  for (let i = at; i < list.length; i++) if (places.has(list[i])) return places.get(list[i]);
+  return Math.min(at, others.length);
+}

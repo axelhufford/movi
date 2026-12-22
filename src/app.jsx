@@ -1,10 +1,12 @@
     // Pure logic shared with the iPhone app's tests (see shared/fixtures).
     import { getScore, scoreClass } from "./core/score.mjs";
-    import { globalIndexOf, createSession, recordChoice } from "./core/ranking.mjs";
+    import { globalIndexOf, createSession, positionIn, recordChoice } from "./core/ranking.mjs";
     import { computeCompatibility } from "./core/compatibility.mjs";
     import { computeStats } from "./core/stats.mjs";
-    import { mergeImported, parseLetterboxdRatings, ratingsFileName } from "./core/letterboxd.mjs";
+    import { mergeImported, orderMatches, parseLetterboxdRatings, ratingsFileName, undoImport } from "./core/letterboxd.mjs";
     import { mergeLists } from "./core/merge.mjs";
+    import { joinPutAway, joinTabs } from "./core/tabs.mjs";
+    import { backupName, isBeforeRemoval } from "./core/backups.mjs";
     import { watchOptions, watchRegion } from "./core/watch.mjs";
     import { countGenres, parseGenres, titleGenres, wholeListMove } from "./core/genres.mjs";
     import { createSync, rebaseList } from "./core/sync.mjs";
@@ -15,8 +17,42 @@
     import { deleteAccount, finishDeletion } from "./core/deletion.mjs";
     import { accountProof, joinExisting } from "./core/joining.mjs";
     import { AddAppleModal, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, DiaryList, FeedTab, InviteModal, ProfileHeader, TitleDiary, TitleReviews, UsernameModal, profileLink, useSocial } from "./social-ui.jsx";
+    import { usePopup } from "./popup.mjs";
 
     const { useState, useEffect, useRef, useMemo, useCallback } = React;
+
+    // ─── This browser's storage ─────────────────────────────────
+    // It can be full, or blocked for the site. Neither may stop the page.
+    const browserStore = {
+      get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+      set(key, value) { try { localStorage.setItem(key, value); return true; } catch { return false; } },
+      remove(key) { try { localStorage.removeItem(key); } catch { /* blocked: nothing is there */ } },
+    };
+    const LIST_KEYS = { movies: "movi-ranked-list", tvShows: "movi-tv-ranked-list", watchlist: "movi-watchlist", tvWatchlist: "movi-tv-watchlist" };
+
+    // A stored list, or null if there is none or it can't be read.
+    function parseList(text) {
+      try {
+        const list = JSON.parse(text);
+        return Array.isArray(list) ? list.filter(m => m && m.id != null) : null;
+      } catch { return null; }
+    }
+
+    // Whose lists this browser holds: an account's id, or null for nobody's. Undefined
+    // when that isn't recorded.
+    function storedOwner() {
+      try { return JSON.parse(browserStore.get("movi-sync")).owner; } catch { return undefined; }
+    }
+
+    // What the last Letterboxd import changed, kept for a day: { uid, at, imported,
+    // watch } and, if it replaced the list, `before`. See undoImport.
+    const IMPORT_KEY = "movi-import-backup";
+    function readImport() {
+      try {
+        const record = JSON.parse(browserStore.get(IMPORT_KEY));
+        return record && record.uid && Array.isArray(record.imported) ? record : null;
+      } catch { return null; }
+    }
 
     // ─── Firebase Init ──────────────────────────────────────────
     const FIREBASE_READY = typeof FIREBASE_CONFIG !== "undefined"
@@ -738,38 +774,60 @@
     }
 
     // ─── Letterboxd Import ──────────────────────────────────────
-    // The rated films in a Letterboxd export (the ZIP, or ratings.csv), best first.
+    // The rated movies in a Letterboxd export (the ZIP, or ratings.csv), best first.
+    // Throws an Error whose message is shown.
     async function extractLetterboxdRatings(file) {
-      let csvText;
-      if (file.name.endsWith(".zip")) {
-        const zip = await JSZip.loadAsync(file);
-        const csvFile = ratingsFileName(Object.keys(zip.files));
-        if (!csvFile) throw new Error("No ratings.csv found in ZIP");
-        csvText = await zip.files[csvFile].async("string");
+      let bytes;
+      try { bytes = new Uint8Array(await file.arrayBuffer()); } catch { throw new Error("That file couldn’t be read."); }
+      let text;
+      // By what's in it, not its name: a ZIP starts with "PK".
+      if (bytes[0] === 0x50 && bytes[1] === 0x4B) {
+        let zip, name;
+        try { zip = await JSZip.loadAsync(bytes); } catch (e) {
+          console.error("Couldn't open the ZIP file:", e);
+          throw new Error("This ZIP file is damaged.");
+        }
+        name = ratingsFileName(Object.keys(zip.files));
+        if (!name) throw new Error("This ZIP file has no ratings.csv. Is it Letterboxd’s export?");
+        try { text = await zip.files[name].async("string"); } catch { throw new Error("This ZIP file is damaged."); }
       } else {
-        csvText = await file.text();
+        text = new TextDecoder().decode(bytes);
       }
-      return parseLetterboxdRatings(csvText);
+      let entries;
+      try { entries = parseLetterboxdRatings(text); } catch (e) {
+        throw new Error(e.message === "CSV file is empty" ? "There are no ratings in this file." : "This doesn’t look like Letterboxd’s ratings.");
+      }
+      if (!entries.length) throw new Error("There are no rated movies in this file.");
+      return entries;
     }
 
-    async function lookupTMDB(title, year) {
-      try {
-        let url = `${TMDB_SEARCH_URL}?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(title)}&include_adult=false&language=en-US&page=1`;
-        if (year) url += `&year=${year}`;
-        const resp = await fetch(url);
-        if (!resp.ok) return null;
-        const data = await resp.json();
-        if (!data.results || data.results.length === 0) {
-          // Fallback: try without year
-          if (year) return lookupTMDB(title, "");
-          return null;
+    // Asks again after a moment if TMDB is busy or the connection drops, then throws.
+    async function searchTMDBFor(title, year) {
+      const url = `${TMDB_SEARCH_URL}?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(title)}&include_adult=false&language=en-US&page=1${year ? `&year=${year}` : ""}`;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const resp = await fetch(url);
+          if (resp.ok) return (await resp.json()).results || [];
+          // A name TMDB won't search for isn't a lost connection.
+          if ([400, 404, 422].includes(resp.status)) return [];
+          throw new Error("TMDB answered " + resp.status);
+        } catch (e) {
+          if (attempt === 2) throw e;
+          await new Promise(r => setTimeout(r, 700 * 2 ** attempt));
         }
-        const m = data.results[0];
+      }
+    }
+
+    // TMDB's first answer for the name and year, or for the name alone. Null if it has
+    // none. Throws if TMDB can't be reached.
+    async function lookupTMDB(title, year) {
+      for (const y of year ? [year, ""] : [""]) {
+        const m = (await searchTMDBFor(title, y))[0];
+        if (!m) continue;
         const baseGenre = m.genre_ids && m.genre_ids.length ? (GENRE_MAP[m.genre_ids[0]] || "Drama") : "Drama";
         return { id: m.id, title: m.title, year: m.release_date ? m.release_date.slice(0, 4) : "", genre: baseGenre, poster: m.poster_path || null, rating: m.vote_average || null };
-      } catch (e) {
-        return null;
       }
+      return null;
     }
 
     // ─── Firestore Helpers ──────────────────────────────────────
@@ -1486,20 +1544,69 @@
       );
     }
 
-    // ─── Comparison View ────────────────────────────────────────
-    function ComparisonView({ session, onChoice, onCancel, onWatchlist, onSkip, itemLabel }) {
-      const [picked, setPicked] = useState(null);
-      useEffect(() => { setPicked(null); }, [session && session.step, session && session.newMovie && session.newMovie.id]);
-      useEffect(() => {
-        if (!session || session.done) return;
-        function handleKey(e) { if (e.key === "Escape") onCancel(); }
-        document.addEventListener("keydown", handleKey);
-        return () => document.removeEventListener("keydown", handleKey);
-      }, [session]);
-      if (!session || session.done) return null;
-      const { newMovie, compareMovie, step, maxSteps } = session;
+    // ─── A question before something that matters ────────────────
+    function ConfirmBox({ title, children, yes, onYes, onNo }) {
+      const box = usePopup(onNo);
+      return (
+        <div className="confirm-overlay">
+          <div className="confirm-box" ref={box} tabIndex={-1} role="alertdialog" aria-modal="true" aria-label={title}>
+            <h3>{title}</h3>
+            {children && <p>{children}</p>}
+            <div className="confirm-btns">
+              <button className="confirm-yes" onClick={onYes}>{yes}</button>
+              <button className="confirm-no" onClick={onNo}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
 
-      var compareScore;
+    // ─── Comparison View ────────────────────────────────────────
+    function ComparisonCard({ movie, onClick, score, state }) {
+      return (
+        <button type="button" className={"comparison-card" + (state ? " is-" + state : "")} onClick={onClick} aria-label={`I prefer ${movie.title}`}>
+          <Poster poster={movie.poster} title={movie.title} size="lg" />
+          <span className="comparison-card-info">
+            <span className="comparison-card-title">{movie.title}</span>
+            <span className="comparison-card-year">
+              {[movie.year, movie.genre].filter(Boolean).join(" \u00b7 ")}
+              {score !== undefined && (
+                <span className={`score-badge ${scoreClass(score)}`} style={{marginLeft: 8, fontSize: "0.7rem", padding: "2px 6px"}}>
+                  {score.toFixed(1)}
+                </span>
+              )}
+            </span>
+            <span className="comparison-label">I prefer this</span>
+          </span>
+        </button>
+      );
+    }
+
+    // onWatchlist is null for a title that is ranked or on the watchlist already.
+    function ComparisonView({ session, onChoice, onCancel, onWatchlist }) {
+      if (!session || session.done) return null;
+      return <Matchup session={session} onChoice={onChoice} onCancel={onCancel} onWatchlist={onWatchlist} />;
+    }
+
+    function Matchup({ session, onChoice, onCancel, onWatchlist }) {
+      const { newMovie, compareMovie, step, maxSteps } = session;
+      // The choice on show, before it counts.
+      const [picked, setPicked] = useState(null);
+      const settling = useRef(null);
+      const choice = useRef(onChoice);
+      choice.current = onChoice;
+      function settle() { clearTimeout(settling.current); settling.current = null; }
+      useEffect(() => settle, [step, newMovie.id]);
+      const box = usePopup(() => { settle(); onCancel(); });
+
+      function choose(preferNew) {
+        if (settling.current) return;
+        setPicked({ step, preferNew });
+        settling.current = setTimeout(() => { settling.current = null; choice.current(preferNew); }, 200);
+      }
+      const stateOf = isNew => !picked || picked.step !== step ? null : picked.preferNew === isNew ? "winning" : "losing";
+
+      let compareScore;
       if (session.phase === 1) {
         const globalMid = globalIndexOf(session.list, session.genreList[session.mid]);
         compareScore = globalMid >= 0 ? getScore(globalMid, session.list.length) : undefined;
@@ -1507,85 +1614,34 @@
         compareScore = getScore(session.mid, session.list.length);
       }
 
-      function handleChoice(isNew) {
-        if (picked) return;
-        setPicked(isNew ? "new" : "compare");
-        setTimeout(() => onChoice(isNew), 200);
-      }
-
-      function Card({ movie, onClick, score, pickedState }) {
-        var klass = "comparison-card";
-        if (pickedState === "winner") klass += " is-winning";
-        else if (pickedState === "loser") klass += " is-losing";
-        return (
-          <div className={klass} onClick={onClick}>
-            <Poster poster={movie.poster} title={movie.title} size="lg" />
-            <div className="comparison-card-info">
-              <div className="comparison-card-title">{movie.title}</div>
-              <div className="comparison-card-year">
-                {movie.year}{movie.genre ? ` \u00b7 ${movie.genre}` : ""}
-                {score !== undefined && (
-                  <span className={`score-badge ${scoreClass(score)}`} style={{marginLeft: 8, fontSize: "0.7rem", padding: "2px 6px"}}>
-                    {score.toFixed(1)}
-                  </span>
-                )}
-              </div>
-              <div className="comparison-label">I prefer this</div>
-            </div>
-          </div>
-        );
-      }
-
-      const totalCells = Math.max(maxSteps, 1);
-      const currentCell = Math.min(step, totalCells - 1);
-      const stripCells = [];
-      for (var sc = 0; sc < totalCells; sc++) {
-        var cellClass = "comparison-strip-cell";
-        if (sc < step) cellClass += " filled";
-        if (sc === currentCell) cellClass += " current";
-        stripCells.push(<span key={sc} className={cellClass} />);
-      }
-
+      const total = Math.max(maxSteps, 1), current = Math.min(step + 1, total);
       return (
         <div className="comparison-overlay">
-          <div className="comparison-box">
-            <div className="comparison-title">Which {itemLabel || "movie"} do you <em>prefer?</em></div>
-            <div className="comparison-strip" role="progressbar"
-              aria-valuenow={step + 1} aria-valuemin={1} aria-valuemax={totalCells}
-              aria-label={`Comparison ${step + 1} of ~${totalCells}`}>
-              {stripCells}
+          <div className="comparison-box" ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Which do you prefer?">
+            <div className="comparison-title">Which do you <em>prefer?</em></div>
+            <div className="comparison-strip" aria-hidden="true">
+              {Array.from({ length: total }, (_, i) => (
+                <span key={i} className={"comparison-strip-cell" + (i < step ? " filled" : "") + (i === current - 1 ? " current" : "")} />
+              ))}
             </div>
-            <div className="comparison-strip-text">Comparison {step + 1} / ~{totalCells}</div>
-            {session.phase === 1 && (
-              <div style={{fontSize:"0.72rem", color:"var(--text-muted)", marginTop:2}}>
-                Finding rank among {newMovie.genre} movies\u2026
-              </div>
-            )}
-            {session.phase === 2 && (
-              <div style={{fontSize:"0.72rem", color:"var(--text-muted)", marginTop:2}}>
-                Pinpointing exact position\u2026
-              </div>
-            )}
+            <div className="comparison-strip-text" role="status">
+              <span aria-hidden="true">{current} of {total}</span>
+              <span className="visually-hidden">Matchup {current} of {total}: {newMovie.title} or {compareMovie.title}</span>
+            </div>
             <div className="comparison-cards">
-              <Card movie={newMovie} onClick={() => handleChoice(true)}
-                pickedState={picked === "new" ? "winner" : picked === "compare" ? "loser" : null} />
-              <Card movie={compareMovie} onClick={() => handleChoice(false)} score={compareScore}
-                pickedState={picked === "compare" ? "winner" : picked === "new" ? "loser" : null} />
+              <ComparisonCard movie={newMovie} onClick={() => choose(true)} state={stateOf(true)} />
+              <ComparisonCard movie={compareMovie} onClick={() => choose(false)} score={compareScore} state={stateOf(false)} />
             </div>
-            <div style={{display:"flex",gap:"8px",justifyContent:"center",marginTop:"16px",flexWrap:"wrap"}}>
+            <div className="comparison-others">
               {onWatchlist && (
-                <button className="comparison-cancel" onClick={onWatchlist}
-                  style={{borderColor:"var(--gold)",color:"var(--gold)",marginTop:0}}>
-                  &#x2606; Add to Watchlist
+                <button className="comparison-cancel" onClick={() => { settle(); onWatchlist(); }} style={{borderColor:"var(--gold)",color:"var(--gold)"}}>
+                  <span aria-hidden="true">&#x2606; </span>Add to watchlist
                 </button>
               )}
-              {onSkip && (
-                <button className="comparison-cancel" onClick={onSkip}
-                  style={{borderColor:"var(--accent)",color:"var(--accent)",marginTop:0}}>
-                  &#x1F3B2; Can't Decide
-                </button>
-              )}
-              <button className="comparison-cancel" onClick={onCancel} style={{marginTop:0}}>Cancel</button>
+              <button className="comparison-cancel" onClick={() => choose(Math.random() < 0.5)} style={{borderColor:"var(--accent)",color:"var(--accent-text)"}}>
+                <span aria-hidden="true">&#x1F3B2; </span>Can’t decide
+              </button>
+              <button className="comparison-cancel" onClick={() => { settle(); onCancel(); }}>Cancel</button>
             </div>
           </div>
         </div>
@@ -1645,10 +1701,11 @@
     }
 
     // ─── Ranked List (with optional read-only mode) ─────────────
-    function RankedList({ list, onRemove, onClear, onShare, onShareCard, onMove, readOnly, user, onAddMovie, onBookmark, rankedIds, watchlistIds, itemLabel, onMovieClick, isPrivate, onTogglePrivate, onImport, onUndoImport }) {
+    function RankedList({ list, onRemove, onClear, onShare, onShareCard, onMove, readOnly, user, onAddMovie, onBookmark, rankedIds, watchlistIds, itemLabel, onMovieClick, isPrivate, onTogglePrivate, privacyKnown = true, onImport, importToUndo, onUndoImport, loading }) {
       const [confirmClear, setConfirmClear] = useState(false);
       const [confirmUndo, setConfirmUndo] = useState(false);
-      const [genreFilter, setGenreFilter] = useState(null);
+      const [chosenGenre, setGenreFilter] = useState(null);
+      const [said, setSaid] = useState(""); // where a title went, read aloud
       const [dragIndex, setDragIndex] = useState(null);
       const [overIndex, setOverIndex] = useState(null);
       const [rankShowAll, setRankShowAll] = useState(false);
@@ -1656,6 +1713,7 @@
       const listRef = useRef(null);
       const isDraggingRef = useRef(false);
       const startPosRef = useRef({ x: 0, y: 0, index: null });
+      const refocusRef = useRef(null);
       const cloneRef = useRef(null);
       const scrollIntervalRef = useRef(null);
       const itemRectsRef = useRef([]);
@@ -1666,6 +1724,9 @@
       const [knownGenres, genresFound] = useGenreBook(list, isTV);
       // Every genre in the list, most titles first.
       const genres = useMemo(() => countGenres(list, knownGenres), [list, knownGenres, genresFound]);
+      // A genre that has left the list, or is the only one left, would hide the rest of it.
+      const genreFilter = genres.length > 1 && genres.some(g => g.name === chosenGenre) ? chosenGenre : null;
+      useEffect(() => { if (chosenGenre && !genreFilter) setGenreFilter(null); }, [chosenGenre, genreFilter]);
       const filteredList = useMemo(() => genreFilter ? list.filter(m => titleGenres(m, knownGenres(m.id)).includes(genreFilter)) : list,
         [list, genreFilter, knownGenres, genresFound]);
       // Movies and shows have different genres.
@@ -1680,8 +1741,19 @@
         };
       }, []);
 
+      // Where each row is, relative to the list
+      function measureRows() {
+        const listTop = listRef.current.getBoundingClientRect().top;
+        itemRectsRef.current = Array.from(listRef.current.querySelectorAll(".ranked-item")).map(el => {
+          const r = el.getBoundingClientRect();
+          return { top: r.top - listTop + listRef.current.scrollTop, height: r.height };
+        });
+      }
+
       function computeOverIndex(clientY) {
         if (!listRef.current) return null;
+        // Titles can come or go meanwhile, from another device.
+        if (listRef.current.children.length !== itemRectsRef.current.length) measureRows();
         var listTop = listRef.current.getBoundingClientRect().top;
         var relY = clientY - listTop + listRef.current.scrollTop;
         var rects = itemRectsRef.current;
@@ -1704,7 +1776,9 @@
             var dist = y - (window.innerHeight - edge);
             var speed2 = Math.round(2 + 6 * (dist / edge));
             window.scrollBy(0, speed2);
-          }
+          } else return;
+          // The list has moved under a pointer that hasn't.
+          setOverIndex(computeOverIndex(y));
         }, 16);
       }
 
@@ -1717,8 +1791,7 @@
       }
 
       function handleDragStart(e, index) {
-        if (e.target.closest && e.target.closest("button")) return;
-        startPosRef.current = { x: e.clientX, y: e.clientY, index: index };
+        startPosRef.current = { x: e.clientX, y: e.clientY, index: index, id: displayList[index].id };
         isDraggingRef.current = false;
         e.currentTarget.setPointerCapture(e.pointerId);
         e.preventDefault();
@@ -1735,15 +1808,7 @@
           isDraggingRef.current = true;
           setDragIndex(sp.index);
 
-          // Cache item rects relative to list container
-          if (listRef.current) {
-            var items = listRef.current.querySelectorAll(".ranked-item");
-            var listTop = listRef.current.getBoundingClientRect().top;
-            itemRectsRef.current = Array.from(items).map(function(el) {
-              var r = el.getBoundingClientRect();
-              return { top: r.top - listTop + listRef.current.scrollTop, height: r.height };
-            });
-          }
+          if (listRef.current) measureRows();
 
           // Create floating clone
           var items2 = listRef.current.querySelectorAll(".ranked-item");
@@ -1755,7 +1820,9 @@
               rect.width + "px;left:" + rect.left + "px;top:" + rect.top + "px;opacity:0.92;" +
               "box-shadow:0 8px 32px rgba(0,0,0,0.35);transform:scale(1.02);border-radius:14px;" +
               "transition:none;background:var(--surface);border:1px solid var(--accent);";
-            document.body.appendChild(clone);
+            clone.setAttribute("aria-hidden", "true");
+            // Inside the theme, whose colors it uses.
+            (listRef.current.closest(".app-theme") || document.body).appendChild(clone);
             cloneRef.current = clone;
             startPosRef.current.offsetY = e.clientY - rect.top;
           }
@@ -1773,16 +1840,8 @@
       }
 
       function handleDragEnd(e) {
-        if (isDraggingRef.current && startPosRef.current.index !== null && onMove) {
-          var fromDisplay = startPosRef.current.index;
-          var toDisplay = overIndex;
-          if (toDisplay !== null) {
-            // Within a genre, or above "Show all", a title lands just above the one it's
-            // dropped in front of, or just below the last one shown, not at the very end.
-            var shown = filteredList.map(m => indexMap.get(m.id));
-            var move = wholeListMove([fromDisplay], toDisplay, shown);
-            if (move) onMove(list[move.source[0]].id, move.destination < list.length ? list[move.destination].id : null);
-          }
+        if (isDraggingRef.current && startPosRef.current.index !== null) {
+          moveTo(filteredList.findIndex(m => m.id === startPosRef.current.id), computeOverIndex(e.clientY));
         }
         removeClone();
         stopAutoScroll();
@@ -1791,6 +1850,36 @@
         isDraggingRef.current = false;
         startPosRef.current = { x: 0, y: 0, index: null };
       }
+
+      // Within a genre, or above "Show all", a title lands just above the one it's
+      // dropped in front of, or just below the last one shown, not at the very end.
+      function moveTo(from, to) {
+        if (from === -1 || to === null || !onMove) return false;
+        const move = wholeListMove([from], to, filteredList.map(m => indexMap.get(m.id)));
+        if (!move) return false;
+        const [source] = move.source, target = move.destination;
+        onMove(list[source].id, target < list.length ? list[target].id : null);
+        setSaid(`${list[source].title} is now number ${target > source ? target : target + 1}.`);
+        return true;
+      }
+
+      // The arrow keys move a title one place, as dragging does.
+      function handleMoveKey(e, index) {
+        const down = e.key === "ArrowDown";
+        if (!down && e.key !== "ArrowUp") return;
+        e.preventDefault();
+        if (!moveTo(index, down ? index + 2 : index - 1)) return;
+        refocusRef.current = filteredList[index].id;
+        if (down && index === displayList.length - 1) setRankShowAll(true);
+      }
+      // Moving its row can take the keyboard's place away from the button.
+      useEffect(() => {
+        if (refocusRef.current === null || !listRef.current) return;
+        const at = displayList.findIndex(m => m.id === refocusRef.current);
+        const handle = at >= 0 && listRef.current.children[at].querySelector(".drag-handle");
+        refocusRef.current = null;
+        if (handle) handle.focus();
+      }, [list, rankShowAll]);
 
       function handleDragCancel(e) {
         removeClone();
@@ -1801,14 +1890,36 @@
         startPosRef.current = { x: 0, y: 0, index: null };
       }
 
+      const noun = itemLabel || "movie";
+      const heading = readOnly || onAddMovie ? "Ranking" : "My Ranking";
+      const undoButton = importToUndo && (
+        <button className="share-btn" onClick={() => setConfirmUndo(true)} style={{background: "var(--surface2)"}}>
+          <span aria-hidden="true">&#x21A9;</span> Undo import
+        </button>
+      );
+      const count = importToUndo ? importToUndo.imported.length : 0;
+      const undoQuestion = confirmUndo && importToUndo && (
+        <ConfirmBox title="Undo the import?" yes="Undo import" onYes={() => { setConfirmUndo(false); onUndoImport(); }} onNo={() => setConfirmUndo(false)}>
+          {importToUndo.before ? "The ranking it replaced comes back. Anything you’ve ranked since stays."
+            : count === 1 ? "Takes the movie it added off your ranking again." : `Takes the ${count} movies it added off your ranking again.`}
+        </ConfirmBox>
+      );
+
       if (total === 0 && !readOnly) {
         return (
           <div className="ranked-section">
-            <h2 style={{ marginBottom: 16 }}>Your Rankings</h2>
+            <div className="ranked-header"><h2>{heading}</h2></div>
             <div className="ranked-empty">
-              <p>{itemLabel === "TV show" ? "\uD83D\uDCFA" : "\uD83C\uDFAC"}</p>
-              <p>Search or pick a {itemLabel || "movie"} above to start ranking!</p>
+              <p aria-hidden="true">{isTV ? "\uD83D\uDCFA" : "\uD83C\uDFAC"}</p>
+              {loading ? <p>Loading your ranking…</p> : <p>Nothing ranked yet. Choose a {noun} you’ve seen to start your list.</p>}
+              {user && !loading && (onImport || importToUndo) && (
+                <div className="ranked-empty-btns">
+                  {onImport && <button className="share-btn" onClick={onImport}><span aria-hidden="true">&#x1F4E5;</span> Import from Letterboxd</button>}
+                  {undoButton}
+                </div>
+              )}
             </div>
+            {undoQuestion}
           </div>
         );
       }
@@ -1827,43 +1938,40 @@
       return (
         <div className="ranked-section">
           <div className="ranked-header">
-            <h2>{readOnly ? "Rankings" : "Your Rankings"} ({genreFilter ? `${filteredList.length} of ${total} \u00b7 ${genreFilter}` : total})</h2>
+            <h2>{heading} ({genreFilter ? `${filteredList.length} of ${total} \u00b7 ${genreFilter}` : total})</h2>
             {!readOnly && (
               <div className="ranked-header-btns">
                 {user && onTogglePrivate && (
-                  <button className={`private-toggle ${isPrivate ? "active" : ""}`} onClick={onTogglePrivate}>
-                    {isPrivate ? "\uD83D\uDD12" : "\uD83D\uDD13"}
+                  <button className={`private-toggle ${isPrivate ? "active" : ""}`} onClick={onTogglePrivate} disabled={!privacyKnown}
+                    title={isPrivate ? "Make your account public" : "Make your account private"}>
+                    <span aria-hidden="true">{isPrivate ? "\uD83D\uDD12" : "\uD83D\uDD13"}</span> {isPrivate ? "Private" : "Public"}
                   </button>
                 )}
                 {user && onImport && (
-                  <button className="share-btn" onClick={onImport}>
-                    <span>&#x1F4E5;</span> Import
+                  <button className="share-btn" onClick={onImport} title="Import from Letterboxd">
+                    <span aria-hidden="true">&#x1F4E5;</span> Import
                   </button>
                 )}
-                {user && onUndoImport && localStorage.getItem("movi-import-backup") && (Date.now() - parseInt(localStorage.getItem("movi-import-backup-time") || "0")) < 86400000 && (
-                  <button className="share-btn" onClick={() => setConfirmUndo(true)} style={{background: "var(--surface2)"}}>
-                    <span>&#x21A9;</span> Undo Import
-                  </button>
-                )}
+                {undoButton}
                 {user && onShare && (
                   <button className="share-btn" onClick={onShare}>
-                    <span>&#x1F517;</span> Share
+                    <span aria-hidden="true">&#x1F517;</span> Share
                   </button>
                 )}
-                {onShareCard && list.length > 0 && (
+                {onShareCard && (
                   <button className="share-btn" onClick={() => onShareCard(list[0])}>
-                    <span>&#x1F4E3;</span> Card
+                    <span aria-hidden="true">&#x1F4E3;</span> Share card
                   </button>
                 )}
-                <button className="clear-btn" onClick={() => setConfirmClear(true)}>Clear All</button>
+                <button className="clear-btn" onClick={() => setConfirmClear(true)}>Clear all</button>
               </div>
             )}
           </div>
           {genres.length > 1 && (
             <div className="genre-pills">
-              <button className={"genre-pill" + (!genreFilter ? " active" : "")} onClick={() => setGenreFilter(null)}>All</button>
+              <button className={"genre-pill" + (!genreFilter ? " active" : "")} aria-pressed={!genreFilter} onClick={() => setGenreFilter(null)}>All</button>
               {genres.map(({ name: g }) => (
-                <button key={g} className={"genre-pill" + (genreFilter === g ? " active" : "")} onClick={() => setGenreFilter(genreFilter === g ? null : g)}>{g}</button>
+                <button key={g} className={"genre-pill" + (genreFilter === g ? " active" : "")} aria-pressed={genreFilter === g} onClick={() => setGenreFilter(genreFilter === g ? null : g)}>{g}</button>
               ))}
             </div>
           )}
@@ -1873,31 +1981,37 @@
               const score = getScore(i, total);
               var itemClass = "ranked-item";
               if (dragIndex === displayIdx) itemClass += " dragging-source";
+              if (i === 0) itemClass += " is-first";
               if (overIndex === displayIdx && overIndex !== dragIndex && overIndex !== dragIndex + 1) itemClass += " drop-before";
+              if (overIndex === displayList.length && displayIdx === overIndex - 1 && dragIndex !== displayIdx) itemClass += " drop-after";
+              const Row = onMovieClick ? "button" : "div";
               return (
                 <div key={movie.id} className={itemClass} style={{"--score-scale": Math.max(0.04, Math.min(1, score / 10))}}>
-                  <div className="ranked-item-tap" onClick={() => onMovieClick && onMovieClick(movie)}>
-                    <div className="rank-number">{i + 1}</div>
+                  <Row className="ranked-item-tap" onClick={onMovieClick && (() => onMovieClick(movie))}
+                    aria-label={onMovieClick && `Number ${i + 1}, ${movie.title}, score ${score.toFixed(1)}`}>
+                    <span className="rank-number">{i + 1}</span>
                     <Poster poster={movie.poster} title={movie.title}
                       className={movie.poster ? "ranked-poster" : "ranked-poster-ph poster-placeholder"} />
-                    <div className="ranked-item-info">
-                      <div className="ranked-item-title">{movie.title}</div>
-                      <div className="ranked-item-year">
-                        {movie.year}{movie.genre ? ` \u00b7 ${movie.genre}` : ""}
-                        <NytTag id={movie.id} isTV={itemLabel === "TV show"} />
-                      </div>
-                    </div>
-                    <div className={`score-badge ${scoreClass(score)}`}>{score.toFixed(1)}</div>
-                  </div>
+                    <span className="ranked-item-info">
+                      <span className="ranked-item-title">{movie.title}</span>
+                      <span className="ranked-item-year">
+                        {[movie.year, movie.genre].filter(Boolean).join(" \u00b7 ")}
+                        <NytTag id={movie.id} isTV={isTV} />
+                      </span>
+                    </span>
+                    <span className={`score-badge ${scoreClass(score)}`}>{score.toFixed(1)}</span>
+                  </Row>
                   {!readOnly && onMove && (
-                    <div className="drag-handle"
+                    <button className="drag-handle"
                       onPointerDown={(e) => handleDragStart(e, displayIdx)}
                       onPointerMove={handleDragMove}
                       onPointerUp={handleDragEnd}
                       onPointerCancel={handleDragCancel}
-                      title="Drag to reorder">&#x2807;</div>
+                      onKeyDown={(e) => handleMoveKey(e, displayIdx)}
+                      aria-label={`Move ${movie.title} with the up and down arrow keys`}
+                      title="Drag to reorder">&#x2807;</button>
                   )}
-                  {!readOnly && <button className="remove-btn" onClick={(e) => { e.stopPropagation(); onRemove(movie.id); }} title="Remove">&#x2715;</button>}
+                  {!readOnly && <button className="remove-btn" onClick={() => onRemove(movie.id)} title="Remove" aria-label={`Remove ${movie.title}`}>&#x2715;</button>}
                   {onBookmark && (
                     <button className={`bookmark-btn ${watchlistIds && watchlistIds.has(movie.id) ? "bookmarked" : ""}`}
                       disabled={watchlistIds && watchlistIds.has(movie.id) || (rankedIds && rankedIds.has(movie.id))}
@@ -1920,168 +2034,164 @@
           </div>
           {hasMoreRanked && (
             <button className="show-more-ranked" onClick={() => setRankShowAll(true)}>
-              Show all {filteredList.length} rankings &#x25BC;
+              Show all {filteredList.length} {noun}s <span aria-hidden="true">&#x25BC;</span>
             </button>
           )}
           {rankShowAll && filteredList.length > RANK_INITIAL_LIMIT && (
             <button className="show-more-ranked" onClick={() => setRankShowAll(false)}>
-              Show less &#x25B2;
+              Show less <span aria-hidden="true">&#x25B2;</span>
             </button>
           )}
+          <div className="visually-hidden" role="status">{said}</div>
           {confirmClear && (
-            <div className="confirm-overlay">
-              <div className="confirm-box">
-                <p>Remove all {total} {itemLabel || "movie"}s from your rankings?</p>
-                <div className="confirm-btns">
-                  <button className="confirm-yes" onClick={() => { onClear(); setConfirmClear(false); }}>Yes, Clear All</button>
-                  <button className="confirm-no" onClick={() => setConfirmClear(false)}>Cancel</button>
-                </div>
-              </div>
-            </div>
+            <ConfirmBox title={total === 1 ? `Remove your only ranked ${noun}?` : `Remove all ${total} ${noun}s from your ranking?`} yes="Clear all"
+              onYes={() => { onClear(); setConfirmClear(false); }} onNo={() => setConfirmClear(false)} />
           )}
-          {confirmUndo && (
-            <div className="confirm-overlay">
-              <div className="confirm-box">
-                <p>Restore your rankings to before the last import?</p>
-                <div className="confirm-btns">
-                  <button className="confirm-yes" onClick={() => { onUndoImport(); setConfirmUndo(false); }}>Yes, Undo Import</button>
-                  <button className="confirm-no" onClick={() => setConfirmUndo(false)}>Cancel</button>
-                </div>
-              </div>
-            </div>
-          )}
+          {undoQuestion}
         </div>
       );
     }
 
     // ─── Letterboxd Import Modal ─────────────────────────────────
-    function LetterboxdImport({ onImport, onClose, existingCount }) {
-      const [step, setStep] = useState("upload");
+    const movieCount = n => `${n} ${n === 1 ? "movie" : "movies"}`;
+
+    function LetterboxdImport({ onImport, onClose, ranked }) {
+      const [step, setStep] = useState("upload"); // then "matching", "results" and maybe "replace"
+      const [problem, setProblem] = useState("");
       const [progress, setProgress] = useState({ current: 0, total: 0 });
-      const [matched, setMatched] = useState([]);
-      const [failed, setFailed] = useState([]);
+      // Each film in the file: { entry, movie }, where movie is null if TMDB has none
+      // and undefined if TMDB couldn't be asked.
+      const [films, setFilms] = useState([]);
       const [showFailed, setShowFailed] = useState(false);
+      const live = useRef(true);
+      useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+      const box = usePopup(step === "matching" ? null : onClose);
 
       function handleFile(e) {
-        var file = e.target.files[0];
+        const file = e.target.files[0];
+        e.target.value = ""; // so the same file can be chosen again
         if (!file) return;
-        extractLetterboxdRatings(file).then(function(entries) {
-          if (entries.length === 0) { alert("No rated movies found in file."); return; }
-          setStep("matching");
-          setProgress({ current: 0, total: entries.length });
-          var matchedMovies = [];
-          var failedMovies = [];
-          function processNext(i) {
-            if (i >= entries.length) {
-              matchedMovies.sort(function(a, b) {
-                if (b._lbRating !== a._lbRating) return b._lbRating - a._lbRating;
-                return (b.rating || 0) - (a.rating || 0);
-              });
-              setMatched(matchedMovies.slice());
-              setStep("results");
-              return;
+        setProblem("");
+        extractLetterboxdRatings(file).then(entries => {
+          // Best first, so a film listed more than once keeps its best rating.
+          const seen = new Set(), once = entries.filter(e => !seen.has(e.title + "|" + e.year) && seen.add(e.title + "|" + e.year));
+          if (live.current) return match(once.map(entry => ({ entry })));
+        },
+          err => { if (live.current) setProblem(err.message); });
+      }
+
+      // Looks up the films that have no answer yet, a few at a time.
+      async function match(all) {
+        const queue = all.map((film, i) => i).filter(i => all[i].movie === undefined);
+        let done = all.length - queue.length, lost = 0;
+        const next = all.slice();
+        setStep("matching");
+        setProgress({ current: done, total: all.length });
+        async function lookUp() {
+          // After a few failures in a row the connection has gone: stop asking.
+          while (queue.length && lost < 4 && live.current) {
+            const i = queue.shift(), { entry } = next[i];
+            try {
+              next[i] = { entry, movie: await lookupTMDB(entry.title, entry.year) };
+              lost = 0;
+            } catch (e) {
+              console.error("Lookup failed:", e);
+              lost++;
             }
-            var entry = entries[i];
-            lookupTMDB(entry.title, entry.year).then(function(movie) {
-              if (movie) {
-                movie._lbRating = entry.lbRating;
-                matchedMovies.push(movie);
-              } else {
-                failedMovies.push(entry.title + (entry.year ? " (" + entry.year + ")" : ""));
-              }
-              setProgress({ current: i + 1, total: entries.length });
-              setMatched(matchedMovies.slice());
-              setFailed(failedMovies.slice());
-              setTimeout(function() { processNext(i + 1); }, 100);
-            });
+            if (live.current) setProgress({ current: ++done, total: all.length });
           }
-          processNext(0);
-        }).catch(function(err) {
-          alert("Error reading file: " + err.message);
-        });
+        }
+        await Promise.all([1, 2, 3, 4].map(lookUp));
+        if (!live.current) return;
+        setFilms(next);
+        setStep("results");
       }
 
-      function handleImport(mode) {
-        var cleanMovies = matched.map(function(m) {
-          return { id: m.id, title: m.title, year: m.year, genre: m.genre, poster: m.poster, rating: m.rating };
-        });
-        var withRatings = matched.map(function(m) {
-          return { id: m.id, title: m.title, year: m.year, genre: m.genre, poster: m.poster, rating: m.rating, _lbRating: m._lbRating };
-        });
-        onImport(cleanMovies, mode, withRatings);
-      }
+      const found = orderMatches(films.filter(f => f.movie).map(f => ({ movie: f.movie, lbRating: f.entry.lbRating })));
+      const missed = films.filter(f => f.movie === null).map(({ entry }) => entry.title + (entry.year ? ` (${entry.year})` : ""));
+      const unasked = films.filter(f => f.movie === undefined).length;
+      const has = new Set(ranked.map(m => String(m.id))), gets = new Set(found.map(m => String(m.movie.id)));
+      const added = found.filter(m => !has.has(String(m.movie.id))).length, already = found.length - added;
+      const leaving = ranked.filter(m => !gets.has(String(m.id))).length;
 
+      let content;
       if (step === "upload") {
-        return (
-          <div className="import-overlay" onClick={onClose}>
-            <div className="import-modal" onClick={function(e) { e.stopPropagation(); }}>
-              <h3>Import from Letterboxd</h3>
-              <p>Export your Letterboxd data at <strong>letterboxd.com/settings/data</strong>, then upload the ZIP file below.</p>
-              <label className="import-file-input">
-                {"📁"} Choose ZIP or CSV file
-                <input type="file" accept=".zip,.csv" onChange={handleFile}
-                  style={{ display: "none" }} />
-              </label>
-              <div className="import-btns">
-                <button className="import-btn import-btn-cancel" onClick={onClose}>Cancel</button>
-              </div>
-            </div>
+        content = <>
+          <h3>Import from Letterboxd</h3>
+          <p>Bring in the movies you’ve rated on Letterboxd. Each is placed by its stars among what you’ve ranked: five stars near the top, half a star near the bottom.</p>
+          <p>On Letterboxd’s website, signed in, open Settings, then Data, and export your data. Then choose the ZIP file here. <a href="https://letterboxd.com/settings/data/" target="_blank" rel="noopener noreferrer">Open Letterboxd’s data page</a></p>
+          {problem && <p className="auth-error" role="alert">{problem}</p>}
+          <label className="import-file-input">
+            <span aria-hidden="true">{"📁"}</span> Choose file
+            <input type="file" className="visually-hidden" accept=".zip,.csv,.txt" onChange={handleFile} />
+          </label>
+          <div className="import-btns">
+            <button className="import-btn import-btn-cancel" onClick={onClose}>Cancel</button>
           </div>
-        );
-      }
-
-      if (step === "matching") {
-        var pct = progress.total > 0 ? (progress.current / progress.total) * 100 : 0;
-        return (
-          <div className="import-overlay">
-            <div className="import-modal" onClick={function(e) { e.stopPropagation(); }}>
-              <h3>Matching movies...</h3>
-              <div className="import-progress-bar">
-                <div className="import-progress-fill" style={{ width: pct + "%" }}></div>
-              </div>
-              <div className="import-status">{progress.current} / {progress.total} movies processed</div>
-              {failed.length > 0 && (
-                <div className="import-status">{matched.length} matched, {failed.length} not found</div>
-              )}
-            </div>
+        </>;
+      } else if (step === "matching") {
+        content = <>
+          <h3>Finding your movies…</h3>
+          <div className="import-progress-bar" aria-hidden="true">
+            <div className="import-progress-fill" style={{ width: (progress.total ? progress.current / progress.total * 100 : 0) + "%" }}></div>
           </div>
-        );
-      }
-
-      return (
-        <div className="import-overlay" onClick={onClose}>
-          <div className="import-modal" onClick={function(e) { e.stopPropagation(); }}>
-            <h3>Import Complete</h3>
-            <div className="import-results">
-              <div className="import-success">Matched {matched.length} of {matched.length + failed.length} movies</div>
-              {failed.length > 0 && (
-                <div>
-                  <button className="import-failed-toggle" onClick={function() { setShowFailed(!showFailed); }}>
-                    {showFailed ? "Hide" : "Show"} {failed.length} unmatched {failed.length === 1 ? "movie" : "movies"}
-                  </button>
-                  {showFailed && (
-                    <div className="import-failed-list">
-                      {failed.map(function(f, i) { return <div key={i}>{f}</div>; })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-            {existingCount > 0 ? (
-              <div>
-                <div className="import-warning">You have {existingCount} existing rankings.</div>
-                <div className="import-btns">
-                  <button className="import-btn import-btn-primary" onClick={function() { handleImport("replace"); }}>Replace All</button>
-                  <button className="import-btn import-btn-secondary" onClick={function() { handleImport("merge"); }}>Merge</button>
-                  <button className="import-btn import-btn-cancel" onClick={onClose}>Cancel</button>
-                </div>
-              </div>
-            ) : (
-              <div className="import-btns">
-                <button className="import-btn import-btn-primary" onClick={function() { handleImport("replace"); }}>Import {matched.length} Movies</button>
-                <button className="import-btn import-btn-cancel" onClick={onClose}>Cancel</button>
-              </div>
+          <div className="import-status">{progress.current} of {progress.total}</div>
+          <div className="import-status">Keep this page open until it’s done.</div>
+        </>;
+      } else if (step === "replace") {
+        content = <>
+          <h3>Replace your ranking?</h3>
+          <p>{leaving === 0 ? "" : leaving === 1 ? "1 movie you’ve ranked leaves. " : `${leaving} movies you’ve ranked leave. `}
+            {found.length === 1 ? "The 1 movie from Letterboxd becomes your ranking." : `The ${found.length} movies from Letterboxd become your ranking, in the order of their stars.`} You can undo this for a day.</p>
+          <div className="import-btns">
+            <button className="import-btn import-btn-primary" onClick={() => onImport(found, "replace")}>Replace all</button>
+            <button className="import-btn import-btn-cancel" onClick={() => setStep("results")}>Cancel</button>
+          </div>
+        </>;
+      } else {
+        content = <>
+          <h3>{found.length ? "Found your movies" : "Import from Letterboxd"}</h3>
+          <div className="import-results">
+            {!found.length && unasked > 0 ? null : found.length
+              ? <div className="import-success">Found {films.length - missed.length - unasked} of {movieCount(films.length)} on TMDB.</div>
+              : <p>None of the movies in this file could be found on TMDB.</p>}
+            {unasked > 0 && (
+              <p role="alert">{!found.length ? "Couldn’t reach TMDB." : `Couldn’t look up ${movieCount(unasked)}.`} Check your connection and try again.</p>
             )}
+            {missed.length > 0 && found.length > 0 && (
+              <button className="import-failed-toggle" aria-expanded={showFailed} onClick={() => setShowFailed(!showFailed)}>
+                {showFailed ? "Hide" : "Show"} the {missed.length} not found
+              </button>
+            )}
+            {missed.length > 0 && (showFailed || !found.length) && (
+              <div className="import-failed-list">{missed.map((name, i) => <div key={i}>{name}</div>)}</div>
+            )}
+            {found.length > 0 && ranked.length > 0 && (
+              <p>{added === 0 ? "All of them are already in your ranking." : <>
+                Merge adds {added === 1 ? "1 new movie" : `${added} new movies`}.
+                {already === 1 ? " 1 you’ve ranked already stays where it is." : already > 1 ? ` ${already} you’ve ranked already stay where they are.` : ""}</>}</p>
+            )}
+          </div>
+          <div className="import-btns">
+            {unasked > 0 && <button className="import-btn import-btn-secondary" onClick={() => match(films)}>Try again</button>}
+            {added > 0 && (
+              <button className="import-btn import-btn-primary" onClick={() => onImport(found, "merge")}>{ranked.length ? "Merge" : `Import ${movieCount(added)}`}</button>
+            )}
+            {/* Never with only part of the file: the rest would be missing from the new list. */}
+            {found.length > 0 && ranked.length > 0 && !unasked && (
+              <button className="import-btn import-btn-secondary" onClick={() => setStep("replace")}>Replace all</button>
+            )}
+            {!found.length && !unasked && <button className="import-btn import-btn-secondary" onClick={() => setStep("upload")}>Choose another file</button>}
+            <button className="import-btn import-btn-cancel" onClick={onClose}>Cancel</button>
+          </div>
+        </>;
+      }
+      return (
+        // A click beside the window closes it only while there's nothing to lose.
+        <div className="import-overlay" onClick={step === "upload" ? onClose : undefined}>
+          <div className="import-modal" ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Import from Letterboxd" onClick={e => e.stopPropagation()}>
+            {/* Its own key, so one step's buttons don't fade into the next's. */}
+            <React.Fragment key={step}>{content}</React.Fragment>
           </div>
         </div>
       );
@@ -2430,31 +2540,51 @@
     }
 
     // ─── Backups ───────────────────────────────────────────────
-    function Backups({ uid, onRestore, onDelete, onClose }) {
+    function Backups({ uid, busy, onRestore, onDelete, onClose }) {
       const [items, setItems] = useState(null);
       const [failed, setFailed] = useState(false);
-      useEffect(() => {
-        cloud.listBackups(uid).then(setItems, e => { console.error("Failed to load backups:", e); setFailed(true); });
+      const [restoring, setRestoring] = useState(null);
+      const box = usePopup(onClose);
+      const load = useCallback(() => {
+        let live = true;
+        setFailed(false);
+        cloud.listBackups(uid).then(all => { if (live) setItems(all); }, e => { console.error("Failed to load backups:", e); if (live) setFailed(true); });
+        return () => { live = false; };
       }, [uid]);
+      useEffect(load, [load]);
+      const nameOf = ({ label, data }) => backupName(label, data.savedAt && data.savedAt.toDate ? data.savedAt.toDate() : null);
+      const holds = ({ movies = [], tvShows = [] }) => [
+        movies.length && movieCount(movies.length),
+        tvShows.length && `${tvShows.length} ${tvShows.length === 1 ? "show" : "shows"}`,
+      ].filter(Boolean).join(", ") || "Nothing ranked";
       return (
         <div className="import-overlay" onClick={onClose}>
-          <div className="import-modal" onClick={e => e.stopPropagation()}>
+          <div className="import-modal" ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Backups" onClick={e => e.stopPropagation()}>
             <h3>Backups</h3>
-            <p>A copy of your rankings is kept each day you use Movirank, and before a big removal such as Clear All. Restoring brings back missing titles and that copy's order. Anything you've ranked since stays.</p>
-            {failed && <p>Backups couldn't be loaded.</p>}
+            <p>A copy of your rankings is kept each day you use Movirank, and before a big removal such as Clear all. Restoring brings back missing titles and that copy’s order. Anything you’ve ranked since stays.</p>
+            {failed && <>
+              <p role="alert">Couldn’t load your backups. Check your connection and try again.</p>
+              <div className="import-btns"><button className="import-btn import-btn-secondary" onClick={load}>Try again</button></div>
+            </>}
             {!failed && !items && <div className="spinner"></div>}
             {items && items.length === 0 && <p>No backups yet.</p>}
-            {items && items.map(({ label, data }) => (
-              <div key={label} className="backup-row">
-                <span>{new Date(label.slice(0, 10) + "T12:00:00").toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" })}
-                  {label.length > 10 ? ", before a big removal" : ""}
-                  <small>{(data.movies || []).length} movies, {(data.tvShows || []).length} shows</small></span>
-                <button className="import-btn import-btn-secondary" onClick={() => onRestore(data)}>Restore</button>
+            {items && items.map(item => (
+              <div key={item.label} className="backup-row">
+                <span>{nameOf(item)}{isBeforeRemoval(item.label) ? ", before a big removal" : ""}
+                  <small>{holds(item.data)}</small></span>
+                <button className="import-btn import-btn-secondary" disabled={busy} aria-label={`Restore ${nameOf(item)}`} onClick={() => setRestoring(item)}>Restore</button>
               </div>
             ))}
-            <button className="import-btn import-btn-secondary" onClick={onClose}>Close</button>
+            <div className="import-btns"><button className="import-btn import-btn-secondary" onClick={onClose}>Close</button></div>
             {onDelete && <div className="social-links"><button className="social-danger" onClick={onDelete}>Delete account</button></div>}
           </div>
+          {restoring && (
+            <div onClick={e => e.stopPropagation()}>
+              <ConfirmBox title={`Restore ${nameOf(restoring)}?`} yes="Restore" onYes={() => onRestore(restoring.data)} onNo={() => setRestoring(null)}>
+                Missing titles come back, and your lists take that copy’s order. Nothing you’ve ranked since is removed.
+              </ConfirmBox>
+            </div>
+          )}
         </div>
       );
     }
@@ -2551,16 +2681,20 @@
     }
 
     // ─── Toast ──────────────────────────────────────────────────
+    // The outer element is always there, or screen readers wouldn't notice a message.
     function Toast({ message, actionLabel, onAction, secondLabel, onSecond }) {
-      if (!message) return null;
       return (
-        <div className="toast">
-          <span>{message}</span>
-          {actionLabel && onAction && (
-            <button className="toast-action" onClick={onAction}>{actionLabel}</button>
-          )}
-          {secondLabel && onSecond && (
-            <button className="toast-action" onClick={onSecond}>{secondLabel}</button>
+        <div role="status">
+          {message && (
+            <div className="toast">
+              <span className="toast-text">{message}</span>
+              {(actionLabel || secondLabel) && (
+                <span className="toast-actions">
+                  {actionLabel && onAction && <button className="toast-action" onClick={onAction}>{actionLabel}</button>}
+                  {secondLabel && onSecond && <button className="toast-action" onClick={onSecond}>{secondLabel}</button>}
+                </span>
+              )}
+            </div>
           )}
         </div>
       );
@@ -3111,20 +3245,17 @@
       // Light is the default. The old "movi-daymode" key was written on every
       // load, so it can't tell a deliberate dark choice from the old default;
       // it is ignored and only an explicit toggle is remembered.
-      const [nightMode, setNightMode] = useState(() => localStorage.getItem("movi-theme") === "dark");
-      const [isPrivate, setIsPrivate] = useState(() => localStorage.getItem("movi-private") === "true");
-      const [rankedList, setRankedList] = useState(() => {
-        try { return JSON.parse(localStorage.getItem("movi-ranked-list")) || []; } catch { return []; }
-      });
-      const [tvRankedList, setTvRankedList] = useState(() => {
-        try { return JSON.parse(localStorage.getItem("movi-tv-ranked-list")) || []; } catch { return []; }
-      });
-      const [watchlist, setWatchlist] = useState(() => {
-        try { return JSON.parse(localStorage.getItem("movi-watchlist")) || []; } catch { return []; }
-      });
-      const [tvWatchlist, setTvWatchlist] = useState(() => {
-        try { return JSON.parse(localStorage.getItem("movi-tv-watchlist")) || []; } catch { return []; }
-      });
+      const [nightMode, setNightMode] = useState(() => browserStore.get("movi-theme") === "dark");
+      const [isPrivate, setIsPrivate] = useState(() => browserStore.get("movi-private") === "true");
+      // The lists as this tab last read or wrote them in the browser, as text.
+      const storedTexts = useRef(null);
+      if (!storedTexts.current) storedTexts.current = Object.fromEntries(Object.entries(LIST_KEYS).map(([name, key]) => [name, browserStore.get(key)]));
+      const firstList = name => () => parseList(storedTexts.current[name]) || [];
+      const [rankedList, setRankedList] = useState(firstList("movies"));
+      const [tvRankedList, setTvRankedList] = useState(firstList("tvShows"));
+      const [watchlist, setWatchlist] = useState(firstList("watchlist"));
+      const [tvWatchlist, setTvWatchlist] = useState(firstList("tvWatchlist"));
+      const setList = { movies: setRankedList, tvShows: setTvRankedList, watchlist: setWatchlist, tvWatchlist: setTvWatchlist };
       const [session, setSession] = useState(null);
       const [tvSession, setTvSession] = useState(null);
       const [toast, setToast] = useState("");
@@ -3136,6 +3267,10 @@
       // The title whose details open straight to writing a review.
       const [reviewFor, setReviewFor] = useState(null);
       const [showImport, setShowImport] = useState(false);
+      const [lastImport, setLastImport] = useState(readImport);
+      // What is being asked about: a title to remove, or going public.
+      const [removing, setRemoving] = useState(null);
+      const [goingPublic, setGoingPublic] = useState(false);
       const [showBackups, setShowBackups] = useState(false);
       const [showDelete, setShowDelete] = useState(false);
       const [addApple, setAddApple] = useState(false);
@@ -3161,10 +3296,22 @@
       const [statsOpen, setStatsOpen] = useState(false);
       const [syncStatus, setSyncStatus] = useState("synced");
       const syncHandlers = useRef({});
+      // Whose lists this tab holds, and whether it is letting go of them (see leaveLists).
+      const tabOwner = useRef(undefined);
+      if (tabOwner.current === undefined) tabOwner.current = storedOwner() ?? null;
+      const leaving = useRef(false);
       // Local lists and the cloud profile, kept in step (src/core/sync.mjs).
       const [sync] = useState(() => db && createSync({
         backend: cloud,
-        storage: { get: k => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v), remove: k => localStorage.removeItem(k) },
+        storage: {
+          get: k => localStorage.getItem(k),
+          set: (k, v) => {
+            if (leaving.current) return;
+            localStorage.setItem(k, v);
+            if (k === "movi-sync") tabOwner.current = JSON.parse(v).owner;
+          },
+          remove: k => localStorage.removeItem(k),
+        },
         library: { movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist, isPrivate },
         // `seen` is what the engine last knew. An edit React has queued since
         // then is kept, moved onto the new list. `replace` is a different
@@ -3301,7 +3448,7 @@
 
       function toggleNightMode() {
         const next = !nightMode;
-        localStorage.setItem("movi-theme", next ? "dark" : "light");
+        browserStore.set("movi-theme", next ? "dark" : "light");
         setNightMode(next);
       }
 
@@ -3397,7 +3544,7 @@
 
       function authChanged(signedIn) {
           if (holdRef.current) return;
-          const waits = !!signedIn && signedIn.uid === localStorage.getItem("movi-undecided-account");
+          const waits = !!signedIn && signedIn.uid === browserStore.get("movi-undecided-account");
           setUndecided(waits ? signedIn : null);
           const firebaseUser = waits ? null : signedIn;
           setAuthLoading(false);
@@ -3405,6 +3552,7 @@
           if (lastUid.current === uid) return;
           lastUid.current = uid;
           setUser(firebaseUser);
+          leaveLists();
           if (firebaseUser) {
             sync.signIn(firebaseUser.uid);
             finishDeleting(firebaseUser);
@@ -3459,44 +3607,166 @@
         });
       }, []);
 
-      // Save to localStorage
-      useEffect(() => {
-        localStorage.setItem("movi-ranked-list", JSON.stringify(rankedList));
-      }, [rankedList]);
-      useEffect(() => {
-        localStorage.setItem("movi-tv-ranked-list", JSON.stringify(tvRankedList));
-      }, [tvRankedList]);
-      useEffect(() => {
-        localStorage.setItem("movi-watchlist", JSON.stringify(watchlist));
-      }, [watchlist]);
-      useEffect(() => {
-        localStorage.setItem("movi-tv-watchlist", JSON.stringify(tvWatchlist));
-      }, [tvWatchlist]);
+      // ─── Several tabs, one browser ──────────────────────────────
+      // Signed out, the browser's copy of the lists is the only one, so tabs pass each
+      // other's changes on through it, and none writes over what it hasn't read. Signed
+      // in, each tab follows the account instead.
+      const listsNow = useRef(null);
+      listsNow.current = { movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist };
+      const looseTexts = useRef({}); // lists saved without looking, while signed in
+      const saveWarned = useRef(false);
 
+      // Shows a list as another tab's change leaves it.
+      function takeList(name, mine, next) {
+        const kept = new Set(next.map(m => String(m.id)));
+        const gone = mine.filter(m => !kept.has(String(m.id))).map(m => m.id);
+        if (gone.length) recordRemoved(name, gone);
+        if (sync) sync.quietly(); // the tab it was done in says so
+        setList[name](prev => prev === mine ? next : joinTabs(mine, prev, next));
+      }
+
+      function saveList(name, list) {
+        const key = LIST_KEYS[name], before = storedTexts.current[name], stored = browserStore.get(key);
+        let text = JSON.stringify(list);
+        if (text === (before ?? "[]") && !looseTexts.current[name]) return;
+        if (lastUid.current) looseTexts.current[name] = true;
+        else {
+          const theirs = stored !== before && parseList(stored);
+          if (theirs) {
+            const joined = joinTabs(looseTexts.current[name] ? null : parseList(before), list, theirs);
+            const joinedText = JSON.stringify(joined);
+            if (joinedText !== text) takeList(name, list, joined);
+            text = joinedText;
+          }
+          looseTexts.current[name] = false;
+        }
+        if (browserStore.set(key, text)) {
+          storedTexts.current[name] = text;
+          saveWarned.current = false;
+        } else if (!saveWarned.current) {
+          saveWarned.current = true;
+          showToast("Couldn’t save your latest change. Check that this browser has free space.", 6000);
+        }
+      }
+      useEffect(() => { saveList("movies", rankedList); }, [rankedList]);
+      useEffect(() => { saveList("tvShows", tvRankedList); }, [tvRankedList]);
+      useEffect(() => { saveList("watchlist", watchlist); }, [watchlist]);
+      useEffect(() => { saveList("tvWatchlist", tvWatchlist); }, [tvWatchlist]);
+      useEffect(() => { browserStore.set("movi-private", isPrivate ? "true" : "false"); }, [isPrivate]);
+
+      // Another tab signed out, or into another account, so the lists here aren't this
+      // browser's any more. Saved from here they would end up in the next account to sign
+      // in. Waits until this tab knows it is signed out too, or it would take the empty
+      // lists for that account's.
+      function leaveLists() {
+        const owner = tabOwner.current;
+        if (!sync || !owner) return;
+        const now = storedOwner();
+        if (now === undefined || now === owner) return;
+        const putAwayKey = "movi-sync-" + owner;
+        let theirs = null;
+        try { theirs = JSON.parse(browserStore.get(putAwayKey)); } catch { /* unreadable: left as it is */ }
+        if (theirs && theirs.saved && theirs.local) browserStore.set(putAwayKey, JSON.stringify(joinPutAway(theirs, sync._state())));
+        leaving.current = true;
+        try { sync.putAway(); } finally { leaving.current = false; }
+        tabOwner.current = null;
+        sync.quietly();
+        Object.entries(LIST_KEYS).forEach(([name, key]) => {
+          storedTexts.current[name] = browserStore.get(key);
+          looseTexts.current[name] = false;
+          setList[name](parseList(storedTexts.current[name]) || []);
+        });
+        setIsPrivate(browserStore.get("movi-private") === "true");
+        setSession(null);
+        setTvSession(null);
+        setDetailMovie(null);
+        setRemoving(null);
+        setGoingPublic(false);
+        setShowImport(false);
+      }
+
+      const otherTab = useRef(null);
+      otherTab.current = e => {
+        if (e.key === IMPORT_KEY) return setLastImport(readImport());
+        if (lastUid.current) return; // the account brings it
+        if (e.key === "movi-sync") return leaveLists();
+        const name = Object.keys(LIST_KEYS).find(n => LIST_KEYS[n] === e.key);
+        const theirs = name && parseList(e.newValue);
+        if (!theirs || (storedOwner() ?? null) !== tabOwner.current) return;
+        const mine = listsNow.current[name];
+        const next = joinTabs(e.oldValue === null ? [] : parseList(e.oldValue), mine, theirs);
+        if (browserStore.get(e.key) === e.newValue) {
+          storedTexts.current[name] = e.newValue;
+          looseTexts.current[name] = false;
+        }
+        if (JSON.stringify(next) !== JSON.stringify(mine)) takeList(name, mine, next);
+      };
       useEffect(() => {
-        localStorage.setItem("movi-private", isPrivate ? "true" : "false");
-      }, [isPrivate]);
+        const heard = e => otherTab.current(e);
+        // A tab that was asleep isn't told what it missed.
+        const woken = () => { if (document.visibilityState === "visible" && lastUid.current === null) otherTab.current({ key: "movi-sync" }); };
+        window.addEventListener("storage", heard);
+        window.addEventListener("pageshow", woken);
+        document.addEventListener("visibilitychange", woken);
+        return () => {
+          window.removeEventListener("storage", heard);
+          window.removeEventListener("pageshow", woken);
+          document.removeEventListener("visibilitychange", woken);
+        };
+      }, []);
+
+      // ─── Letterboxd import, and taking it back ──────────────────
+      const hasImported = lastImport && new Set(lastImport.imported.map(String));
+      const importToUndo = lastImport && user && lastImport.uid === user.uid && Date.now() - lastImport.at < 86400000
+        && (lastImport.before || rankedList.some(m => hasImported.has(String(m.id)))) ? lastImport : null;
+
+      // For as long as the page is open even if the browser has no room for it.
+      function keepImport(record) {
+        setLastImport(record);
+        browserStore.remove("movi-import-backup-time"); // from before the record held its own
+        if (!record || !browserStore.set(IMPORT_KEY, JSON.stringify(record))) browserStore.remove(IMPORT_KEY);
+      }
 
       function undoLastImport() {
-        const backup = localStorage.getItem("movi-import-backup");
-        if (!backup) { showToast("No import to undo"); return; }
-        let restored;
-        try { restored = JSON.parse(backup); } catch { restored = null; }
-        if (!Array.isArray(restored)) { showToast("Import backup is corrupted — cannot undo."); return; }
-        recordRemoved("movies", idsNotIn(rankedList, restored));
+        if (!importToUndo) return;
+        const next = undoImport(rankedList, importToUndo);
+        recordRemoved("movies", idsNotIn(rankedList, next));
         if (sync) sync.quietly();
-        setRankedList(restored);
-        localStorage.removeItem("movi-import-backup");
-        localStorage.removeItem("movi-import-backup-time");
-        showToast("Rankings restored to pre-import state!");
+        setRankedList(next);
+        const there = new Set([...next, ...watchlist].map(m => String(m.id)));
+        const back = (importToUndo.watch || []).filter(m => !there.has(String(m.id)));
+        if (back.length) setWatchlist(prev => [...prev, ...back]);
+        keepImport(null);
+        showToast("Import undone.");
+      }
+
+      // matches: [{ movie, lbRating }], as found on TMDB.
+      function handleLetterboxdImport(matches, mode) {
+        const replace = mode === "replace";
+        const { list: next, added } = replace ? { list: orderMatches(matches).map(m => m.movie), added: null } : mergeImported(rankedList, matches);
+        const put = added || next;
+        setShowImport(false);
+        if (!user) return; // signed out in another tab meanwhile
+        if (!put.length) return showToast("All of them are already in your ranking.");
+        // Ranking a title takes it off the watchlist.
+        const ranked = new Set(next.map(m => String(m.id)));
+        const watch = watchlist.filter(m => ranked.has(String(m.id)));
+        keepImport({ uid: user.uid, at: Date.now(), imported: put.map(m => m.id), watch, ...(replace ? { before: rankedList } : {}) });
+        if (replace) recordRemoved("movies", idsNotIn(rankedList, next));
+        setRankedList(next);
+        if (watch.length) {
+          recordRemoved("watchlist", watch.map(m => m.id));
+          setWatchlist(prev => prev.filter(m => !ranked.has(String(m.id))));
+        }
+        showToast(replace ? `Your ranking is now the ${movieCount(next.length)} from Letterboxd.` : `Added ${movieCount(put.length)} to your ranking.`);
       }
 
       // Brings back what a backup had that is missing now. Nothing ranked since
       // is removed.
       function handleRestore(data) {
         const merge = (set, name) => set(prev => mergeLists(null, prev, data[name] || []));
-        const had = new Set([...rankedList, ...tvRankedList].map(m => m.id));
-        const back = [...(data.movies || []), ...(data.tvShows || [])].filter(m => !had.has(m.id)).length;
+        const missing = (now, then) => idsNotIn(then || [], now).length;
+        const back = missing(rankedList, data.movies) + missing(tvRankedList, data.tvShows);
         sync.quietly();
         merge(setRankedList, "movies");
         merge(setTvRankedList, "tvShows");
@@ -3504,35 +3774,16 @@
         showToast(back ? `Brought back ${back} ${back === 1 ? "title" : "titles"}.` : "Order restored. No titles were missing.", 4000);
       }
 
-      function handleLetterboxdImport(movies, mode, moviesWithRatings) {
-        // Backup current rankings before any import
-        localStorage.setItem("movi-import-backup", JSON.stringify(rankedList));
-        localStorage.setItem("movi-import-backup-time", Date.now().toString());
-        if (mode === "replace") {
-          recordRemoved("movies", idsNotIn(rankedList, movies));
-          setRankedList(movies);
-          showToast(`Imported ${movies.length} movies from Letterboxd!`);
-        } else {
-          // Merge: keep existing, interleave new movies by Letterboxd rating
-          const { list: merged, added } = mergeImported(rankedList, moviesWithRatings.map(m => ({
-            movie: { id: m.id, title: m.title, year: m.year, genre: m.genre, poster: m.poster, rating: m.rating },
-            lbRating: m._lbRating,
-          })));
-          if (added.length === 0) {
-            showToast("All movies already in your rankings!");
-            setShowImport(false);
-            return;
-          }
-          setRankedList(merged);
-          showToast(`Merged ${added.length} new movies from Letterboxd!`);
-        }
-        setShowImport(false);
-      }
-
+      // Until the account's own setting has arrived, the one here isn't it.
+      const privacyKnown = syncStatus !== "loading" && syncStatus !== "waiting";
       function handleTogglePrivate() {
-        const next = !isPrivate;
+        if (!privacyKnown) return showToast("Your account is still syncing. Try again in a moment.");
+        if (isPrivate) setGoingPublic(true);
+        else setPrivacy(true);
+      }
+      function setPrivacy(next) {
         setIsPrivate(next);
-        showToast(next ? "Rankings set to private" : "Rankings set to public");
+        showToast(next ? "Your account is private." : "Your account is public.");
       }
 
       // The share offer lives and dies with its toast: any later toast clears
@@ -3541,7 +3792,7 @@
         setToast(msg);
         setJustRanked(share || null);
         if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-        toastTimerRef.current = setTimeout(() => { setToast(""); setJustRanked(null); }, ms || 2500);
+        toastTimerRef.current = setTimeout(() => { setToast(""); setJustRanked(null); }, ms || 4000);
       }
 
       // `list` must be the post-splice array and `index` the insert index —
@@ -3741,7 +3992,9 @@
           },
           forget: () => {
             // Only this account's: lists of anyone else who uses this browser stay.
-            if (sync.forget(uid)) ["movi-import-backup", "movi-import-backup-time"].forEach(k => localStorage.removeItem(k));
+            sync.forget(uid);
+            const kept = readImport();
+            if (!kept || kept.uid === uid) keepImport(null);
             localStorage.removeItem("movi-seen-follows-" + uid);
           },
         };
@@ -3974,7 +4227,7 @@
         if (targetIds.has(movie.id)) {
           // Already ranked — make sure it isn't lingering on the watchlist too
           removeFromWatchlistById(movie.id, useTV);
-          showToast(`"${movie.title}" is already ranked!`);
+          showToast(`${movie.title} is already in your ranking.`);
           return;
         }
 
@@ -3983,104 +4236,58 @@
           setMode(forceType);
         }
 
-        if (targetList.length === 0) {
-          targetSetList([movie]);
-          removeFromWatchlistById(movie.id, useTV);
-          const score = getScore(0, 1);
-          showToast(`"${movie.title}" added as #1 (${score.toFixed(1)})!`, 5000, rankPayload(movie, [movie], 0, useTV));
-          return;
-        }
         const s = createSession(movie, targetList);
         // Store type in session so handleChoice uses the correct list
         s._isTV = useTV;
-        if (s.done) {
-          const newList = [...targetList];
-          newList.splice(s.insertIndex, 0, movie);
-          targetSetList(newList);
-          removeFromWatchlistById(movie.id, useTV);
-          const score = getScore(s.insertIndex, newList.length);
-          showToast(`"${movie.title}" ranked #${s.insertIndex + 1} (${score.toFixed(1)})!`, 5000, rankPayload(movie, newList, s.insertIndex, useTV));
-        } else {
-          targetSetSession(s);
-        }
+        if (s.done) finishRanking(s); else targetSetSession(s);
+      }
+
+      // Puts a title where its matchups say, in the list as it is now: another device or
+      // tab may have changed it, or ranked the same title, since they began.
+      function finishRanking(s) {
+        const useTV = s._isTV, title = s.newMovie;
+        const now = useTV ? tvRankedList : rankedList;
+        const had = now.find(m => String(m.id) === String(title.id));
+        const index = positionIn(s, now);
+        const next = now.filter(m => String(m.id) !== String(title.id));
+        next.splice(index, 0, had || title);
+        (useTV ? setTvRankedList : setRankedList)(next);
+        removeFromWatchlistById(title.id, useTV);
+        showToast(`${title.title} ${had ? "re-ranked" : "ranked"} #${index + 1} (${getScore(index, next.length).toFixed(1)}).`, 6000, rankPayload(had || title, next, index, useTV));
       }
 
       function handleRerank(movie) {
-        // Remove from current list, then re-insert via binary search
         const useTV = isTV;
-        const targetList = useTV ? tvRankedList : rankedList;
-        const targetSetList = useTV ? setTvRankedList : setRankedList;
-        const targetSetSession = useTV ? setTvSession : setSession;
-
-        // Remove movie from the list
         // Build the session against the list minus this title, but deliberately
         // do NOT commit that removal to state. A transient shorter list gets
         // picked up by the debounced profile save, and the later re-insert then
         // looks like a brand new ranking to the activity feed —
         // which spammed the activity feed even when the user cancelled.
-        const filtered = targetList.filter(function(m) { return m.id !== movie.id; });
-
-        if (filtered.length === 0) {
-          showToast("\"" + movie.title + "\" is your only ranked " + (useTV ? "show" : "movie") + ".");
+        const others = (useTV ? tvRankedList : rankedList).filter(m => m.id !== movie.id);
+        if (others.length === 0) {
+          showToast(`That’s your only ranked ${useTV ? "TV show" : "movie"}.`);
           return;
         }
-
-        // Start fresh binary search on the filtered list
-        var s = createSession(movie, filtered);
+        const s = createSession(movie, others);
         s._isTV = useTV;
-        // The old copy is still in state, so completion has to drop it before
-        // inserting at the new index.
-        s._rerankId = movie.id;
-        if (s.done) {
-          var newList = filtered.slice();
-          newList.splice(s.insertIndex, 0, movie);
-          targetSetList(newList);
-          var score = getScore(s.insertIndex, newList.length);
-          showToast("\"" + movie.title + "\" re-ranked #" + (s.insertIndex + 1) + " (" + score.toFixed(1) + ")!", 5000, rankPayload(movie, newList, s.insertIndex, useTV));
-        } else {
-          targetSetSession(s);
-        }
+        if (s.done) finishRanking(s); else (useTV ? setTvSession : setSession)(s);
       }
 
       function handleCancelSession() {
-        var s = activeSession;
         // Nothing was ever removed, so cancelling a re-rank needs no restore.
-        if (s && s._rerankId != null) {
-          showToast("\"" + s.newMovie.title + "\" kept at its original rank.");
-        }
         setJustRanked(null);
         setActiveSession(null);
       }
 
-      function handleCantDecide() {
-        if (!activeSession) return;
-        var preferNew = Math.random() < 0.5;
-        var pickedTitle = preferNew ? activeSession.newMovie.title : activeSession.compareMovie.title;
-        handleChoice(preferNew);
-        showToast("Coin flip! \uD83C\uDFB2 Picked \"" + pickedTitle + "\"");
-      }
-
       function handleChoice(preferNew) {
+        if (!activeSession) return;
         // Use the session's stored type to ensure correct list is used
         const sessionIsTV = activeSession._isTV !== undefined ? activeSession._isTV : isTV;
-        const choiceList = sessionIsTV ? tvRankedList : rankedList;
-        const choiceSetList = sessionIsTV ? setTvRankedList : setRankedList;
         const choiceSetSession = sessionIsTV ? setTvSession : setSession;
-
         const next = recordChoice(activeSession, preferNew);
         next._isTV = sessionIsTV; // preserve type through comparisons
         if (next.done) {
-          // On a re-rank the old copy is still in the list; insertIndex is an
-          // index into the list without it.
-          const base = next._rerankId != null
-            ? choiceList.filter(function(m) { return m.id !== next._rerankId; })
-            : choiceList;
-          const newList = [...base];
-          newList.splice(next.insertIndex, 0, next.newMovie);
-          choiceSetList(newList);
-          removeFromWatchlistById(next.newMovie.id, sessionIsTV);
-          const score = getScore(next.insertIndex, newList.length);
-          showToast(`"${next.newMovie.title}" ranked #${next.insertIndex + 1} (${score.toFixed(1)})!`, 5000, rankPayload(next.newMovie, newList, next.insertIndex, sessionIsTV));
+          finishRanking(next);
           choiceSetSession(null);
         } else {
           choiceSetSession(next);
@@ -4088,8 +4295,13 @@
       }
 
       function handleRemove(id) {
-        recordRemoved(isTV ? "tvShows" : "movies", [id]);
-        setActiveList(prev => prev.filter(m => m.id !== id));
+        const title = activeList.find(m => m.id === id);
+        if (title) setRemoving({ title, isTV });
+      }
+      function removeRanked({ title, isTV: fromTV }) {
+        setRemoving(null);
+        recordRemoved(fromTV ? "tvShows" : "movies", [title.id]);
+        (fromTV ? setTvRankedList : setRankedList)(prev => prev.filter(m => m.id !== title.id));
       }
       function handleClear() {
         recordRemoved(isTV ? "tvShows" : "movies", activeList.map(m => m.id));
@@ -4183,7 +4395,28 @@
             onSaveCopy={handleSaveCopy} onConfirm={handleDeleteAccount} onClose={() => setShowDelete(false)} />
         )}
         {showInvite && account.card && <InviteModal card={account.card} onToast={showToast} onClose={() => setShowInvite(false)} />}
+        {showBackups && (
+          <Backups uid={user.uid} busy={syncStatus === "loading"} onRestore={handleRestore} onClose={() => setShowBackups(false)}
+            // With a username, this is in Account instead.
+            onDelete={account.card === null ? () => { setShowBackups(false); setShowDelete(true); } : null} />
+        )}
       </>;
+      const waitingRequests = connections.requests.size;
+      const questions = <>
+        {removing && (
+          <ConfirmBox title={`Remove ${removing.title.title}?`} yes="Remove" onYes={() => removeRanked(removing)} onNo={() => setRemoving(null)}>
+            It leaves your ranking. You can rank it again later.
+          </ConfirmBox>
+        )}
+        {goingPublic && user && (
+          <ConfirmBox title="Make your account public?" yes="Make public" onYes={() => { setGoingPublic(false); setPrivacy(false); }} onNo={() => setGoingPublic(false)}>
+            Anyone will be able to see your lists and activity{waitingRequests === 0 ? "." : waitingRequests === 1 ? ", and the request waiting will be approved." : `, and the ${waitingRequests} requests waiting will be approved.`}
+          </ConfirmBox>
+        )}
+      </>;
+      const sessionId = activeSession && activeSession.newMovie.id;
+      const matchup = <ComparisonView session={activeSession} onChoice={handleChoice} onCancel={handleCancelSession}
+        onWatchlist={activeSession && !activeIds.has(sessionId) && !activeWatchlistIds.has(sessionId) ? handleAddToWatchlistFromComparison : null} />;
 
       // If viewing someone else's profile
       if (viewingUid && FIREBASE_READY) {
@@ -4220,11 +4453,8 @@
                 onTabChange={(tab) => setMode(tab === "tv" ? "tv" : "movies")}
                 onMovieClick={setDetailMovie}
                 ctx={ctx} myMovies={rankedList} myTv={tvRankedList} onToast={showToast} />
-              {newcomerModal}{socialModals}
-              <ComparisonView session={activeSession} onChoice={handleChoice} onCancel={handleCancelSession}
-                onWatchlist={handleAddToWatchlistFromComparison}
-                onSkip={handleCantDecide}
-                itemLabel={isTV ? "TV show" : "movie"} />
+              {newcomerModal}{socialModals}{questions}
+              {matchup}
               <MovieDetail movie={detailMovie} onClose={() => { setDetailMovie(null); setReviewFor(null); }}
                 onRerank={handleRerank} onRemove={handleRemove} rankedList={activeList} isTV={isTV}
                 onShareCard={openShareCardFor} onToast={showToast}
@@ -4233,7 +4463,7 @@
                 onClose={() => setShareCard(null)} onToast={showToast}
                 onMakePublic={isPrivate ? handleTogglePrivate : null} />
               <Toast message={toast}
-                actionLabel={justRanked ? "Share \u2197" : null}
+                actionLabel={justRanked ? "Share" : null}
                 onAction={() => setShareCard(justRanked)}
                 secondLabel={justRanked && account.uid ? "Review" : null}
                 onSecond={() => reviewJustRanked(justRanked)} />
@@ -4296,7 +4526,7 @@
           {!titleRoute && <>
           <div className="nav-tabs">
             <button className={`nav-tab ${tab === "rank" ? "active" : ""}`} onClick={() => setTab("rank")}>
-              My Rankings
+              My Ranking
             </button>
             <button className={`nav-tab ${tab === "watchlist" ? "active" : ""}`} onClick={() => setTab("watchlist")}>
               Watchlist {activeWatchlist.length > 0 ? `(${activeWatchlist.length})` : ""}
@@ -4324,9 +4554,10 @@
                 onMove={handleMove} onShare={handleShare} user={user}
                 onShareCard={(m) => openShareCardFor(m, isTV)}
                 onMovieClick={setDetailMovie}
-                isPrivate={isPrivate} onTogglePrivate={handleTogglePrivate}
+                isPrivate={isPrivate} onTogglePrivate={handleTogglePrivate} privacyKnown={privacyKnown}
+                loading={!!user && syncStatus === "loading"}
                 onImport={!isTV ? () => setShowImport(true) : undefined}
-                onUndoImport={!isTV ? undoLastImport : undefined}
+                importToUndo={!isTV ? importToUndo : null} onUndoImport={undoLastImport}
                 itemLabel={isTV ? "TV show" : "movie"} />
               {activeList.length > 0 && (
                 <div className={`stats-accordion ${statsOpen ? "open" : ""}`}>
@@ -4395,10 +4626,7 @@
           )}
           </>}
 
-          <ComparisonView session={activeSession} onChoice={handleChoice} onCancel={handleCancelSession}
-            onWatchlist={handleAddToWatchlistFromComparison}
-            onSkip={handleCantDecide}
-            itemLabel={isTV ? "TV show" : "movie"} />
+          {matchup}
           <MovieDetail movie={detailMovie} onClose={() => { setDetailMovie(null); setReviewFor(null); }}
             onRerank={handleRerank} onRemove={handleRemove} rankedList={activeList} isTV={isTV}
             onShareCard={openShareCardFor} onToast={showToast}
@@ -4406,20 +4634,15 @@
           <ShareCard item={shareCard} user={user} isPrivate={isPrivate}
             onClose={() => setShareCard(null)} onToast={showToast}
             onMakePublic={isPrivate ? handleTogglePrivate : null} />
-          {newcomerModal}{socialModals}
-          {showBackups && user && (
-            <Backups uid={user.uid} onRestore={handleRestore} onClose={() => setShowBackups(false)}
-              // With a username, this is in Account instead.
-              onDelete={account.card === null ? () => { setShowBackups(false); setShowDelete(true); } : null} />
-          )}
+          {newcomerModal}{socialModals}{questions}
           {showImport && (
             <LetterboxdImport
               onImport={handleLetterboxdImport}
               onClose={() => setShowImport(false)}
-              existingCount={rankedList.length} />
+              ranked={rankedList} />
           )}
           <Toast message={toast}
-            actionLabel={justRanked ? "Share \u2197" : null}
+            actionLabel={justRanked ? "Share" : null}
             onAction={() => setShareCard(justRanked)}
             secondLabel={justRanked && account.uid ? "Review" : null}
             onSecond={() => reviewJustRanked(justRanked)} />

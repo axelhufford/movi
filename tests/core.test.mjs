@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { getScore } from "../src/core/score.mjs";
-import { createSession, recordChoice } from "../src/core/ranking.mjs";
+import { createSession, positionIn, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
 import { computeStats } from "../src/core/stats.mjs";
@@ -26,6 +26,29 @@ test("ranking sessions match the fixtures", () => {
     assert.equal(s.done, true);
     assert.equal(s.insertIndex, c.insertIndex);
   }
+});
+
+test("places in a list that has changed match the fixtures", () => {
+  for (const c of fixture("position")) {
+    const s = c.choices.reduce(recordChoice, createSession(c.newMovie, c.list));
+    assert.equal(positionIn(s, asList(c.current)), c.position);
+  }
+});
+
+// Written by hand, so a wrong rule can't bless itself.
+test("a title lands where its matchups said, though the list has changed", () => {
+  const session = createSession({ id: 9 }, asList([1, 2, 3, 4]));
+  assert.equal(positionIn(session, asList([1, 2, 3, 4])), null, "not finished");
+  const done = [false, true].reduce(recordChoice, session); // below 3, above 4
+  assert.equal(done.insertIndex, 3);
+  const place = list => positionIn(done, asList(list));
+  assert.equal(place([1, 2, 3, 4]), 3);
+  assert.equal(place([7, 8, 1, 2, 3, 4]), 5, "two arrived at the top");
+  assert.equal(place([1, 2, 4]), 2, "the one above has gone, so under the next above");
+  assert.equal(place([5, 4]), 1, "nothing above is left, so just over what was below");
+  assert.equal(place([9, 1, 2, 3, 4]), 3, "its own copy doesn't count");
+  assert.equal(place(["1", "2", "3", "4"]), 3, "ids are the same as text");
+  assert.equal(place([]), 0);
 });
 
 test("compatibility matches the fixtures", () => {
