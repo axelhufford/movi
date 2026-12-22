@@ -1893,7 +1893,12 @@
       // A private account's lists open up the moment a request is approved, and
       // close again on unfollowing.
       const connected = ctx.connections.following.has(uid);
+      const viewer = [uid, ctx.uid, isAdmin].join();
+      const shownFor = useRef(null); // whom the lists on screen loaded for
       useEffect(() => {
+        // Lists already open stay as they are on following.
+        if (connected && shownFor.current === viewer) return;
+        shownFor.current = null;
         let on = true;
         setFailed(false);
         Promise.all([
@@ -1902,6 +1907,7 @@
           social.getCards([uid], { fresh: true }).then(m => m.get(uid) || null),
         ]).then(([p, c]) => {
           if (!on) return;
+          if (p) shownFor.current = viewer;
           setProfile(p || null);
           setCard(c);
           setEditedMovies(p ? p.movies || [] : null);

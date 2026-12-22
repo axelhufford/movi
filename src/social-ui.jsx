@@ -1090,6 +1090,11 @@ function Followers({ ctx, onFind }) {
   );
 }
 
+// The lists last compared with mine, so that coming back to this tab doesn't download
+// them all again: { key, at, profiles }. Anyone followed, unfollowed or blocked since
+// changes the key.
+let keptProfiles = null;
+
 function Following({ ctx, myMovies, myTv, watchlistCounts, me, tools, onFind }) {
   const { social, connections } = ctx;
   const uids = useMemo(() => [...connections.following.keys()], [connections.following]);
@@ -1097,27 +1102,36 @@ function Following({ ctx, myMovies, myTv, watchlistCounts, me, tools, onFind }) 
   const [profiles, setProfiles] = useState(null);
   const key = uids.join();
   useEffect(() => {
+    const mine = ctx.uid + ":" + key, asked = uids.slice(0, 50);
+    if (keptProfiles && keptProfiles.key === mine && Date.now() - keptProfiles.at < 5 * 60 * 1000) return setProfiles(keptProfiles.profiles);
     let on = true;
-    social.visibleProfiles(uids.slice(0, 50)).then(p => { if (on) setProfiles(p); },
+    social.visibleProfiles(asked).then(p => {
+      // Not if anyone's is missing, so the next visit asks again.
+      if (p.length === asked.length) keptProfiles = { key: mine, at: Date.now(), profiles: p };
+      if (on) setProfiles(p);
+    },
       // Only the match percentages and awards are missing.
       e => { console.error("Rankings couldn't load:", e); });
     return () => { on = false; };
   }, [key]);
   const extra = useMemo(() => {
     if (!profiles || !people) return null;
+    // Without anyone unfollowed or blocked since these loaded.
+    const theirs = profiles.filter(p => connections.following.has(p.uid));
     const named = new Map(people.map(p => [p.uid, p]));
-    const all = [...profiles.map(p => ({ ...p, displayName: named.has(p.uid) ? named.get(p.uid).displayName : p.displayName })),
+    const all = [...theirs.map(p => ({ ...p, displayName: named.has(p.uid) ? named.get(p.uid).displayName : p.displayName })),
       { uid: ctx.uid, ...me, movies: myMovies, tvShows: myTv, movieCount: myMovies.length, tvShowCount: myTv.length, ...watchlistCounts }];
     return {
       trophies: tools.computeTrophies(all), badges: tools.computePersonalBadges(all),
-      scores: new Map(profiles.map(p => [p.uid, tools.computeCompatibility(myMovies, myTv, p.movies || [], p.tvShows || [])])),
+      scores: new Map(theirs.map(p => [p.uid, tools.computeCompatibility(myMovies, myTv, p.movies || [], p.tvShows || [])])),
     };
-  }, [profiles, people, myMovies, myTv]);
+  }, [profiles, people, connections.following, myMovies, myTv]);
   if (failed) return <Failed what="the people you follow" onRetry={retry} />;
   if (!connections.ready || !people) return <Loading />;
-  if (!people.length) return <Empty><p>You aren’t following anyone yet.</p><button className="import-btn import-btn-primary" onClick={onFind}>Find people</button></Empty>;
+  const shown = people.filter(p => connections.following.has(p.uid));
+  if (!shown.length) return <Empty><p>You aren’t following anyone yet.</p><button className="import-btn import-btn-primary" onClick={onFind}>Find people</button></Empty>;
   const score = p => (extra && extra.scores.get(p.uid) != null ? extra.scores.get(p.uid) : null);
-  const sorted = [...people].sort((a, b) => (score(b) ?? -1) - (score(a) ?? -1) || byName(a, b));
+  const sorted = [...shown].sort((a, b) => (score(b) ?? -1) - (score(a) ?? -1) || byName(a, b));
   return (
     <>
       {extra && <tools.TrophyShelf title="Awards among people you follow" trophies={extra.trophies} uid={ctx.uid} onViewProfile={ctx.onViewProfile} />}
