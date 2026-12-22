@@ -20,6 +20,7 @@ struct ProfileView: View {
     private var isBlocked: Bool { social.connections.blocked.contains(uid) }
 
     @State private var counts: [FollowSide: Int] = [:]
+    @State private var loaded = Loaded<Social.Standing>()
 
     private var isMe: Bool { uid == social.uid }
 
@@ -98,7 +99,9 @@ struct ProfileView: View {
         }
         // A private account's lists open the moment a request is approved, and close
         // again on unfollowing. Signing in from here can open them too.
-        .task(id: Viewer(uid: social.uid, isFollowing: social.following.contains(uid))) { await load() }
+        .task(id: Viewer(uid: social.uid, isFollowing: social.following.contains(uid))) {
+            if !loaded.isFresh(social.standing(with: uid)) { await load() }
+        }
         .refreshable { await load() }
     }
 
@@ -106,9 +109,21 @@ struct ProfileView: View {
     private struct Viewer: Equatable { let uid: String?, isFollowing: Bool }
 
     private func load() async {
+        let standing = social.standing(with: uid)
+        var isWhole = true
+        loaded.forget()
         failed = false
-        do { profile = try await social.profile(uid) } catch is CancellationError {} catch { failed = profile == nil }
-        for side in [FollowSide.followers, .following] { counts[side] = (try? await social.follows(of: uid, side))?.count }
+        async let followers = social.followCount(of: uid, .followers)
+        async let following = social.followCount(of: uid, .following)
+        do {
+            profile = try await social.profile(uid)
+        } catch {
+            isWhole = false
+            if !(error is CancellationError) { failed = profile == nil }
+        }
+        do { counts[.followers] = try await followers } catch { (counts[.followers], isWhole) = (nil, false) }
+        do { counts[.following] = try await following } catch { (counts[.following], isWhole) = (nil, false) }
+        if isWhole { loaded.note(standing) }
     }
 
     private func header(_ person: Person, _ rankings: Rankings?, _ theme: Theme) -> some View {

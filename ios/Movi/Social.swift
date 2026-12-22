@@ -409,6 +409,17 @@ final class Social {
         return scores
     }
 
+    /// What decides what a page about someone shows, as far as is known here: the sign-in,
+    /// whether they follow each other, and on this account's own pages, everyone it does.
+    struct Standing: Equatable {
+        let visit: Int, isFollowing, followsMe: Bool, mine: Connections?
+    }
+
+    func standing(with person: String) -> Standing {
+        Standing(visit: generation, isFollowing: following.contains(person), followsMe: connections.followers[person] != nil,
+                 mine: person == uid ? connections : nil)
+    }
+
     // MARK: Following
 
     /// Each says what happened, to show for a moment.

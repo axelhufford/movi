@@ -347,6 +347,28 @@ struct SocialTests {
         await #expect(throws: (any Error).self) { try await social.followCount(of: "ann", .followers) }
     }
 
+    @Test func aPageLoadsAgainOnlyWhenSomethingChanged() async {
+        let social = await signedIn(following: ["ann": true])
+        var ann = Loaded<Social.Standing>(), mine = Loaded<Social.Standing>()
+        #expect(!ann.isFresh(social.standing(with: "ann")))
+        ann.note(social.standing(with: "ann"))
+        mine.note(social.standing(with: "me"))
+        #expect(ann.isFresh(social.standing(with: "ann")) && !ann.isFresh(social.standing(with: "ann"), now: .now.addingTimeInterval(301)))
+        // Following someone else changes this account's own lists, not Ann's.
+        cloud.watching["me"]?(connected(["ann": true, "cat": true]))
+        #expect(ann.isFresh(social.standing(with: "ann")) && !mine.isFresh(social.standing(with: "me")))
+        cloud.watching["me"]?(connected(["cat": true]))
+        #expect(!ann.isFresh(social.standing(with: "ann")))
+        ann.note(social.standing(with: "ann"))
+        social.signOut()
+        social.signIn("me")
+        cloud.watching["me"]?(connected(["cat": true]))
+        #expect(!ann.isFresh(social.standing(with: "ann")))
+        ann.note(social.standing(with: "ann"))
+        ann.forget()
+        #expect(!ann.isFresh(social.standing(with: "ann")))
+    }
+
     @Test func aFailedListenerTakesTheOthersWithIt() async {
         let social = await signedIn(following: ["ann": true])
         cloud.fail?(URLError(.networkConnectionLost))
