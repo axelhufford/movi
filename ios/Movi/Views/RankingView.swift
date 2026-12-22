@@ -22,10 +22,12 @@ struct RankingView: View {
     private var ranked: [Title] { store.ranked(kind) }
 
     var body: some View {
+        // Counted from every title, so once each time this is drawn.
+        let genres = genres
         NavigationStack {
             List {
                 ProblemLabel().listRowBackground(theme.surface)
-                if genres.count > 1 { genreButtons }
+                if genres.count > 1 { genreButtons(genres) }
                 rankings
             }
             .listStyle(.plain)
@@ -100,8 +102,9 @@ struct RankingView: View {
 
     /// Every title, or those of the genre and search chosen, each with its place in the whole list.
     private var shown: [(offset: Int, element: Title)] {
-        Array(ranked.enumerated()).filter { _, title in
-            (genre.map { isOf($0, title) } ?? true) && (query.isEmpty || matchesSearch(query, displayName: title.title, username: ""))
+        let words = searchWords(query)
+        return Array(ranked.enumerated()).filter { _, title in
+            (genre.map { isOf($0, title) } ?? true) && (query.isEmpty || matchesSearch(words: words, displayName: title.title))
         }
     }
 
@@ -112,7 +115,7 @@ struct RankingView: View {
         store.move(from: whole.source, to: whole.destination, in: kind)
     }
 
-    private var genreButtons: some View {
+    private func genreButtons(_ genres: [(name: String, count: Int)]) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -153,6 +156,7 @@ struct RankingView: View {
     }
 
     @ViewBuilder private var rankings: some View {
+        let shown = shown
         if isNarrowed && shown.isEmpty {
             Group {
                 if query.isEmpty { Text("No \(genre ?? "") \(kind.nouns) in your ranking.") }
