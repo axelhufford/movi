@@ -13,10 +13,7 @@ final class LibraryStore {
     private(set) var saveError: String?
 
     @ObservationIgnored private let file: URL
-    @ObservationIgnored private let backend: any SyncBackend
-    @ObservationIgnored private let clock: any SyncClock
-    @ObservationIgnored private let onSaved: (SyncEngine.Saved) -> Void
-    @ObservationIgnored private var engine: SyncEngine
+    @ObservationIgnored private let engine: SyncEngine
     /// The file was read but isn't one. Otherwise the phone may let it be read next time.
     @ObservationIgnored private var isDamaged = false
     /// Signed in, but held up by a file that can't be read.
@@ -34,9 +31,6 @@ final class LibraryStore {
          backend: any SyncBackend = NoCloud(), clock: any SyncClock = SystemClock(),
          onSaved: @escaping (SyncEngine.Saved) -> Void = { _ in }) {
         self.file = file
-        self.backend = backend
-        self.clock = clock
-        self.onSaved = onSaved
         var saved = SavedFile(library: Library(), sync: SyncEngine.State())
         var problem: String?
         if FileManager.default.fileExists(atPath: file.path) {
@@ -51,10 +45,6 @@ final class LibraryStore {
         engine = SyncEngine(backend: backend, clock: clock, library: saved.library, state: saved.sync)
         library = engine.library
         loadError = problem
-        listen()
-    }
-
-    private func listen() {
         engine.onChange = { [weak self] in self?.store() }
         engine.onStatus = { [weak self] in self?.status = $0 }
         engine.onSaved = onSaved
@@ -162,8 +152,10 @@ final class LibraryStore {
     @discardableResult
     func restore(_ backup: Library) -> Int? {
         guard loadError == nil else { return nil }
-        let had = Set((library.movies + library.tvShows).map(\.id))
-        let back = Set((backup.movies + backup.tvShows).map(\.id)).subtracting(had).count
+        // Each list by itself: a movie and a show can have the same number.
+        let back = [\Library.movies, \Library.tvShows].reduce(0) { count, list in
+            count + Set(backup[keyPath: list].map(\.id)).subtracting(library[keyPath: list].map(\.id)).count
+        }
         edit(quietly: true) { next in
             next.movies = mergeLists(base: nil, local: next.movies, remote: backup.movies)
             next.tvShows = mergeLists(base: nil, local: next.tvShows, remote: backup.tvShows)
@@ -237,16 +229,8 @@ final class LibraryStore {
     /// After this account was deleted on another device. Its lists stay but belong to
     /// nobody, as if ranked while signed out, so the next account to sign in here adds them.
     func release(_ uid: String) {
-        guard loadError == nil, engine.state.owner == uid else { return }
-        engine.signOut()
-        var state = engine.state
-        state.owner = nil
-        state.base = nil
-        state.removed = Library.Removals()
-        state.backupDay = nil
-        engine = SyncEngine(backend: backend, clock: clock, library: engine.library, state: state)
-        listen()
-        store()
+        guard loadError == nil else { return }
+        engine.disown(uid)
     }
 
     func flush() async { await engine.flush() }
@@ -277,14 +261,10 @@ nonisolated struct Backup: Identifiable, Sendable {
     var date: Date? {
         if let savedAt { return savedAt }
         let parts = label.split { $0 == "-" || $0 == "T" }.compactMap { Int($0) }
-        var calendar = Calendar(identifier: .gregorian)
-        if parts.count == 6 {
-            calendar.timeZone = .gmt
-            return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: parts[3], minute: parts[4], second: parts[5]))
-        }
-        // Noon, so no time zone moves it to another day.
-        guard parts.count == 3 else { return nil }
-        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+        guard parts.count == 6 else { return dateOf(label) }
+        var calendar = Calendar.stored
+        calendar.timeZone = .gmt
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: parts[3], minute: parts[4], second: parts[5]))
     }
     var isBeforeRemoval: Bool { label.count > 10 }
 }

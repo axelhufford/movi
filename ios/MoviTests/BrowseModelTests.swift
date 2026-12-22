@@ -3,13 +3,17 @@ import MoviCore
 import Testing
 @testable import Movi
 
-/// Answers like TMDB, with five titles to a page.
+/// Answers like TMDB, with five titles to a page, and perhaps one more without a poster.
 private actor FakeSource: TitleSource {
     private(set) var asked: [String] = []
     private var isDown = false
     private let pages: Int
+    private let hasBare: Bool
 
-    init(pages: Int = 3) { self.pages = pages }
+    init(pages: Int = 3, hasBare: Bool = false) {
+        self.pages = pages
+        self.hasBare = hasBare
+    }
     func go(down: Bool) { isDown = down }
     func failIfDown() throws { if isDown { throw URLError(.notConnectedToInternet) } }
     func count(_ path: String) -> Int { asked.count { $0.hasPrefix(path) } }
@@ -17,7 +21,8 @@ private actor FakeSource: TitleSource {
     func page(_ endpoint: TMDBEndpoint, _ page: Int, isTV: Bool) throws -> TMDBPage {
         asked.append("\(endpoint.path)#\(page)")
         if isDown { throw URLError(.notConnectedToInternet) }
-        return TMDBPage(titles: (0..<5).map { Title(id: .tmdb(page * 100 + $0), title: "T", poster: "/p") }, totalPages: pages)
+        let bare = hasBare ? [Title(id: .tmdb(page * 100 + 99), title: "Bare")] : []
+        return TMDBPage(titles: bare + (0..<5).map { Title(id: .tmdb(page * 100 + $0), title: "T", poster: "/p") }, totalPages: pages)
     }
 }
 
@@ -121,6 +126,16 @@ struct BrowseModelTests {
         #expect(await model.search("heat")?.isEmpty == false)
         await source.go(down: true)
         #expect(await model.search("heat") == nil)
+    }
+
+    @Test func onlySearchesShowTitlesWithoutAPoster() async {
+        let model = BrowseModel(kind: .movies, source: FakeSource(pages: 50, hasBare: true))
+        await model.load(ranked: ranked([1, 2, 3]))
+        await model.loadMore(list(model, "Popular"), ranked: [])
+        #expect(model.shelves["Popular"]?.titles.count == 25)
+        #expect(model.shelves["Movies You May Like"]?.titles.isEmpty == false)
+        #expect(model.shelves.values.allSatisfy { $0.titles.allSatisfy { $0.poster != nil } })
+        #expect(await model.search("bare")?.contains { $0.title == "Bare" } == true)
     }
 
     @Test func aListEndsAtTheLastPage() async {

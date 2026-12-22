@@ -58,8 +58,12 @@ struct BackupsView: View {
         do { backups = try await account.backups() } catch is CancellationError {} catch { failed = backups == nil }
     }
 
+    /// The day here, with the time for one made before a removal: there can be several of
+    /// those in a day.
     private func name(_ backup: Backup) -> String {
-        backup.date?.formatted(.dateTime.month(.wide).day().year()) ?? backup.label
+        guard let date = backup.date else { return backup.label }
+        let day = date.formatted(.dateTime.month(.wide).day().year())
+        return backup.isBeforeRemoval ? "\(day), \(date.formatted(.dateTime.hour().minute()))" : day
     }
 
     private func row(_ backup: Backup) -> some View {
