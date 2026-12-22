@@ -300,6 +300,7 @@ struct AccountView: View {
         case .wrongPassword, .invalidCredential, .userNotFound: return "Incorrect email or password."
         case .invalidEmail: return "Please enter a valid email address."
         case .tooManyRequests: return "Too many attempts. Please try again later."
+        case .userDisabled: return "This account has been removed. If you think that’s a mistake, see movirank.com/support."
         case .accountExistsWithDifferentCredential: return "You already have a Movirank account with that email. Sign in the way you did before, then add \(provider ?? "Apple") under Sign-in methods."
         case .networkError: return "Couldn’t connect. Check your connection and try again."
         default: return "Something went wrong. Please try again."

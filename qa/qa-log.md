@@ -9,7 +9,7 @@ What was found in a full check of the website and the iPhone app, and what becam
 - **Severity**: data loss or privacy; broken (something doesn’t work); mismatch (it says something untrue, or the website and the app differ); polish.
 - **Status**: *fixed* means the change is in the code on the branch `qa-pass-2026-12`, not that people have it yet. *Partly fixed* says what is left. *Left for the owner* needs a decision. *Not a problem* was looked into and dropped.
 - “Not tried” in a note means the fix was read and built, or tested without a screen, but nobody saw it work.
-- 252 rows: 238 fixed, 4 partly fixed, 9 left for the owner, 1 not a problem. The last 37 were found by reviewing the fixes themselves and by the last full pass.
+- 257 rows: 246 fixed, 5 partly fixed, 3 left for the owner, 3 not a problem or left on purpose. The last 42 were found by reviewing the fixes themselves and by the last full passes.
 
 ## How to pick it up again
 
@@ -92,9 +92,9 @@ What was found in a full check of the website and the iPhone app, and what becam
 | 67 | both | Share card | the first TV show ranked | The card says “My first ranked show” on the website and “My first ranked TV show” in the app. | mismatch | fixed | Both say “My first ranked TV show”. |
 | 68 | website | Your own name and posts |  | They looked as if they could be opened but did nothing. | mismatch | partly fixed | They open My Ranking. The website has no page for your own profile, which is the owner’s decision. |
 | 69 | store page | App Store |  | The description leaves out the diary, where to watch, notifications and genres, and two details are out of date. | mismatch | left for the owner | New text is ready in `qa/app-store-text.md`. Only the owner can put it in the store. |
-| 70 | help pages | Privacy |  | A few sentences about TMDB, the App Store, contacts and Google’s code don’t match what the website and the app do. | mismatch | left for the owner | The wording is the owner’s to choose. |
-| 71 | both | Stats |  | Stats count only a title’s first genre, while the genre buttons count all of them. | mismatch | left for the owner | A choice about the rule, for both sides at once. |
-| 72 | both | Your diary |  | The website can log a watch but has no list of your own diary. | mismatch | left for the owner | A whole feature. Only the app has it. |
+| 70 | help pages | Privacy |  | A few sentences about TMDB, the App Store, contacts and Google’s code don’t match what the website and the app do. | mismatch | left for the owner | New sentences are drafted. The App Store privacy answers already cover it. |
+| 71 | both | Stats |  | Stats count only a title’s first genre, while the genre buttons count all of them. | mismatch | fixed | The owner chose to count them all, on both sides. Rankings and scores don’t change. |
+| 72 | both | Your diary |  | The website can log a watch but has no list of your own diary. | mismatch | left for the owner | The owner wants it on the website too, after this release. |
 | 73 | app | After the account is deleted on another device |  | The app signed itself out without saying why. | mismatch | fixed | An alert says why. The message bar now says the same thing underneath it; one of the two is enough. |
 | 74 | both | My Ranking |  | Three names for one list: My Ranking, My Rankings and Your Rankings. | mismatch | fixed | My Ranking everywhere. |
 | 75 | website | Matchup |  | Different words from the app: “Comparison 3 / ~7”, “Which movie do you prefer?”, “Can’t Decide”. | mismatch | fixed | “3 of 7”, “Which do you prefer?” and “Can’t decide” on both. |
@@ -170,11 +170,11 @@ What was found in a full check of the website and the iPhone app, and what becam
 | 145 | website | Ranked rows | 320 to 375 wide | The score ran under the buttons beside it. | polish | fixed | Other people’s lists too. |
 | 146 | website | Account bar, ranked rows, watchlist | 320 wide | “Synced” was cut off and the watchlist’s remove button was 3 pixels off the screen. | polish | fixed | All three fit now. |
 | 147 | both | Small buttons | phones | Many were hard to hit with a finger. | polish | partly fixed | At or near 44 points nearly everywhere. The website’s remove button in the ranking is 32 wide on phones, to leave room for titles. |
-| 148 | both | Critically Acclaimed |  | It lists what TMDB’s users rate highest, not what critics praised. | polish | left for the owner | The name is kept. |
-| 149 | website | First visit | slow connections | The page is blank until all the code has arrived, and the typefaces come late. | polish | left for the owner | Speed. Showing the header first, loading the fonts early or the lists later each has a cost to weigh. |
-| 150 | website | Coming back to the site |  | Every script is asked about again: about 110 to 140 ms. | polish | left for the owner | Speed. Keeping them longer has a small risk during an update. |
-| 151 | both | Feed, suggestions, Activity number, diary |  | Each loads more than it shows, to be ready or up to date. | polish | left for the owner | Speed. Keeping them longer would make some things show later. |
-| 152 | website | Posters in lists and rows | phones | Larger or more posters are loaded than fit on the screen. | polish | left for the owner | Speed. Smaller ones look very slightly softer on some phones. |
+| 148 | both | Critically Acclaimed |  | It lists what TMDB’s users rate highest, not what critics praised. | polish | fixed | The owner chose “Highest Rated”. |
+| 149 | website | First visit | slow connections | The page is blank until all the code has arrived, and the typefaces come late. | polish | partly fixed | The fonts are asked for early: 1.6 to 2 seconds sooner on 4G, for a page that stays blank 0.1 to 0.15 seconds longer. The owner’s choice. The rest is as it was. |
+| 150 | website | Coming back to the site |  | Every script is asked about again: about 110 to 140 ms. | polish | not a problem | The owner left it as it is. |
+| 151 | both | Feed, suggestions, Activity number, diary |  | Each loads more than it shows, to be ready or up to date. | polish | not a problem | The owner left it as it is. |
+| 152 | website | Posters in lists and rows | phones | Larger or more posters are loaded than fit on the screen. | polish | fixed | Rows of small posters load a file closer to their size. The suggestion rows are as before. |
 | 153 | app | Everywhere |  | The same button was capitalized two ways. | polish | fixed | Sentence case. |
 | 154 | website | Search, loading and saving |  | Three typed dots instead of an ellipsis. | polish | fixed |  |
 | 155 | both | Counts | one of something | “1 movies”, “1 genres”, “Remove all 1 movies”. | polish | fixed |  |
@@ -275,6 +275,11 @@ What was found in a full check of the website and the iPhone app, and what becam
 | 250 | website | Several tabs | around the release only | A tab opened before the release, reloaded and used again while another tab sleeps, can take that tab’s newest title off its list. | data loss or privacy | partly fixed | Needs three things to line up, and only on the day of the release. Not worth more code. |
 | 251 | website | My Ranking | the session ended by itself | After a title was removed and the tab left and reopened, the lists lost their owner, and the next account to sign in got them. | data loss or privacy | fixed | Came with these fixes. Checked in Chromium. |
 | 252 | website | Several tabs | signing out in a tab that slept while another signed out and in | The lists stayed on the page, and the next account to sign in got them. | data loss or privacy | fixed | Came with these fixes. Checked in Chromium. |
+| 253 | website | The owner’s panel | removing someone | Only their lists went, and their own device put those back. Reviews, posts and the username stayed. | broken | fixed | The owner’s choice. Everything others can see goes, and it lasts. The sign-in is switched off by hand in Firebase. |
+| 254 | app | My Ranking, genres | leaving while they load | The rest of the genres weren’t looked up until the list changed or was opened again. | polish | fixed | Stats would have shown it more often. |
+| 255 | website | My Ranking, genres and Stats | leaving and coming back quickly on a slow connection | The rest of the genres were never looked up, so the buttons and Stats stayed short. | mismatch | fixed | Checked in Chromium and WebKit: all 117 titles are looked up. |
+| 256 | website | Title details | Safari | The poster was downloaded twice when a title was opened from a row. | polish | fixed | Once now, in WebKit. |
+| 257 | both | Sign in | a sign-in the owner has switched off | It said “Something went wrong. Please try again.” | polish | fixed | It says the account was removed and where to ask. The app’s was not tried on a screen. |
 
 ## Seen but not explained
 
@@ -289,7 +294,7 @@ What was found in a full check of the website and the iPhone app, and what becam
 - **Rules both sides share** (placing, scores, genres, joining lists, search, names, reviews, diary, stats): compared by running the same cases through both.
 - **Words**: every string in the website’s code and the app’s, read next to each other.
 - **Speed**: page loads, reads and the app’s main steps were measured on a Mac, partly with a slowed connection.
-- **Tests on the final code**: website 264 of 264, the app’s shared logic 124 of 124, database rules 86 of 86. The app’s own tests passed, 120 of 120, before the last small layout changes.
+- **Tests on the final code**: website 265 of 265, the app’s shared logic 124 of 124, database rules 87 of 87, the app’s own tests 121 of 121.
 
 ## What was not
 

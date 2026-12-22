@@ -69,6 +69,7 @@ This version fixes a lot of small things, and a few larger ones.
 • Search, reviews and the diary say so when they can’t connect, instead of looking empty
 • Titles without a poster show up in search and imports
 • Easier to read and use with larger text and VoiceOver
+• Stats count every genre of a title, not just the first
 • The app and movirank.com now use the same words for the same things
 
 ## Other fields to correct while you’re there

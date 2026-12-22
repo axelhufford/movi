@@ -229,9 +229,10 @@
     }
 
     // ─── Poster Component ───────────────────────────────────────
-    // `small` is for the 40 px ones in rows, which need less than the usual file.
+    // `small` is for the 40 px ones in rows, which need less than the usual file. `inView` is
+    // for one that is always on screen: Safari's lazy images don't share readyPoster's file.
     const SMALL_POSTERS = [92, 154, 200];
-    function Poster({ poster, title, className, style, size, small }) {
+    function Poster({ poster, title, className, style, size, small, inView }) {
       const [failed, setFailed] = React.useState(false);
       // A new poster path deserves a fresh attempt
       React.useEffect(() => { setFailed(false); }, [poster]);
@@ -239,7 +240,7 @@
       if (poster && !failed) {
         // src comes last: React sets these in order, and Safari starts on it at once.
         const sizes = small ? { sizes: "40px", srcSet: SMALL_POSTERS.map(w => `https://image.tmdb.org/t/p/w${w}${poster} ${w}w`).join(", ") } : {};
-        return <img loading="lazy" {...sizes} src={`${base}${poster}`} alt={title} className={className} style={style} onError={() => setFailed(true)} />;
+        return <img loading={inView ? "eager" : "lazy"} {...sizes} src={`${base}${poster}`} alt={title} className={className} style={style} onError={() => setFailed(true)} />;
       }
       return (
         <div className={`poster-placeholder ${className || ""}`} style={style}>
@@ -1323,7 +1324,7 @@
       } catch (e) { return {}; }
     })();
     const genreAsking = new Set(); // being looked up now, by any list
-    const genreWaiting = new Set(); // told when more have arrived
+    const genreWaiting = new Set(); // each list on the page: told when more have arrived, or were left
     function genreKey(id, isTV) { return (isTV ? "tv:" : "movie:") + id; }
 
     // A list's looked-up genres, and a count that changes when more have arrived, whoever
@@ -1332,17 +1333,22 @@
     function useGenreBook(list, isTV) {
       const [found, setFound] = useState(0);
       const [retry, setRetry] = useState(0);
+      const running = useRef(0);
       const ids = list.map(m => m.id).join(",");
       useEffect(function() {
-        const tell = () => setFound(n => n + 1);
-        genreWaiting.add(tell);
-        return () => { genreWaiting.delete(tell); };
+        // One that is looking some up goes on with it.
+        const list = { arrived: () => setFound(n => n + 1), left: () => { if (!running.current) setRetry(n => n + 1); } };
+        genreWaiting.add(list);
+        return () => { genreWaiting.delete(list); };
       }, []);
       useEffect(function() {
         var missing = list.map(m => m.id).filter(id => /^\d+$/.test(String(id)))
           .filter(id => !genreBook[genreKey(id, isTV)] && !genreAsking.has(genreKey(id, isTV)));
         if (!missing.length) return;
         missing.forEach(id => genreAsking.add(genreKey(id, isTV)));
+        running.current++;
+        var counted = true;
+        const stop = () => { if (counted) running.current--; counted = false; };
         var queue = missing.slice(), stopped = false, got = 0;
         async function lookUp() {
           while (queue.length && !stopped) {
@@ -1357,14 +1363,16 @@
         // A few at a time: TMDB allows far more, but a long list shouldn't crowd out posters.
         Promise.all([1, 2, 3, 4, 5, 6].map(lookUp)).then(function() {
           missing.forEach(id => genreAsking.delete(genreKey(id, isTV)));
+          stop();
           if (got) {
             try { localStorage.setItem(GENRE_BOOK_KEY, JSON.stringify(genreBook)); } catch (e) {}
-            genreWaiting.forEach(tell => tell());
+            genreWaiting.forEach(list => list.arrived());
           }
-          // Stopped for a newer list: whatever was left goes round again.
-          if (stopped && queue.length) setRetry(n => n + 1);
+          // Stopped for a newer list, or because the page was left: whatever wasn't asked
+          // for goes to a list that shows it now.
+          if (stopped && queue.length) genreWaiting.forEach(list => list.left());
         });
-        return function() { stopped = true; };
+        return function() { stopped = true; stop(); };
       }, [ids, isTV, retry]);
       const known = useCallback(id => genreBook[genreKey(id, isTV)], [isTV]);
       return [known, found];
@@ -2800,7 +2808,7 @@
         <div className="movie-detail-overlay" {...dialog.backdrop}>
           <div className="movie-detail-box" {...dialog.box}>
             <button className="movie-detail-close" aria-label="Close" onClick={onClose}>&#x2715;</button>
-            <Poster poster={poster} title={movie.title} className="movie-detail-poster" />
+            <Poster inView poster={poster} title={movie.title} className="movie-detail-poster" />
             <div className="movie-detail-info">
               <h2 className="movie-detail-title">{movie.title}</h2>
               <div className="movie-detail-year">{titleFacts(movie, detail)}</div>
@@ -3637,7 +3645,7 @@
       // Why signing in with Google or Apple didn't work.
       const signInProblem = (e, method) => e.code === "auth/account-exists-with-different-credential"
         ? `You already have a Movirank account with that email. Sign in the way you did before, then add ${method} under Account.`
-        : e.code === "auth/network-request-failed" ? getAuthErrorMessage(e.code)
+        : ["auth/network-request-failed", "auth/user-disabled"].includes(e.code) ? getAuthErrorMessage(e.code)
         : `Couldn’t sign in with ${method}. Please try again.`;
 
       // From a button that needs an account: says why, beside the ways to sign in.
@@ -3911,6 +3919,7 @@
           "auth/invalid-login-credentials": "Incorrect email or password.",
           "auth/network-request-failed": "Couldn’t connect. Check your connection and try again.",
           "auth/too-many-requests": "Too many attempts. Please try again later.",
+          "auth/user-disabled": "This account has been removed. If you think that’s a mistake, see movirank.com/support.",
         };
         return msgs[code] || "Something went wrong. Please try again.";
       }

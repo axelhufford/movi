@@ -164,7 +164,7 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Headings and cards | Genres, By decade, Insights; ranked, on your watchlist, top genre, genres | The same | same |  |
 | Insights | The same lines | The same lines | same | Apart from the NYT line. |
 | Empty | “Rank some movies to see your stats.” | “No stats yet”, and the same sentence | same |  |
-| Which genres count | A title’s first genre | The same | same | The genre buttons count all of them. The owner’s decision. |
+| Which genres count | All of a title’s genres, as with the genre buttons | The same | same | Held to the same answers by `shared/fixtures/stats.json`. |
 
 ## Share cards
 

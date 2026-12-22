@@ -1372,14 +1372,16 @@ export function AdminPanel({ db, ctx, timeAgo, loadProfiles, removePerson }) {
   const retry = () => setAttempt(n => n + 1);
   async function remove(p) {
     const name = p.displayName || "this person", phrase = deletionPhrase(p.username);
-    const typed = window.prompt(`Remove ${name} from Movirank? Their lists, reviews, posts, likes, follows and username go for good. Rankings saved on their own devices stay there.\n\nType ${phrase} to confirm.`);
+    // For looking them up in Firebase: a prompt's own text can't always be selected.
+    const copied = navigator.clipboard ? await navigator.clipboard.writeText(p.uid).then(() => true, () => false) : false;
+    const typed = window.prompt(`Remove ${name} from Movirank? Their lists, reviews, posts, likes, follows and username go for good. Rankings saved on their own devices stay there.\n\nTo keep them from coming back, disable their sign-in first: in Firebase, under Authentication, user ID ${p.uid}${copied ? " (copied)" : ""}\n\nThen type ${phrase} to confirm.`);
     if (typed === null) return;
     if (!confirmsDeletion(typed, p.username)) return window.alert(`That isn’t ${phrase}. Nothing was removed.`);
     setRemoving(p.uid);
     try {
       await removePerson(p.uid);
       setProfiles(list => list.filter(x => x.uid !== p.uid));
-      window.alert(`${name} has been removed. To keep them from signing in again, disable the account in Firebase, under Authentication. Its user ID is ${p.uid}.`);
+      window.alert(`${name} has been removed.`);
     } catch (e) {
       console.error(e);
       window.alert(`Couldn’t finish removing ${name}. Check your connection and press Remove again.`);
