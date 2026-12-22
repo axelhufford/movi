@@ -80,9 +80,8 @@ public func diaryMonths(_ entries: [DiaryEntry]) -> [(month: String, entries: [D
 }
 
 /// Whether logging a watch of this title should start out marked as a rewatch: only when
-/// it's already in the diary. Being ranked says nothing, since lists don't keep when, so
-/// `wasRanked` is no longer looked at.
-public func seenBefore(_ entries: [DiaryEntry], title: TitleID, isTV: Bool, wasRanked _: Bool = false) -> Bool {
+/// it's already in the diary. Being ranked says nothing, since lists don't keep when.
+public func seenBefore(_ entries: [DiaryEntry], title: TitleID, isTV: Bool) -> Bool {
     entries.contains { $0.title.id == title && $0.isTV == isTV }
 }
 

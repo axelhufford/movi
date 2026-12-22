@@ -150,6 +150,8 @@ extension RootView {
         switch link {
         case .title(let id, let isTV):
             arrived = .title(TitleRef(title: Title(id: .tmdb(id)), kind: isTV ? .tv : .movies, isWhole: false))
+        case .person(let uid):
+            arrived = .profile(uid)
         case .profile(let username):
             do {
                 if let uid = try await social.uid(of: username) { arrived = .profile(uid) }
@@ -283,7 +285,7 @@ private struct NoticeBar: ViewModifier {
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom) {
             if let notice = ranker.notice {
-                let hasActions = ranker.shareable != nil || (social.state == .ready && (ranker.reviewable != nil || ranker.loggable != nil))
+                let hasActions = ranker.shareable != nil || (ranker.reviewable != nil && social.state == .ready) || (ranker.loggable != nil && social.keepsDiary)
                 // One line when it all fits; otherwise the words above and the buttons below,
                 // so a long title never squeezes a button's label onto two lines.
                 ViewThatFits(in: .horizontal) {
@@ -330,13 +332,13 @@ private struct NoticeBar: ViewModifier {
             } label: { pill("Review", "text.bubble") }
                 .accessibilityLabel("Review \(target.title.title)")
         }
-        if let target = ranker.loggable, social.state == .ready {
+        if let target = ranker.loggable, social.keepsDiary {
             Button {
                 withAnimation { ranker.notice = nil }
                 Task {
                     // Whether it was watched before takes the diary to know.
                     if social.diary == nil { await social.loadDiary() }
-                    let seen = seenBefore(social.diary ?? [], title: target.title.id, isTV: target.kind == .tv, wasRanked: false)
+                    let seen = seenBefore(social.diary ?? [], title: target.title.id, isTV: target.kind == .tv)
                     let said = await social.logWatch(target.title, isTV: target.kind == .tv, day: dayOf(.now), rewatch: seen)
                     withAnimation { ranker.notice = said ?? "Added to your diary" }
                 }
@@ -361,12 +363,35 @@ private struct NoticeBar: ViewModifier {
     }
 }
 
-/// Shown when the saved lists can't be read or written.
+/// Shown when the saved lists can't be read or written, with the way past a file that
+/// can't be read.
 struct ProblemLabel: View {
     @Environment(LibraryStore.self) private var store
+    @Environment(Account.self) private var account
+    @State private var isAsking = false
+    @State private var failed = false
 
     var body: some View {
-        if let problem = store.loadError ?? store.saveError { Label(problem, systemImage: "exclamationmark.triangle") }
+        if let problem = store.loadError ?? store.saveError {
+            VStack(alignment: .leading, spacing: 10) {
+                Label(problem, systemImage: "exclamationmark.triangle")
+                if store.loadError != nil {
+                    Button("Start over") { isAsking = true }.buttonStyle(.bordered)
+                    if failed {
+                        Text("Couldn’t start over. Close Movirank, open it and try again.").font(.footnote).foregroundStyle(Theme.problem)
+                    }
+                }
+            }
+            .alert("Start over on this phone?", isPresented: $isAsking) {
+                Button("Start over", role: .destructive) { failed = !store.startOver() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(account.uid == nil
+                    ? "First try closing Movirank and opening it again, or signing in if you have an account. Starting over begins with empty lists. The file that couldn’t be read stays on this phone."
+                    : "Your lists come back as they are in your account. The file that couldn’t be read stays on this phone.")
+            }
+            .announces(failed ? "Couldn’t start over. Close Movirank, open it and try again." : nil)
+        }
     }
 }
 
@@ -419,10 +444,10 @@ struct RankedRow: View {
     private var value: Double { score(index: index, total: total) }
     private var place: some View { Text("\(index + 1)").font(.headline.monospacedDigit()).foregroundStyle(theme.muted) }
     private var points: some View {
-        Text(value, format: .number.precision(.fractionLength(1))).font(.headline.monospacedDigit()).foregroundStyle(theme.score(value))
+        Text(formatScore(value)).font(.headline.monospacedDigit()).foregroundStyle(theme.score(value))
     }
 
     static func spoken(_ index: Int, of total: Int, _ title: Title) -> String {
-        "Number \(index + 1), \(title.title), score \(score(index: index, total: total).formatted(.number.precision(.fractionLength(1))))"
+        "Number \(index + 1), \(title.title), score \(formatScore(score(index: index, total: total)))"
     }
 }

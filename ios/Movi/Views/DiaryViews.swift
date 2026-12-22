@@ -12,8 +12,7 @@ struct TitleDiary: View {
     let kind: MediaKind
     @Environment(Social.self) private var social
     @State private var editing: LogWatch.Editing?
-    @State private var failed = false
-    @State private var isPickingName = false
+    @State private var isLoading = false
 
     private var theme: Theme { .of(kind) }
 
@@ -24,16 +23,13 @@ struct TitleDiary: View {
                 Text("Diary").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Log a watch", systemImage: "calendar.badge.plus") {
-                    if needsUsername { return isPickingName = true }
-                    editing = .new(rewatch: seenBefore(social.diary ?? [], title: title.id, isTV: kind == .tv, wasRanked: false))
+                    editing = .new(rewatch: seenBefore(social.diary ?? [], title: title.id, isTV: kind == .tv))
                 }
                 .font(.subheadline.bold())
                 // Whether it was watched before takes the diary to know.
-                .disabled(social.diary == nil && !failed && !needsUsername)
+                .disabled(social.diary == nil && (isLoading || !social.diaryFailed))
             }
-            if needsUsername {
-                Text("Pick a username to keep a diary.").font(.subheadline).foregroundStyle(theme.muted)
-            } else if social.diary == nil && failed {
+            if social.diary == nil && social.diaryFailed && !isLoading {
                 Text("Couldn’t load your diary. Check your connection and try again.").font(.subheadline).foregroundStyle(theme.muted)
                 Button("Try again") { Task { await load() } }.font(.subheadline).buttonStyle(.bordered)
             } else if social.diary == nil {
@@ -63,15 +59,12 @@ struct TitleDiary: View {
         .background(theme.surface, in: .rect(cornerRadius: 14))
         .task(id: social.state) { if social.diary == nil { await load() } }
         .sheet(item: $editing) { LogWatch(title: title, kind: kind, editing: $0).presentationDetents([.medium, .large]) }
-        .sheet(isPresented: $isPickingName) { UsernameView(current: nil) }
     }
 
-    private var needsUsername: Bool { social.state == .needsUsername }
-
     private func load() async {
-        failed = false
+        isLoading = true
         await social.loadDiary()
-        if !Task.isCancelled { failed = social.diary == nil }
+        isLoading = false
     }
 }
 
@@ -163,6 +156,10 @@ struct DiaryView: View {
 
     var body: some View {
         List {
+            if entries != nil && failed {
+                Label("Couldn’t refresh. Pull down to try again.", systemImage: "wifi.slash").font(.footnote).foregroundStyle(theme.muted)
+                    .listRowBackground(theme.background)
+            }
             if let entries {
                 ForEach(diaryMonths(entries), id: \.month) { month in
                     Section {
@@ -238,9 +235,9 @@ struct DiaryView: View {
         failed = false
         if isMe {
             await social.loadDiary()
-            failed = social.diary == nil
+            failed = social.diaryFailed
             return
         }
-        do { theirs = try await social.diary(of: uid) } catch is CancellationError {} catch { failed = theirs == nil }
+        do { theirs = try await social.diary(of: uid) } catch is CancellationError {} catch { failed = true }
     }
 }
