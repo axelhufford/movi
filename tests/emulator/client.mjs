@@ -12,7 +12,10 @@ const b64 = o => Buffer.from(JSON.stringify(o)).toString("base64url");
 export const token = uid => uid === "owner" ? "owner" : `${b64({ alg: "none", typ: "JWT" })}.${b64({ sub: uid, user_id: uid, iat: 1, exp: 9999999999, aud: "demo-movi", iss: "https://securetoken.google.com/demo-movi" })}.`;
 
 export const NOW = Symbol("server time");
-const value = v => v === null ? { nullValue: null } : Array.isArray(v) ? { arrayValue: { values: v.map(value) } }
+// A time someone read earlier and writes back, to the microsecond as Firestore keeps it.
+class Time { constructor(iso) { this.iso = iso; } }
+export const at = iso => new Time(iso);
+const value = v => v === null ? { nullValue: null } : v instanceof Time ? { timestampValue: v.iso } : Array.isArray(v) ? { arrayValue: { values: v.map(value) } }
   : typeof v === "string" ? { stringValue: v } : typeof v === "boolean" ? { booleanValue: v }
   : Number.isInteger(v) ? { integerValue: String(v) } : { mapValue: { fields: fields(v) } };
 const fields = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== NOW).map(([k, v]) => [k, value(v)]));
@@ -62,6 +65,10 @@ export async function query(uid, collection, filters, { order, limit = 50, under
   query.why = r.why;
   return r.ok ? r.json.filter(x => x.document).length : false;
 }
+
+// What every version of the website and the app sends for a post.
+export const post = (uid, extra) => ({ uid, displayName: uid, photoURL: null, visibility: "public", timestamp: NOW, type: "joined", movie: null, rank: null, count: null, ...extra });
+export const ranked = (uid, extra) => post(uid, { type: "ranked", movie: { id: 949, title: "Heat", poster: "/heat.jpg" }, rank: 3, ...extra });
 
 export async function reset(rules) {
   const content = readFileSync(new URL(`../../firebase/${rules}`, import.meta.url), "utf8");

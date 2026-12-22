@@ -1,7 +1,7 @@
 // Run with: npm run test:rules (needs Java). Talks only to the local emulator.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ADMIN, NOW, commit, get, query, reset, where } from "./client.mjs";
+import { ADMIN, NOW, commit, get, query, ranked, reset, where } from "./client.mjs";
 
 const yes = async (p, what) => assert.ok((await p) !== false, `${what || ""} should be allowed: ${commit.why || query.why || ""}`);
 const no = async (p, what) => assert.equal(await p, false, `${what || ""} should be refused`);
@@ -118,6 +118,6 @@ test("a like on a post that's gone can't be read, but can be cleared", async () 
 
 test("step 7: today's site works as before", async () => {
   await yes(commit("ann", [`profiles/ann`, { movies: ["2"], rev: 2, isPrivate: false }, "merge"]), "a save");
-  await yes(commit("ann", ["activity/today", { uid: "ann", type: "ranked", visibility: "public", timestamp: NOW }]), "a post");
+  await yes(commit("ann", ["activity/today", ranked("ann")]), "a post");
   await yes(query("ann", "activity", [where("uid", "IN", ["ann", "bob"]), where("visibility", "EQUAL", "public")], { order: "timestamp" }), "a feed");
 });
