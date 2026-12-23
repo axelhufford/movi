@@ -236,8 +236,8 @@
     .auth-user {
       display: flex; align-items: center; gap: 8px; min-width: 0;
     }
-    button.auth-user { min-height: 40px; padding: 0; background: none; border: 0; border-radius: 8px; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-    button.auth-user:hover .auth-name { color: var(--accent-text); }
+    .auth-me { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 40px; padding: 0; background: none; border: 0; border-radius: 8px; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+    .auth-me:hover .auth-name { color: var(--accent-text); }
     .auth-avatar {
       width: 32px; height: 32px; border-radius: 50%; object-fit: cover;
       border: 2px solid var(--accent);
@@ -826,7 +826,7 @@
       max-height: 80vh; overflow-y: auto;
     }
     .import-modal:focus { outline: none; }
-    .import-modal h3 { font-family: var(--font-display); margin: 0 0 6px; font-size: 1.1rem; }
+    .import-modal h3 { font-family: var(--font-display); margin: 0 0 6px; font-size: 1.1rem; overflow-wrap: anywhere; }
     .import-modal p { color: var(--text-muted); font-size: 0.8rem; margin: 0 0 16px; line-height: 1.5; }
     .import-modal p a { color: var(--accent-text); }
     .import-modal p.auth-error { color: var(--accent-text); }
@@ -925,23 +925,24 @@
     .diary-edit { background: none; border: 0; min-height: 36px; padding: 0 4px; color: var(--accent-text); cursor: pointer; font: inherit; font-size: 0.8rem; }
     .diary-empty { color: var(--text-muted); font-size: 0.85rem; text-align: center; padding: 8px 0; }
     .watch-form { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; }
-    .watch-form-day { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; }
+    .watch-form-day { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.85rem; }
     .watch-form-day .auth-input { width: auto; min-width: 0; margin: 0; }
     .watch-form .title-page-btn { flex: 0 1 auto; }
     .watch-remove { align-self: flex-start; }
     .social-modal .watch-form { gap: 14px; padding-bottom: 0; }
     .social-modal .watch-form .title-page-btn { flex: 1; }
     .social-modal .watch-remove { align-self: stretch; }
-    .diary-page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 640px; margin: 0 auto; padding: 0 12px; }
+    .diary-page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 640px; margin: 0 auto 12px; padding: 0 12px; }
     .diary-page-head h1 { font-family: var(--font-display); font-size: 1.3rem; font-weight: 700; }
     .diary-page-head h1:focus, .profile-name:focus { outline: none; }
     .diary-page-head .profile-back { margin: 0; }
     .diary-list { max-width: 640px; margin: 0 auto; padding: 0 12px 24px; }
     .diary-month { font-size: 0.95rem; margin: 18px 0 6px; }
-    .diary-item { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border); }
+    .diary-page-head + .diary-list > :first-child .diary-month { margin-top: 0; }
+    .diary-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; column-gap: 8px; border-bottom: 1px solid var(--border); }
     .diary-item .diary-edit { flex: none; min-height: 44px; padding: 0 8px; }
     .diary-row {
-      display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 8px 4px; text-align: left;
+      display: flex; align-items: center; gap: 12px; flex: 1 1 11rem; min-width: 0; padding: 8px 4px; text-align: left;
       background: none; border: 0; color: var(--text); cursor: pointer; font: inherit;
     }
     .diary-row:hover { background: var(--surface); }
@@ -1899,6 +1900,6 @@
   <script src="/nyt-lists.js?v=f06f95b2d8"></script>
   <script src="/firebase-config.js?v=265ac4fcf9"></script>
 
-  <script src="/app.js?v=bd1e9a0a7e"></script>
+  <script src="/app.js?v=8d1db166e5"></script>
 </body>
 </html>

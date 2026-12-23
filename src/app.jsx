@@ -1942,12 +1942,12 @@
     }
 
     // ─── Profile View (someone's rankings) ──────────────────────
-    // `mine` is set for my own: { card, name, movies, tvShows, loading, unreached }, the lists
+    // `mine` is set for my own: { card, name, photoURL, movies, tvShows, loading, unreached }, the lists
     // as they are on this page, so nothing needs loading.
     function ProfileView({ uid, onBack, onAddMovie, onBookmark, rankedIds, tvRankedIds, watchlistIds, tvWatchlistIds, defaultTab, isAdmin, onTabChange, onMovieClick, ctx, myMovies, myTv, mine, onToast, onReady }) {
       const [theirs, setProfile] = useState(null);
       const [theirCard, setCard] = useState(null);
-      const profile = mine ? { displayName: mine.name, movies: mine.movies, tvShows: mine.tvShows } : theirs;
+      const profile = mine ? { displayName: mine.name, photoURL: mine.photoURL, movies: mine.movies, tvShows: mine.tvShows } : theirs;
       const card = mine ? mine.card : theirCard;
       const [loading, setLoading] = useState(!mine);
       const [failed, setFailed] = useState(false);
@@ -2095,6 +2095,9 @@
         setSaving(false);
       }
 
+      // Lists of mine that haven't arrived aren't empty.
+      const howMany = l => (mine && !l.length && (mine.loading || mine.unreached) ? "" : ` (${l.length})`);
+
       const hasChanges = editable && (
         JSON.stringify(editedMovies) !== JSON.stringify(profile.movies || []) ||
         JSON.stringify(editedTv) !== JSON.stringify(profile.tvShows || [])
@@ -2109,7 +2112,7 @@
             {isAdmin && <div style={{color:"var(--gold)",fontSize:"0.75rem",fontWeight:600,marginBottom:4}}>Admin mode{profile.isPrivate ? " \uD83D\uDD12 Private" : ""}</div>}
             {counts.length > 0 && <div className="profile-count">{counts.join(" · ")} ranked</div>}
             <div className="profile-subtabs" role="tablist">
-              {[["movies", `Movies (${movieList.length})`], ["tv", `TV Shows (${tvList.length})`], ["diary", "Diary"]].map(([id, label]) => (
+              {[["movies", "Movies" + howMany(movieList)], ["tv", "TV Shows" + howMany(tvList)], ["diary", "Diary"]].map(([id, label]) => (
                 <button key={id} role="tab" aria-selected={profileTab === id} className={`profile-subtab ${profileTab === id ? "active" : ""}`}
                   onClick={() => { setProfileTab(id); if (id !== "diary") onTabChange(id); }}>{label}</button>
               ))}
@@ -2154,6 +2157,9 @@
         </button>
       );
     }
+
+    // Someone who gave no name. Apple's stand-in addresses mean nothing to anyone.
+    const shownAs = user => user.displayName || (user.email && !user.email.endsWith("@privaterelay.appleid.com") ? user.email : "Signed in with Apple");
 
     function AuthBar({ user, onAppleSignIn, card, syncStatus, onAccount, onProfile, onRestore, onSignIn, onSignOut, authLoading, authMode, setAuthMode,
       authEmail, setAuthEmail, authPassword, setAuthPassword, authDisplayName, setAuthDisplayName,
@@ -2225,20 +2231,19 @@
         );
       }
 
-      // Someone who gave no name. Apple's stand-in addresses mean nothing to anyone.
-      const shownAs = user.displayName || (user.email && !user.email.endsWith("@privaterelay.appleid.com") ? user.email : "Signed in with Apple");
-      // My name leads to my profile, once there is one.
-      const Me = card ? "button" : "div";
+      const name = card ? card.displayName : shownAs(user);
+      const me = <>
+        <Avatar person={{ displayName: name, photoURL: user.photoURL }} size={null} className="auth-avatar" letterClass="auth-avatar-placeholder" />
+        <span className="auth-name">{name}{card && <small className="person-username"> @{card.username}</small>}</span>
+      </>;
       return (
         <div className="auth-bar">
           <div className="auth-sync">
             <span className={"auth-sync-dot" + (syncStatus === "synced" ? "" : " pending")}></span>{" "}
             {{ synced: "Synced", saving: "Saving\u2026", loading: "Syncing\u2026", blocked: "Sync off" }[syncStatus] || "Waiting to sync"}
           </div>
-          <Me className="auth-user" {...(card ? { type: "button", title: "Your profile", onClick: onProfile } : {})}>
-            <Avatar person={{ displayName: card ? card.displayName : shownAs, photoURL: user.photoURL }} size={null} className="auth-avatar" letterClass="auth-avatar-placeholder" />
-            <span className="auth-name">{card ? card.displayName : shownAs}{card && <small className="person-username"> @{card.username}</small>}</span>
-          </Me>
+          {/* My name leads to my profile, once there is one. */}
+          <div className="auth-user">{card ? <button className="auth-me" title="Your profile" onClick={onProfile}>{me}</button> : me}</div>
           {card !== undefined && <button className="auth-btn auth-btn-signout" onClick={card ? onAccount : onRestore}>{card ? "Account" : "Backups"}</button>}
           <button className="auth-btn auth-btn-signout" onClick={onSignOut}>Sign out</button>
         </div>
@@ -4277,7 +4282,9 @@
         setDiaryOpen(false);
         setFinding(null);
         const url = new URL(window.location);
-        if (url.pathname.startsWith("/u/")) url.pathname = "/";
+        // The page it was opened from is still there behind it.
+        if (titleRoute) url.pathname = titlePath(titleRoute.id, titleRoute.isTV);
+        else if (url.pathname.startsWith("/u/")) url.pathname = "/";
         ["u", "user", "type", "diary"].forEach(k => url.searchParams.delete(k));
         window.history.replaceState({}, "", url);
       }
@@ -4404,7 +4411,7 @@
               watchlistIds={watchlistIds} tvWatchlistIds={tvWatchlistIds}
               defaultTab={isTV ? "tv" : "movies"}
               isAdmin={!!user && user.uid === ADMIN_UID && !ownProfile}
-              mine={ownProfile ? { card: account.card, name: user.displayName, movies: rankedList, tvShows: tvRankedList, loading: isLoading, unreached: isUnreached } : null}
+              mine={ownProfile ? { card: account.card, name: shownAs(user), photoURL: user.photoURL, movies: rankedList, tvShows: tvRankedList, loading: isLoading, unreached: isUnreached } : null}
               onTabChange={(tab) => setMode(tab === "tv" ? "tv" : "movies")}
               onMovieClick={openDetails}
               ctx={ctx} myMovies={rankedList} myTv={tvRankedList} onToast={showToast} />
@@ -4413,8 +4420,9 @@
           {/* Kept while a profile is open, so Back finds everything as it was. */}
           {listsShown.current && <div ref={listsBox} style={{ display: viewing ? "none" : undefined }}>
           {titleRoute && (
-            <TitlePage id={titleRoute.id} isTV={titleRoute.isTV} rankedList={activeList}
-              watchlistIds={activeWatchlistIds}
+            // With the lists of its own kind: behind a profile, the kind on show can be the other one.
+            <TitlePage id={titleRoute.id} isTV={titleRoute.isTV} rankedList={titleRoute.isTV ? tvRankedList : rankedList}
+              watchlistIds={titleRoute.isTV ? tvWatchlistIds : watchlistIds}
               onRank={handleSelectMovie} onWatchlist={handleAddToWatchlist}
               onRerank={handleRerank} onShareCard={openShareCardFor}
               onToast={showToast} onHome={handleGoHome} ctx={ctx} />
