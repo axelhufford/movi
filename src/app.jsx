@@ -21,7 +21,7 @@
     import { createEraser, rankingsCopy, removeAccount } from "./account.mjs";
     import { deleteAccount, finishDeletion } from "./core/deletion.mjs";
     import { accountProof, joinExisting } from "./core/joining.mjs";
-    import { AddAppleModal, Avatar, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, DiaryList, FeedTab, InviteModal, ProfileHeader, TitleDiary, TitleReviews, UsernameModal, mayLeaveReview, useActivity, useSocial } from "./social-ui.jsx";
+    import { AddAppleModal, Avatar, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, DiaryList, FeedTab, InviteModal, MyDiary, ProfileHeader, TitleDiary, TitleReviews, UsernameModal, mayLeaveReview, useActivity, useSocial } from "./social-ui.jsx";
 
     const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -208,6 +208,9 @@
       var name = path ? path[1] : new URLSearchParams(window.location.search).get("user");
       return name && /^[A-Za-z0-9_]{3,20}$/.test(name) ? name.toLowerCase() : null;
     }
+
+    // My own diary is at /?diary.
+    const isDiaryRoute = () => new URLSearchParams(window.location.search).has("diary");
 
     function titlePath(id, isTV) {
       return "/" + (isTV ? "tv" : "movie") + "/" + id;
@@ -1379,7 +1382,7 @@
     }
 
     // ─── Ranked List (with optional read-only mode) ─────────────
-    function RankedList({ list, onRemove, onClear, onShare, onShareCard, onMove, readOnly, user, onAddMovie, onBookmark, rankedIds, watchlistIds, itemLabel, onMovieClick, isPrivate, onTogglePrivate, canTogglePrivate = true, onImport, importToUndo, onUndoImport, loading, unreached }) {
+    function RankedList({ list, onRemove, onClear, onShare, onShareCard, onMove, readOnly, user, onAddMovie, onBookmark, rankedIds, watchlistIds, itemLabel, onMovieClick, isPrivate, onTogglePrivate, canTogglePrivate = true, onImport, importToUndo, onUndoImport, onDiary, loading, unreached }) {
       const [confirmClear, setConfirmClear] = useState(false);
       const [confirmUndo, setConfirmUndo] = useState(false);
       const [chosenGenre, setGenreFilter] = useState(null);
@@ -1570,6 +1573,8 @@
 
       const noun = itemLabel || "movie";
       const heading = readOnly || onAddMovie ? "Ranking" : "My Ranking";
+      const stillComing = loading ? "Loading your ranking…" : "Couldn’t load your ranking. Check your connection. It will show here as soon as it arrives.";
+      const diaryButton = onDiary && <button className="share-btn" onClick={onDiary}><span aria-hidden="true">&#x1F4C5;</span> Diary</button>;
       const undoButton = importToUndo && (
         <button className="share-btn" onClick={() => setConfirmUndo(true)} style={{background: "var(--surface2)"}}>
           <span aria-hidden="true">&#x21A9;</span> Undo import
@@ -1589,13 +1594,13 @@
             <div className="ranked-header"><h2 tabIndex={-1} data-focus-home>{heading}</h2></div>
             <div className="ranked-empty">
               <p aria-hidden="true">{isTV ? "\uD83D\uDCFA" : "\uD83C\uDFAC"}</p>
-              {loading ? <p role="status">Loading your ranking…</p>
-                : unreached ? <p role="status">Couldn’t load your ranking. Check your connection. It will show here as soon as it arrives.</p>
+              {loading || unreached ? <p role="status">{stillComing}</p>
                 : <p>Nothing ranked yet. Choose a {noun} you’ve seen to start your list.</p>}
-              {user && !loading && !unreached && (onImport || importToUndo) && (
+              {(onDiary || (user && !loading && !unreached && (onImport || importToUndo))) && (
                 <div className="ranked-empty-btns">
-                  {onImport && <button className="share-btn" onClick={onImport}><span aria-hidden="true">&#x1F4E5;</span> Import from Letterboxd</button>}
-                  {undoButton}
+                  {diaryButton}
+                  {user && !loading && !unreached && onImport && <button className="share-btn" onClick={onImport}><span aria-hidden="true">&#x1F4E5;</span> Import from Letterboxd</button>}
+                  {user && !loading && !unreached && undoButton}
                 </div>
               )}
             </div>
@@ -1609,7 +1614,7 @@
           <div className="ranked-section">
             <div className="ranked-empty">
               <p aria-hidden="true">{itemLabel === "TV show" ? "\uD83D\uDCFA" : "\uD83C\uDFAC"}</p>
-              <p>Nothing ranked yet.</p>
+              {loading || unreached ? <p role="status">{stillComing}</p> : <p>Nothing ranked yet.</p>}
             </div>
           </div>
         );
@@ -1628,6 +1633,7 @@
                     <span aria-hidden="true">{isPrivate ? "\uD83D\uDD12" : "\uD83D\uDD13"}</span> {isPrivate ? "Private" : "Public"}
                   </button>
                 )}
+                {diaryButton}
                 {user && onImport && (
                   <button className="share-btn" onClick={onImport} title="Import from Letterboxd">
                     <span aria-hidden="true">&#x1F4E5;</span> Import
@@ -1935,11 +1941,15 @@
       );
     }
 
-    // ─── Profile View (viewing someone else's rankings) ─────────
-    function ProfileView({ uid, onBack, onAddMovie, onBookmark, rankedIds, tvRankedIds, watchlistIds, tvWatchlistIds, defaultTab, isAdmin, onTabChange, onMovieClick, ctx, myMovies, myTv, onToast, onReady }) {
-      const [profile, setProfile] = useState(null);
-      const [card, setCard] = useState(null);
-      const [loading, setLoading] = useState(true);
+    // ─── Profile View (someone's rankings) ──────────────────────
+    // `mine` is set for my own: { card, name, photoURL, movies, tvShows, loading, unreached }, the lists
+    // as they are on this page, so nothing needs loading.
+    function ProfileView({ uid, onBack, onAddMovie, onBookmark, rankedIds, tvRankedIds, watchlistIds, tvWatchlistIds, defaultTab, isAdmin, onTabChange, onMovieClick, ctx, myMovies, myTv, mine, onToast, onReady }) {
+      const [theirs, setProfile] = useState(null);
+      const [theirCard, setCard] = useState(null);
+      const profile = mine ? { displayName: mine.name, photoURL: mine.photoURL, movies: mine.movies, tvShows: mine.tvShows } : theirs;
+      const card = mine ? mine.card : theirCard;
+      const [loading, setLoading] = useState(!mine);
       const [failed, setFailed] = useState(false);
       const [attempt, setAttempt] = useState(0);
       const [profileTab, setProfileTab] = useState(defaultTab || "movies");
@@ -1953,6 +1963,7 @@
       const viewer = [uid, ctx.uid, isAdmin].join();
       const shownFor = useRef(null); // whom the lists on screen loaded for
       useEffect(() => {
+        if (mine) return;
         // Lists already open stay as they are on following.
         if (connected && shownFor.current === viewer) return;
         shownFor.current = null;
@@ -2008,7 +2019,7 @@
       const blocked = ctx.connections.blocked.has(uid);
       const heading = <>
         <Avatar person={{ displayName: name, photoURL: card ? card.photoURL : profile && profile.photoURL }} size={null} className="profile-avatar" letterClass="profile-avatar-ph" />
-        <h1 className="profile-name">{name || "Someone"}</h1>
+        <h1 className="profile-name" tabIndex={-1} data-focus-home>{name || "Someone"}</h1>
       </>;
       if (card && (!profile || blocked)) {
         return (
@@ -2084,6 +2095,9 @@
         setSaving(false);
       }
 
+      // Lists of mine that haven't arrived aren't empty.
+      const howMany = l => (mine && !l.length && (mine.loading || mine.unreached) ? "" : ` (${l.length})`);
+
       const hasChanges = editable && (
         JSON.stringify(editedMovies) !== JSON.stringify(profile.movies || []) ||
         JSON.stringify(editedTv) !== JSON.stringify(profile.tvShows || [])
@@ -2098,7 +2112,7 @@
             {isAdmin && <div style={{color:"var(--gold)",fontSize:"0.75rem",fontWeight:600,marginBottom:4}}>Admin mode{profile.isPrivate ? " \uD83D\uDD12 Private" : ""}</div>}
             {counts.length > 0 && <div className="profile-count">{counts.join(" · ")} ranked</div>}
             <div className="profile-subtabs" role="tablist">
-              {[["movies", `Movies (${movieList.length})`], ["tv", `TV Shows (${tvList.length})`], ["diary", "Diary"]].map(([id, label]) => (
+              {[["movies", "Movies" + howMany(movieList)], ["tv", "TV Shows" + howMany(tvList)], ["diary", "Diary"]].map(([id, label]) => (
                 <button key={id} role="tab" aria-selected={profileTab === id} className={`profile-subtab ${profileTab === id ? "active" : ""}`}
                   onClick={() => { setProfileTab(id); if (id !== "diary") onTabChange(id); }}>{label}</button>
               ))}
@@ -2123,9 +2137,9 @@
               onMovieClick={movie => onMovieClick(movie, profileTab === "tv")}
               itemLabel={profileTab === "tv" ? "TV show" : "movie"} />
           ) : (
-            <RankedList list={activeList} readOnly={true}
-              onAddMovie={(movie) => onAddMovie(movie, profileTab === "tv" ? "tv" : "movies")}
-              onBookmark={(movie) => onBookmark(movie, profileTab === "tv" ? "tv" : "movies")}
+            <RankedList list={activeList} readOnly={true} loading={!!mine && mine.loading} unreached={!!mine && mine.unreached}
+              onAddMovie={mine ? null : (movie) => onAddMovie(movie, profileTab === "tv" ? "tv" : "movies")}
+              onBookmark={mine ? null : (movie) => onBookmark(movie, profileTab === "tv" ? "tv" : "movies")}
               rankedIds={activeIds} watchlistIds={activeWlIds}
               onMovieClick={movie => onMovieClick(movie, profileTab === "tv")}
               itemLabel={profileTab === "tv" ? "TV show" : "movie"} />
@@ -2144,7 +2158,10 @@
       );
     }
 
-    function AuthBar({ user, onAppleSignIn, card, syncStatus, onAccount, onRestore, onSignIn, onSignOut, authLoading, authMode, setAuthMode,
+    // Someone who gave no name. Apple's stand-in addresses mean nothing to anyone.
+    const shownAs = user => user.displayName || (user.email && !user.email.endsWith("@privaterelay.appleid.com") ? user.email : "Signed in with Apple");
+
+    function AuthBar({ user, onAppleSignIn, card, syncStatus, onAccount, onProfile, onRestore, onSignIn, onSignOut, authLoading, authMode, setAuthMode,
       authEmail, setAuthEmail, authPassword, setAuthPassword, authDisplayName, setAuthDisplayName,
       authError, onEmailSignIn, onEmailSignUp, onForgotPassword, hint }) {
       if (!FIREBASE_READY) return null;
@@ -2214,18 +2231,19 @@
         );
       }
 
-      // Someone who gave no name. Apple's stand-in addresses mean nothing to anyone.
-      const shownAs = user.displayName || (user.email && !user.email.endsWith("@privaterelay.appleid.com") ? user.email : "Signed in with Apple");
+      const name = card ? card.displayName : shownAs(user);
+      const me = <>
+        <Avatar person={{ displayName: name, photoURL: user.photoURL }} size={null} className="auth-avatar" letterClass="auth-avatar-placeholder" />
+        <span className="auth-name">{name}{card && <small className="person-username"> @{card.username}</small>}</span>
+      </>;
       return (
         <div className="auth-bar">
           <div className="auth-sync">
             <span className={"auth-sync-dot" + (syncStatus === "synced" ? "" : " pending")}></span>{" "}
             {{ synced: "Synced", saving: "Saving\u2026", loading: "Syncing\u2026", blocked: "Sync off" }[syncStatus] || "Waiting to sync"}
           </div>
-          <div className="auth-user">
-            <Avatar person={{ displayName: card ? card.displayName : shownAs, photoURL: user.photoURL }} size={null} className="auth-avatar" letterClass="auth-avatar-placeholder" />
-            <span className="auth-name">{card ? card.displayName : shownAs}{card && <small className="person-username"> @{card.username}</small>}</span>
-          </div>
+          {/* My name leads to my profile, once there is one. */}
+          <div className="auth-user">{card ? <button className="auth-me" title="Your profile" onClick={onProfile}>{me}</button> : me}</div>
           {card !== undefined && <button className="auth-btn auth-btn-signout" onClick={card ? onAccount : onRestore}>{card ? "Account" : "Backups"}</button>}
           <button className="auth-btn auth-btn-signout" onClick={onSignOut}>Sign out</button>
         </div>
@@ -2958,6 +2976,7 @@
       const [authError, setAuthError] = useState("");
       const [tab, setTab] = useState("rank"); // "rank", "community"
       const [viewingUid, setViewingUid] = useState(null);
+      const [diaryOpen, setDiaryOpen] = useState(FIREBASE_READY && isDiaryRoute()); // my whole diary, at /?diary
       // While finding whose /u/<username> an address is: { name, failed }.
       const [finding, setFinding] = useState(null);
       // Why someone was sent to sign in: { text }.
@@ -3104,7 +3123,7 @@
       }, [user, account.card, syncStatus, rankedList, tvRankedList]);
 
       // A title's page is about its own kind, whichever was last looked at.
-      const isTV = titleRoute && !viewingUid ? titleRoute.isTV : mode === "tv";
+      const isTV = titleRoute && !viewingUid && !diaryOpen ? titleRoute.isTV : mode === "tv";
       const activeList = isTV ? tvRankedList : rankedList;
       const setActiveList = isTV ? setTvRankedList : setRankedList;
       const activeSession = tvSession || session; // whatever page is behind it
@@ -3175,13 +3194,14 @@
         if (titleRoute) window.history.replaceState({}, "", titlePath(titleRoute.id, titleRoute.isTV));
       }, []);
 
-      // Shows the profile this address names, if it names one. `state` is what was
-      // kept with it in the browser's history.
+      // Shows the profile or the diary this address names, if it names one. `state` is
+      // what was kept with it in the browser's history.
       function readProfileAddress(state) {
         const uid = (state && state.profile) || new URLSearchParams(window.location.search).get("u");
         const name = uid ? null : readUserRoute();
         setViewingUid(FIREBASE_READY && uid ? uid : null);
         setFinding(null);
+        setDiaryOpen(FIREBASE_READY && isDiaryRoute());
         if (FIREBASE_READY && name) findProfile(name);
       }
       const findingRef = useRef(null);
@@ -3213,8 +3233,8 @@
       moved.current = e => {
         const state = e.state || {}, route = readTitleRoute();
         // A title's page stays as it was behind a profile, as when the profile was opened from it.
-        const profile = state.profile || new URLSearchParams(window.location.search).get("u") || readUserRoute();
-        const samePage = !titleRoute || (profile ? !user || profile !== user.uid : !!route && titleRoute.id === route.id && titleRoute.isTV === route.isTV);
+        const isOver = state.profile || new URLSearchParams(window.location.search).get("u") || readUserRoute() || isDiaryRoute();
+        const samePage = !titleRoute || !!isOver || (!!route && titleRoute.id === route.id && titleRoute.isTV === route.isTV);
         if ((details && !mayLeaveReview(".movie-detail-box")) || (!samePage && !mayLeaveReview(".title-page"))) {
           // They'd rather keep writing. The browser has already moved, so put this page back on top.
           window.history.pushState(here.current.state, "", here.current.url);
@@ -3234,13 +3254,20 @@
         return () => window.removeEventListener("popstate", heard);
       }, []);
       const ownProfile = !!user && viewingUid === user.uid;
-      const viewing = !!finding || (!!viewingUid && !ownProfile);
-      // A link to my own profile is my lists.
-      useEffect(() => { if (ownProfile) leaveProfile(); }, [ownProfile]);
+      const viewing = !!finding || !!viewingUid || diaryOpen;
+      // My own pages close when I sign out; the diary has nothing to show without an account.
+      const wasMine = useRef(false);
+      useEffect(() => {
+        if (user) wasMine.current = ownProfile;
+        else if (!authLoading && (diaryOpen || wasMine.current)) {
+          wasMine.current = false;
+          leaveProfile();
+        }
+      }, [user, authLoading, ownProfile, diaryOpen]);
       React.useLayoutEffect(() => {
         if (viewing) window.scrollTo(0, 0);
         else if (scrollTo.current !== null) { window.scrollTo(0, scrollTo.current); scrollTo.current = null; }
-      }, [viewing, viewingUid]);
+      }, [viewing, viewingUid, diaryOpen]);
       // The lists behind a profile stay as they were, once they've been shown.
       const listsShown = useRef(false), listsBox = useRef(null);
       if (!viewing) listsShown.current = true;
@@ -4212,19 +4239,31 @@
         setDetails(null);
         setReviewFor(null);
         setShowAccount(false);
-        if (user && uid === user.uid) return handleGoHome();
         if (uid === viewingUid) return;
-        // Where to come back to.
-        window.history.replaceState({ ...window.history.state, scroll: window.scrollY, mode }, "");
-        window.history.pushState({ profile: uid, pushed: true }, "", "/?u=" + encodeURIComponent(uid));
-        scrollTo.current = null;
-        setFinding(null);
+        openOver({ profile: uid, pushed: true }, "/?u=" + encodeURIComponent(uid));
+        setDiaryOpen(false);
         setViewingUid(uid);
       }
 
-      // Once a profile has loaded: its own address, and as far down as it was.
+      function openDiary() {
+        openOver({ pushed: true }, "/?diary");
+        setViewingUid(null);
+        setDiaryOpen(true);
+      }
+
+      // Goes to a page that opens over the lists, noting where to come back to.
+      function openOver(state, address) {
+        window.history.replaceState({ ...window.history.state, scroll: window.scrollY, mode }, "");
+        window.history.pushState(state, "", address);
+        scrollTo.current = null;
+        setFinding(null);
+      }
+
+      // Once a profile or the diary has loaded: a profile's own address, which changes with
+      // my username, and as far down as it was.
       function profileReady(card) {
-        if (card && card.username && new URLSearchParams(window.location.search).get("u") === card.uid) {
+        const named = readUserRoute();
+        if (card && card.username && (new URLSearchParams(window.location.search).get("u") === card.uid || (ownProfile && named && named !== card.username))) {
           window.history.replaceState(window.history.state, "", "/u/" + card.username);
           keepPlace();
         }
@@ -4240,10 +4279,13 @@
       function leaveProfile() {
         scrollTo.current = 0;
         setViewingUid(null);
+        setDiaryOpen(false);
         setFinding(null);
         const url = new URL(window.location);
-        if (url.pathname.startsWith("/u/")) url.pathname = "/";
-        ["u", "user", "type"].forEach(k => url.searchParams.delete(k));
+        // The page it was opened from is still there behind it.
+        if (titleRoute) url.pathname = titlePath(titleRoute.id, titleRoute.isTV);
+        else if (url.pathname.startsWith("/u/")) url.pathname = "/";
+        ["u", "user", "type", "diary"].forEach(k => url.searchParams.delete(k));
         window.history.replaceState({}, "", url);
       }
 
@@ -4343,7 +4385,7 @@
           )}
 
           <div ref={authBox}>
-          <AuthBar user={user} card={account.card} onAccount={() => setShowAccount(true)} syncStatus={syncStatus} onRestore={() => setShowBackups(true)} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
+          <AuthBar user={user} card={account.card} onAccount={() => setShowAccount(true)} onProfile={() => handleViewProfile(user.uid)} syncStatus={syncStatus} onRestore={() => setShowBackups(true)} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
                 authMode={authMode} setAuthMode={setAuthMode}
                 authEmail={authEmail} setAuthEmail={setAuthEmail}
                 authPassword={authPassword} setAuthPassword={setAuthPassword}
@@ -4360,13 +4402,16 @@
                 <button className="profile-back" onClick={handleBackFromProfile}>&#x2190; Back</button>
               </> : <div className="spinner"></div>}
             </div>
+          ) : diaryOpen ? (
+            <MyDiary ctx={ctx} onBack={handleBackFromProfile} onMovieClick={handleActivityMovieClick} onReady={() => profileReady(null)} />
           ) : (
-            <ProfileView key={viewingUid} uid={viewingUid} onBack={handleBackFromProfile} onReady={profileReady} onAddMovie={handleSelectMovie}
+            <ProfileView key={viewingUid + (ownProfile ? " mine" : "")} uid={viewingUid} onBack={handleBackFromProfile} onReady={profileReady} onAddMovie={handleSelectMovie}
               onBookmark={handleAddToWatchlist}
               rankedIds={rankedIds} tvRankedIds={tvRankedIds}
               watchlistIds={watchlistIds} tvWatchlistIds={tvWatchlistIds}
               defaultTab={isTV ? "tv" : "movies"}
-              isAdmin={!!user && user.uid === ADMIN_UID}
+              isAdmin={!!user && user.uid === ADMIN_UID && !ownProfile}
+              mine={ownProfile ? { card: account.card, name: shownAs(user), photoURL: user.photoURL, movies: rankedList, tvShows: tvRankedList, loading: isLoading, unreached: isUnreached } : null}
               onTabChange={(tab) => setMode(tab === "tv" ? "tv" : "movies")}
               onMovieClick={openDetails}
               ctx={ctx} myMovies={rankedList} myTv={tvRankedList} onToast={showToast} />
@@ -4375,8 +4420,9 @@
           {/* Kept while a profile is open, so Back finds everything as it was. */}
           {listsShown.current && <div ref={listsBox} style={{ display: viewing ? "none" : undefined }}>
           {titleRoute && (
-            <TitlePage id={titleRoute.id} isTV={titleRoute.isTV} rankedList={activeList}
-              watchlistIds={activeWatchlistIds}
+            // With the lists of its own kind: behind a profile, the kind on show can be the other one.
+            <TitlePage id={titleRoute.id} isTV={titleRoute.isTV} rankedList={titleRoute.isTV ? tvRankedList : rankedList}
+              watchlistIds={titleRoute.isTV ? tvWatchlistIds : watchlistIds}
               onRank={handleSelectMovie} onWatchlist={handleAddToWatchlist}
               onRerank={handleRerank} onShareCard={openShareCardFor}
               onToast={showToast} onHome={handleGoHome} ctx={ctx} />
@@ -4408,7 +4454,7 @@
                 onShareCard={(m) => openShareCardFor(m, isTV)}
                 onMovieClick={openDetails}
                 isPrivate={isPrivate} onTogglePrivate={handleTogglePrivate} canTogglePrivate={canTogglePrivate}
-                loading={isLoading} unreached={isUnreached}
+                loading={isLoading} unreached={isUnreached} onDiary={user ? openDiary : null}
                 onImport={!isTV ? () => setShowImport(true) : undefined}
                 importToUndo={!isTV ? importToUndo : null} onUndoImport={undoLastImport}
                 itemLabel={isTV ? "TV show" : "movie"} />

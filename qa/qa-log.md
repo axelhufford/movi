@@ -7,9 +7,9 @@ What was found in a full check of the website and the iPhone app, and what becam
 - One row for each separate problem, worst first. The same problem found twice is one row.
 - **Where** is the website, the app, both, the help pages or the store page. **Device** is empty when it makes no difference.
 - **Severity**: data loss or privacy; broken (something doesn’t work); mismatch (it says something untrue, or the website and the app differ); polish.
-- **Status**: *fixed* means the change is in the code on the branch `qa-pass-2026-12`, not that people have it yet. *Partly fixed* says what is left. *Left for the owner* needs a decision. *Not a problem* was looked into and dropped.
+- **Status**: *fixed* means the change is in the code on the branch `qa-pass-2026-12`, or for rows 68 and 72 the one after it, not that people have it yet. *Partly fixed* says what is left. *Left for the owner* needs a decision. *Not a problem* was looked into and dropped.
 - “Not tried” in a note means the fix was read and built, or tested without a screen, but nobody saw it work.
-- 267 rows: 255 fixed, 5 partly fixed, 4 left for the owner, 3 not a problem or left on purpose. The last 52 were found by reviewing the fixes themselves and by the last full passes.
+- 267 rows: 257 fixed, 4 partly fixed, 3 left for the owner, 3 not a problem or left on purpose. The last 52 were found by reviewing the fixes themselves and by the last full passes.
 
 ## How to pick it up again
 
@@ -90,11 +90,11 @@ What was found in a full check of the website and the iPhone app, and what becam
 | 65 | both | Pick a username |  | “Your name and photo are always visible” leaves out the username and how many titles you’ve ranked. | mismatch | fixed | Both name all four. |
 | 66 | app | Diary and reviews | signed in, no username | Both were missing with no explanation. | mismatch | fixed | Neither side needs a username for the diary. |
 | 67 | both | Share card | the first TV show ranked | The card says “My first ranked show” on the website and “My first ranked TV show” in the app. | mismatch | fixed | Both say “My first ranked TV show”. |
-| 68 | website | Your own name and posts |  | They looked as if they could be opened but did nothing. | mismatch | partly fixed | They open My Ranking. The website has no page for your own profile, which is the owner’s decision. |
+| 68 | website | Your own name and posts |  | They looked as if they could be opened but did nothing. | mismatch | fixed | They open your own profile, which the website now has. That came with row 72. |
 | 69 | store page | App Store |  | The description leaves out the diary, where to watch, notifications and genres, and two details are out of date. | mismatch | left for the owner | New text is ready in `qa/app-store-text.md`. Only the owner can put it in the store. |
 | 70 | help pages | Privacy |  | A few sentences about TMDB, the App Store, contacts and Google’s code don’t match what the website and the app do. | mismatch | left for the owner | New sentences are drafted. The App Store privacy answers already cover it. |
 | 71 | both | Stats |  | Stats count only a title’s first genre, while the genre buttons count all of them. | mismatch | fixed | The owner chose to count them all, on both sides. Rankings and scores don’t change. |
-| 72 | both | Your diary |  | The website can log a watch but has no list of your own diary. | mismatch | left for the owner | The owner wants it on the website too, after this release. |
+| 72 | both | Your diary |  | The website can log a watch but has no list of your own diary. | mismatch | fixed | Built after the release, on a branch of its own. My Diary opens from My Ranking and from your profile, and each watch can be changed or taken out. Checked in Chromium and WebKit. |
 | 73 | app | After the account is deleted on another device |  | The app signed itself out without saying why. | mismatch | fixed | An alert says why. The message bar now says the same thing underneath it; one of the two is enough. |
 | 74 | both | My Ranking |  | Three names for one list: My Ranking, My Rankings and Your Rankings. | mismatch | fixed | My Ranking everywhere. |
 | 75 | website | Matchup |  | Different words from the app: “Comparison 3 / ~7”, “Which movie do you prefer?”, “Can’t Decide”. | mismatch | fixed | “3 of 7”, “Which do you prefer?” and “Can’t decide” on both. |
@@ -293,7 +293,7 @@ What was found in a full check of the website and the iPhone app, and what becam
 
 ## Seen but not explained
 
-- On the practice backend, about 1 page load in 12 never heard back from sign-in, so the page looked signed out until it was reloaded. The version from before these changes did the same. The test blocked outside addresses, which may be the reason. Not checked on the live site.
+- On the practice backend, about 1 page load in 12 never heard back from sign-in, so the page looked signed out until it was reloaded. The version from before these changes did the same. The test blocked outside addresses, which may be the reason. Not checked on the live site. Probably what stopped My Diary from loading once while row 72 was tested, with outside addresses open. It didn’t happen again in repeated tries.
 
 ## What was covered
 

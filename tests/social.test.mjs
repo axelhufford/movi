@@ -4,12 +4,12 @@ import { createSocial } from "../src/social.mjs";
 
 // Just enough of Firestore to see what is asked for, and how failures come back.
 // answer(path, options) gives the documents, as [[id, data]], or throws.
-function fake(answer) {
-  const asked = [], listeners = [];
+function fake(answer, { online } = {}) {
+  const asked = [], listeners = [], limits = [];
   const docOf = (id, data) => ({ id, exists: data !== undefined, data: () => data });
   const query = path => {
     const q = {
-      where: (...w) => query(path + `?${[].concat(w).map(String)}`), orderBy: () => q, limit: () => q,
+      where: (...w) => query(path + `?${[].concat(w).map(String)}`), orderBy: () => q, limit: n => { limits.push(n); return q; },
       get: async options => { asked.push(options); return { docs: answer(path).map(([id, data]) => docOf(id, data)) }; },
       onSnapshot: (options, next) => { listeners.push({ path, options, next }); return () => {}; },
       doc: (id = "new") => ({
@@ -19,9 +19,12 @@ function fake(answer) {
     };
     return q;
   };
-  const db = { collection: query, collectionGroup: query, runTransaction: async () => { throw Object.assign(new Error("offline"), { code: "unavailable" }); } };
+  const db = { collection: query, collectionGroup: query, runTransaction: async work => {
+    if (!online) throw Object.assign(new Error("offline"), { code: "unavailable" });
+    await work({ set() {}, update() {}, delete() {} });
+  } };
   const firebase = { firestore: { FieldValue: { serverTimestamp: () => "now" }, FieldPath: { documentId: () => "id" } } };
-  return { social: createSocial({ db, firebase }), asked, listeners };
+  return { social: createSocial({ db, firebase }), asked, listeners, limits };
 }
 const failing = code => () => { throw Object.assign(new Error(code), { code }); };
 const quiet = async work => { const was = console.error; console.error = () => {}; try { return await work(); } finally { console.error = was; } };
@@ -68,6 +71,35 @@ test("a change made offline fails, instead of waiting", async () => {
   await assert.rejects(social.unfollow("ann", "ben"), { code: "unavailable" });
   await assert.rejects(social.like("ann", { _id: "p", uid: "ben" }), { code: "unavailable" });
   await assert.rejects(social.logWatch("ann", { movie: { id: 1, title: "Heat" }, isTV: false, day: "2026-12-01", rewatch: false }), { code: "unavailable" });
+});
+
+test("whatever shows my diary hears of a change once it's saved, and not of one that failed", async () => {
+  const before = [{ _id: "a", titleId: 2, isTV: false, day: "2026-12-02", at: 1 }];
+  const heat = { movie: { id: 1, title: "Heat", year: 1995, genre: "Crime" }, isTV: false, day: "2026-12-03", rewatch: true };
+  const { social } = fake(() => [], { online: true });
+  let mine = before;
+  const stop = social.onDiary(change => { mine = change(mine); });
+  await social.logWatch("ann", heat);
+  assert.deepEqual(mine.map(e => [e._id, e.title, e.year, e.day, e.rewatch]), [["new", "Heat", "1995", "2026-12-03", true], ["a", undefined, undefined, "2026-12-02", undefined]]);
+  await social.changeWatch("ann", "new", { day: "2026-12-01", rewatch: false });
+  assert.deepEqual(mine.map(e => [e._id, e.rewatch]), [["a", undefined], ["new", false]]);
+  await social.deleteWatch("ann", "a");
+  assert.deepEqual(mine.map(e => e._id), ["new"]);
+  stop();
+  await social.deleteWatch("ann", "new");
+  assert.equal(mine.length, 1);
+
+  const offline = fake(() => []).social;
+  offline.onDiary(() => assert.fail("told of a change that wasn't saved"));
+  for (const change of [offline.logWatch("ann", heat), offline.changeWatch("ann", "a", heat), offline.deleteWatch("ann", "a")]) await assert.rejects(change, { code: "unavailable" });
+});
+
+test("my own diary goes as far back as in the app, and someone else's half that", async () => {
+  const { social, limits } = fake(() => []);
+  await social.diary("ann", "ann");
+  await social.diary("ben", "ann");
+  await social.diary("ben", null);
+  assert.deepEqual(limits, [1000, 500, 500]);
 });
 
 test("connections wait for the server, and an empty local copy says nothing", () => {

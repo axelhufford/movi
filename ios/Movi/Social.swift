@@ -699,11 +699,11 @@ final class Social {
         let entry = DiaryEntry(id: backend.newWatchID(uid), title: Title(id: title.id, title: title.title, year: title.year, poster: title.poster),
                                isTV: isTV, day: day, rewatch: rewatch, at: .now)
         // One that couldn't be loaded stays that way, rather than seem to hold only this.
-        diary = diary.map { sortDiary($0 + [entry]) }
+        diary = diary.map { withWatch($0, entry) }
         do {
             try await backend.logWatch(uid, entry)
         } catch {
-            if mine == generation { diary?.removeAll { $0.id == entry.id } }
+            if mine == generation { diary = diary.map { withoutWatch($0, entry.id) } }
             return Self.diaryProblem
         }
         return nil
@@ -714,14 +714,11 @@ final class Social {
         guard let uid, let backend else { return Self.failed }
         guard validDay(day, today: dayOf(.now)) else { return "Pick a day up to today." }
         let mine = generation
-        var changed = entry
-        changed.day = day
-        changed.rewatch = rewatch
-        diary = diary.map { sortDiary($0.map { $0.id == entry.id ? changed : $0 }) }
+        diary = diary.map { withChange($0, entry.id, day: day, rewatch: rewatch) }
         do {
             try await backend.changeWatch(uid, entry.id, day: day, rewatch: rewatch)
         } catch {
-            if mine == generation { diary = diary.map { sortDiary($0.map { $0.id == entry.id ? entry : $0 }) } }
+            if mine == generation { diary = diary.map { withChange($0, entry.id, day: entry.day, rewatch: entry.rewatch) } }
             return Self.diaryProblem
         }
         return nil
@@ -731,11 +728,11 @@ final class Social {
     func deleteWatch(_ entry: DiaryEntry) async -> String? {
         guard let uid, let backend else { return Self.failed }
         let mine = generation
-        diary?.removeAll { $0.id == entry.id }
+        diary = diary.map { withoutWatch($0, entry.id) }
         do {
             try await backend.deleteWatch(uid, entry.id)
         } catch {
-            if mine == generation { diary = diary.map { sortDiary($0.filter { $0.id != entry.id } + [entry]) } }
+            if mine == generation { diary = diary.map { withWatch($0, entry) } }
             return Self.diaryProblem
         }
         return nil

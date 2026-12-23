@@ -8,7 +8,7 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 - **different on purpose**: the note says why. The reason comes from a comment or the history where there is one, otherwise from how the two screens are laid out.
 - **only on the website**, **only in the app**: the other side doesn’t have it. The section at the end lists these again.
 - **needs fixing**: still different in that code, with no reason to be.
-- 211 rows: 140 the same, 49 different on purpose, 8 only on the website, 14 only in the app, none need fixing.
+- 215 rows: 142 the same, 53 different on purpose, 8 only on the website, 12 only in the app, none need fixing.
 - “Heat” and “Ann” stand for any title and any person.
 
 ## Names and tabs
@@ -137,7 +137,10 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Taking an entry out | Remove from diary | The same | same |  |
 | On a title’s page | Every watch | The first 5, “and 3 more” | different on purpose | Less scrolling on a phone. |
 | Without a username | Works | The same | same |  |
-| Your whole diary | No | My Diary, from My Ranking and your profile | only in the app | The owner’s decision whether the website gets one. |
+| Your whole diary | My Diary, from My Ranking, and a Diary tab on your profile; newest 1,000, by month | My Diary, from My Ranking and your profile; newest 1,000, by month | same | Rows, order and changes are held by shared cases. |
+| Changing a watch from the diary | Change on each row, with the day, Seen it before and Remove from diary | Swipe a row for Change and Remove | different on purpose | Swiping belongs to the phone. |
+| A change that doesn’t save | The window stays open with what was entered | The window has closed; the row goes back to what it was | different on purpose | The message is the same. |
+| Your own diary, empty | “Nothing logged yet. Log a watch from any title’s page.” | The same, and “or right after ranking it” | different on purpose | Only the app offers Watched today after ranking. |
 | Someone else’s diary | A Diary tab on their profile, newest 500 | A Diary button on their profile, newest 500 | same |  |
 | Someone else’s, empty | “Nothing logged yet.” | “Nothing logged yet”, “Watches they log will show here.” | different on purpose | The app’s empty screens have a second line. |
 | Who can see it | Whoever can see the lists | The same | same |  |
@@ -230,7 +233,8 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Private account | “Only followers they approve can see their rankings.”, “Your request is waiting for approval.” | The same | same |  |
 | Won’t load | “Couldn’t load this profile. Check your connection and try again.” | The same | same |  |
 | Unknown name | “There’s no @name on Movirank.” | The same | same |  |
-| Your own profile | No; your name leads to My Ranking | Yes | only in the app | The owner’s decision whether the website gets one. |
+| Your own profile | Like anyone’s, with the lists on this page, and no Follow, menu, Rank it or watchlist buttons | The same | same | Your name in the Feed, reviews and lists of people opens it. |
+| Your name at the top of the page, or in Account | Opens your profile | Is only shown | different on purpose | On the website it is always in view. |
 | Block | “You’ll stop following each other, and they won’t be told.” | The same | same |  |
 | Someone you’ve blocked | “You blocked this person.” | The same | same |  |
 | Reports | The same reasons, 500 characters, “They aren’t told. You can also block them.” | The same | same | The button says “Send report” on the website and “Send” in the app’s title bar. |
@@ -323,8 +327,6 @@ Checked against the home page, `iphone.html`, `support.html`, `how-it-works.html
 |---|---|
 | Home Screen widgets | No. `llms.txt` lists them under iPhone. |
 | Notifications | No. `llms.txt` lists them under iPhone, and the privacy page speaks of an iPhone. |
-| Your own diary as a list | Not in so many words. The home page says “Keep a diary of what you’ve watched”. On the website you can log a watch and see it on the title’s page, but not the whole diary. |
-| Your own profile as others see it | No. |
 | Searching your own ranking | No. |
 | Watched today, right after ranking | No. |
 | A look at a title during a matchup | No. |

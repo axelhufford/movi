@@ -218,7 +218,7 @@ struct DiaryView: View {
                 Poster(title: entry.title, size: "w154").frame(width: 36)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(entry.title.title).font(.system(.body, design: .serif, weight: .semibold)).lineLimit(2)
-                    Text([entry.title.year, entry.isTV ? "TV" : "", entry.rewatch ? "Rewatch" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                    Text(watchFacts(entry))
                         .font(.caption).foregroundStyle(theme.muted)
                 }
                 Spacer(minLength: 0)

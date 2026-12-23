@@ -79,6 +79,31 @@ public func diaryMonths(_ entries: [DiaryEntry]) -> [(month: String, entries: [D
     return months
 }
 
+/// The diary once a watch has been added, still in order.
+public func withWatch(_ entries: [DiaryEntry], _ entry: DiaryEntry) -> [DiaryEntry] {
+    sortDiary(entries.filter { $0.id != entry.id } + [entry])
+}
+
+/// The diary once a watch has moved to another day, or been marked as a rewatch or not.
+public func withChange(_ entries: [DiaryEntry], _ id: String, day: String, rewatch: Bool) -> [DiaryEntry] {
+    sortDiary(entries.map { entry in
+        guard entry.id == id else { return entry }
+        var changed = entry
+        (changed.day, changed.rewatch) = (day, rewatch)
+        return changed
+    })
+}
+
+/// The diary once a watch has been taken out.
+public func withoutWatch(_ entries: [DiaryEntry], _ id: String) -> [DiaryEntry] {
+    sortDiary(entries.filter { $0.id != id })
+}
+
+/// The line under a title in the diary: "1995 · Rewatch".
+public func watchFacts(_ entry: DiaryEntry) -> String {
+    [entry.title.year, entry.isTV ? "TV" : "", entry.rewatch ? "Rewatch" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+}
+
 /// Whether logging a watch of this title should start out marked as a rewatch: only when
 /// it's already in the diary. Being ranked says nothing, since lists don't keep when.
 public func seenBefore(_ entries: [DiaryEntry], title: TitleID, isTV: Bool) -> Bool {
