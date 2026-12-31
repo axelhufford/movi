@@ -14,15 +14,15 @@ This repo is public, and movirank.com serves its files, this one included. Never
 ## What goes live, and how
 
 - **The website:** merging to `main` puts it live within a minute or so (Cloudflare Pages).
-- **Database rules and notifications:** a merge does not publish them. After `npm ci` in `firebase/functions`: `npx -y firebase-tools@15.37.0 deploy --only firestore:rules,functions --project movi-3c57a`. First save the rules that are live as the next number in `firebase/rollout/`.
+- **Database rules and notifications:** a merge does not publish them. After `npm ci` here and in `firebase/functions`: `npx -y firebase-tools@15.37.0 deploy --only firestore:rules,functions --project movi-3c57a`. If `firebase/firestore.indexes.json` changed, add `firestore:indexes` to that list. First save the rules that are live as the next number in `firebase/rollout/`.
 - **Older app versions stay on people's phones.** Don't change rules or stored data in a way that breaks them.
-- **Back up before and after every merge and every publish**, with `python3 -I ~/movi-backups/backup.py` (`py -I` on Windows). The script is private and not in this repo. If it reports a list that got shorter, stop. If this computer doesn't have it, don't merge or publish here.
+- **Back up before and after every merge and every publish**, with `python3 -I "$HOME/movi-backups/backup.py"` (`py` instead of `python3` on Windows, in PowerShell or Git Bash). The script is private and not in this repo. If it reports a list that got shorter, stop. If this computer doesn't have it, don't merge or publish here.
 
 ## Trying things out
 
 Never test with real accounts, or follow, like, message or edit a real person. Use the practice server, with made-up accounts:
 
-1. `npm ci`, once.
+1. `npm ci`, once (Node 22 or newer).
 2. `npm run practice` (needs Java 21 or newer).
 3. `python3 server.py` (`py server.py` on Windows), then open http://localhost:8080/?practice
 

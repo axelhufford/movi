@@ -77,7 +77,7 @@ This version fixes a lot of small things, and a few larger ones.
 |---|---|
 | Reviewer notes | “Delete Account” is now “Delete account”. The import and account paths are the same. |
 | Age rating note | People can type in titles of their own in the app too, not only on the website. |
-| Privacy answers | No change needed for this version. See the report for places where the answers and the privacy page don’t say the same. |
+| Privacy answers | No change was needed for 1.0.6. |
 
 ## Screenshots
 

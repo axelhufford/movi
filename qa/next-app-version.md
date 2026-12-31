@@ -12,10 +12,11 @@ Nothing yet.
 
 | Change | Still to check |
 |---|---|
-| Diary: adding, changing and removing a watch, and the line under each title, now use the same shared code as the website (pull request 59) | Look at the diary screen on an iPhone. Only automated tests have been run on it. |
+| Diary: adding, changing and removing a watch, and the line under each title, now follow the same rules as the website, in `ios/MoviCore`, and are checked by the same test cases (pull request 59) | Look at the diary screen on an iPhone. Only automated tests have been run on it. |
 
 ## Before sending it to Apple
 
+- Before building, raise the version and build number in `ios/project.yml`.
 - Try it on a real iPhone. `qa/qa-log.md` lists what has never been tried on one, under “What was not”.
 - The text for the store is in `qa/app-store-text.md`. It needs a new “What’s New”.
-- After it is released, update this page and the version in `ios/project.yml`.
+- After it is released, update this page and the first line of `qa/app-store-text.md`.

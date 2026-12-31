@@ -9,7 +9,7 @@ What was found in a full check of the website and the iPhone app, and what becam
 - **Severity**: data loss or privacy; broken (something doesn’t work); mismatch (it says something untrue, or the website and the app differ); polish.
 - **Status**: *fixed* means the change is in the code on the branch `qa-pass-2026-12`, or for rows 68 and 72 the one after it, not that people have it yet. *Partly fixed* says what is left. *Left for the owner* needs a decision. *Not a problem* was looked into and dropped.
 - “Not tried” in a note means the fix was read and built, or tested without a screen, but nobody saw it work.
-- 267 rows: 257 fixed, 4 partly fixed, 3 left for the owner, 3 not a problem or left on purpose. The last 52 were found by reviewing the fixes themselves and by the last full passes.
+- 267 rows: 259 fixed, 4 partly fixed, 1 left for the owner, 3 not a problem or left on purpose. The last 52 were found by reviewing the fixes themselves and by the last full passes.
 
 ## How to pick it up again
 
@@ -91,8 +91,8 @@ What was found in a full check of the website and the iPhone app, and what becam
 | 66 | app | Diary and reviews | signed in, no username | Both were missing with no explanation. | mismatch | fixed | Neither side needs a username for the diary. |
 | 67 | both | Share card | the first TV show ranked | The card says “My first ranked show” on the website and “My first ranked TV show” in the app. | mismatch | fixed | Both say “My first ranked TV show”. |
 | 68 | website | Your own name and posts |  | They looked as if they could be opened but did nothing. | mismatch | fixed | They open your own profile, which the website now has. That came with row 72. |
-| 69 | store page | App Store |  | The description leaves out the diary, where to watch, notifications and genres, and two details are out of date. | mismatch | left for the owner | New text is ready in `qa/app-store-text.md`. Only the owner can put it in the store. |
-| 70 | help pages | Privacy |  | A few sentences about TMDB, the App Store, contacts and Google’s code don’t match what the website and the app do. | mismatch | left for the owner | New sentences are drafted. The App Store privacy answers already cover it. |
+| 69 | store page | App Store |  | The description leaves out the diary, where to watch, notifications and genres, and two details are out of date. | mismatch | fixed | The new text went live with 1.0.6. It is in `qa/app-store-text.md`. |
+| 70 | help pages | Privacy |  | A few sentences about TMDB, the App Store, contacts and Google’s code don’t match what the website and the app do. | mismatch | fixed | The page was updated on December 22, 2026 (pull request 60). |
 | 71 | both | Stats |  | Stats count only a title’s first genre, while the genre buttons count all of them. | mismatch | fixed | The owner chose to count them all, on both sides. Rankings and scores don’t change. |
 | 72 | both | Your diary |  | The website can log a watch but has no list of your own diary. | mismatch | fixed | Built after the release, on a branch of its own. My Diary opens from My Ranking and from your profile, and each watch can be changed or taken out. Checked in Chromium and WebKit. |
 | 73 | app | After the account is deleted on another device |  | The app signed itself out without saying why. | mismatch | fixed | An alert says why. The message bar now says the same thing underneath it; one of the two is enough. |

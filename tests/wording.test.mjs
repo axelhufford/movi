@@ -150,7 +150,7 @@ export function wordsInSwift(code) {
 // which files saved by the website have too.
 const SWIFT_DATA = { "Letterboxd.swift": ['"'], "DeleteAccountView.swift": ["Movi"] };
 const swiftFiles = folder => readdirSync(new URL(folder, root), { recursive: true }).filter(f => f.endsWith(".swift"))
-  .flatMap(file => wordsInSwift(read(folder + file)).filter(w => !(SWIFT_DATA[file.split("/").at(-1)] || []).includes(w)));
+  .flatMap(file => wordsInSwift(read(folder + file)).filter(w => !(SWIFT_DATA[file.split(/[\\/]/).at(-1)] || []).includes(w)));
 // Why the app asks to use the phone's photos, and the like.
 const whyItAsks = () => [...read("ios/Support/Info.plist").matchAll(/UsageDescription<\/key>\s*<string>([^<]*)/g)].map(m => decode(m[1]));
 
