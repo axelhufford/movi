@@ -26,7 +26,7 @@ Never test with real accounts, or follow, like, message or edit a real person. U
 2. `npm run practice` (needs Java 21 or newer).
 3. `python3 server.py` (`py server.py` on Windows), then open http://localhost:8080/?practice
 
-Without `?practice`, the page uses real accounts. The practice server starts empty and forgets everything when it stops. In the app, set `MOVI_EMULATOR=1` in the Xcode scheme.
+Without `?practice`, the page uses real accounts. The practice server starts empty and forgets everything when it stops. On Windows, its Java part can keep running after that: check that port 8085 is free, and if not, stop the `java.exe` that holds it. In the app, set `MOVI_EMULATOR=1` in the Xcode scheme.
 
 ## Building and testing
 
