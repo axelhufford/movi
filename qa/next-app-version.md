@@ -1,0 +1,21 @@
+# For the next app version
+
+What the iPhone app still needs. Anything changed on the website that the app should match goes here, from whichever computer it was changed on. The app itself is finished on the Mac.
+
+On the App Store now: 1.0.6, build 9. The next upload must be build 10 or higher (`ios/project.yml`).
+
+## To do in the app
+
+Nothing yet.
+
+## In the code, but not on people's phones yet
+
+| Change | Still to check |
+|---|---|
+| Diary: adding, changing and removing a watch, and the line under each title, now use the same shared code as the website (pull request 59) | Look at the diary screen on an iPhone. Only automated tests have been run on it. |
+
+## Before sending it to Apple
+
+- Try it on a real iPhone. `qa/qa-log.md` lists what has never been tried on one, under “What was not”.
+- The text for the store is in `qa/app-store-text.md`. It needs a new “What’s New”.
+- After it is released, update this page and the version in `ios/project.yml`.

@@ -1,9 +1,8 @@
-# App Store text for the next version
+# App Store text
 
-Ready to paste into App Store Connect. Nothing here has been published.
-Suggested version: 1.0.6, build 9 or higher (1.0.5 is live as build 8).
+This text went live with 1.0.6 (build 9) on December 23, 2026. For the next version, write a new “What’s New” and check that the rest is still true. What that version changes is in `qa/next-app-version.md`.
 
-The name, subtitle and keywords stay as they are. The description and promotional text change as below: curly apostrophes, and the diary, where to watch, genres and notifications, which the old text left out.
+The name, subtitle and keywords didn’t change in 1.0.6.
 
 ## Promotional text (up to 170 characters)
 
@@ -72,7 +71,7 @@ This version fixes a lot of small things, and a few larger ones.
 • Stats count every genre of a title, not just the first
 • The app and movirank.com now use the same words for the same things
 
-## Other fields to correct while you’re there
+## Other fields checked for 1.0.6
 
 | Field | Change |
 |---|---|
@@ -82,7 +81,7 @@ This version fixes a lot of small things, and a few larger ones.
 
 ## Screenshots
 
-Both sizes (6.3 and 6.9 inches) need the same changes.
+Both sizes (6.3 and 6.9 inches) were replaced for 1.0.6. This is what was out of date before that.
 
 | Picture | Up to date? | What changed |
 |---|---|---|

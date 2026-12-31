@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { build } from "esbuild";
 import { TROPHY_DESCRIPTIONS, computePersonalBadges, computeTrophies } from "../src/core/awards.mjs";
@@ -48,7 +49,7 @@ test("the top five's lowest rating isn't pinned on one place", () => {
 // The app carries a built copy. Rebuild it with: npm run ios:awards
 test("the iPhone app's copy is up to date and gives the same awards", async () => {
   const file = new URL("../ios/Movi/Resources/awards.js", import.meta.url);
-  const fresh = await build({ entryPoints: ["src/core/awards-ios.mjs"], absWorkingDir: new URL("..", import.meta.url).pathname, bundle: true, format: "iife", target: "es2020", charset: "utf8", write: false });
+  const fresh = await build({ entryPoints: ["src/core/awards-ios.mjs"], absWorkingDir: fileURLToPath(new URL("..", import.meta.url)), bundle: true, format: "iife", target: "es2020", charset: "utf8", write: false });
   assert.equal(readFileSync(file, "utf8"), fresh.outputFiles[0].text);
   const context = vm.createContext({});
   vm.runInContext(readFileSync(file, "utf8"), context);
