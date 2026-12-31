@@ -1,0 +1,5 @@
+# The same bytes on every computer. Scripts are named by their contents (scripts/stamp.mjs),
+# so Windows line endings would rename them.
+* text=auto eol=lf
+*.png binary
+*.woff2 binary

@@ -1,5 +1,5 @@
 // Step 11: posts, cards and usernames hold only what the website and the app write, and a
-// block counts for more than a follow. The admin can remove an account, for good. Not published yet. (Before: rollout/10-diary-and-push.rules.)
+// block counts for more than a follow. The admin can remove an account, for good. Live since December 22, 2026. (Before: rollout/10-diary-and-push.rules.)
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
