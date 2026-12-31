@@ -5,3 +5,6 @@ firestore-debug.log
 # Cloud Functions: installed and built at deploy.
 firebase/functions/node_modules/
 firebase/functions/lib/
+
+# App Store drafts and screenshots: private, this repo is public.
+ios/AppStore/
