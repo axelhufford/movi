@@ -167,6 +167,7 @@ final class Social {
         people = [:]
         posts = nil
         diary = nil
+        diaryEdits = []
         diaryFailed = false
         feedFailed = false
         followingFailed = false
@@ -185,7 +186,7 @@ final class Social {
     /// After this account has been deleted: nothing kept for it stays on this phone.
     func forget(_ uid: String) {
         if self.uid == uid { signOut() }
-        for key in [seenKey(uid), dismissedKey(uid), hiddenKey(uid), activityKey(uid)] { defaults.removeObject(forKey: key) }
+        for key in [seenKey(uid), dismissedKey(uid), hiddenKey(uid), activityKey(uid)] + DiaryFill.keys(uid) { defaults.removeObject(forKey: key) }
     }
 
     /// Starts over after a failure, or to see whether a username has been picked.
@@ -441,7 +442,7 @@ final class Social {
         }
     }
 
-    private static let failed = "That didn’t work. Check your connection and try again."
+    static let failed = "That didn’t work. Check your connection and try again."
     private static func followed(_ person: Person, pending: Bool) -> String {
         pending ? "Asked to follow \(person.displayName)" : "Following \(person.displayName)"
     }
@@ -663,14 +664,52 @@ final class Social {
 
     private static let diaryProblem = "Couldn’t update your diary. Check your connection and try again."
 
+    /// A change that's being saved, or was while the diary loaded: what loads may be from
+    /// before it.
+    private struct DiaryEdit: Identifiable {
+        let id = UUID()
+        let apply: ([DiaryEntry]) -> [DiaryEntry]
+        var isSaved = false
+    }
+
+    @ObservationIgnored private var diaryEdits: [DiaryEdit] = []
+    @ObservationIgnored private var diaryLoads = 0
+
+    /// Shows a change at once, and takes it back if it couldn't be saved. Nil when saved.
+    private func editDiary(_ apply: @escaping ([DiaryEntry]) -> [DiaryEntry], undo: ([DiaryEntry]) -> [DiaryEntry], save: () async throws -> Void) async -> String? {
+        let mine = generation, edit = DiaryEdit(apply: apply)
+        // One that couldn't be loaded stays that way, rather than seem to hold only this.
+        diary = diary.map(apply)
+        diaryEdits.append(edit)
+        do {
+            try await save()
+        } catch {
+            diaryEdits.removeAll { $0.id == edit.id }
+            if mine == generation { diary = diary.map(undo) }
+            return Self.diaryProblem
+        }
+        if let index = diaryEdits.firstIndex(where: { $0.id == edit.id }) { diaryEdits[index].isSaved = true }
+        forgetSavedEdits()
+        return nil
+    }
+
+    private func forgetSavedEdits() {
+        if diaryLoads == 0 { diaryEdits.removeAll(where: \.isSaved) }
+    }
+
     /// Loads this account's diary again.
     func loadDiary() async {
         guard keepsDiary, let uid, let backend else { return }
         let mine = generation
+        diaryLoads += 1
+        defer {
+            diaryLoads -= 1
+            forgetSavedEdits()
+        }
         do {
             let found = try await backend.diary(of: uid, limit: 1000)
             guard mine == generation else { return }
-            diary = sortDiary(found)
+            diary = diaryEdits.reduce(sortDiary(found)) { $1.apply($0) }
             diaryFailed = false
         } catch {
             if mine == generation { diaryFailed = true }
@@ -695,50 +734,28 @@ final class Social {
 
     /// Nil when it's in the diary. Shows at once; taken back if it couldn't be sent.
     func logWatch(_ title: Title, isTV: Bool, day: String, rewatch: Bool, id: String? = nil) async -> String? {
-        guard keepsDiary, let uid, let backend else { return "Sign in to keep a diary." }
+        guard let uid else { return "Sign in to keep a diary." }
+        guard keepsDiary, let backend else { return Self.diaryProblem }
         guard validDay(day, today: dayOf(.now)) else { return "Pick a day up to today." }
         if diary == nil { await loadDiary() }
-        let mine = generation
         let entry = DiaryEntry(id: id ?? backend.newWatchID(uid), title: Title(id: title.id, title: title.title, year: title.year, poster: title.poster),
                                isTV: isTV, day: day, rewatch: rewatch, at: .now)
-        // One that couldn't be loaded stays that way, rather than seem to hold only this.
-        diary = diary.map { withWatch($0, entry) }
-        do {
-            try await backend.logWatch(uid, entry)
-        } catch {
-            if mine == generation { diary = diary.map { withoutWatch($0, entry.id) } }
-            return Self.diaryProblem
-        }
-        return nil
+        return await editDiary { withWatch($0, entry) } undo: { withoutWatch($0, entry.id) } save: { try await backend.logWatch(uid, entry) }
     }
 
     /// Moves a watch to another day, or says whether it was seen before. Nil when saved.
     func changeWatch(_ entry: DiaryEntry, day: String, rewatch: Bool) async -> String? {
         guard let uid, let backend else { return Self.failed }
         guard validDay(day, today: dayOf(.now)) else { return "Pick a day up to today." }
-        let mine = generation
-        diary = diary.map { withChange($0, entry.id, day: day, rewatch: rewatch) }
-        do {
-            try await backend.changeWatch(uid, entry.id, day: day, rewatch: rewatch)
-        } catch {
-            if mine == generation { diary = diary.map { withChange($0, entry.id, day: entry.day, rewatch: entry.rewatch) } }
-            return Self.diaryProblem
-        }
-        return nil
+        return await editDiary { withChange($0, entry.id, day: day, rewatch: rewatch) }
+            undo: { withChange($0, entry.id, day: entry.day, rewatch: entry.rewatch) }
+            save: { try await backend.changeWatch(uid, entry.id, day: day, rewatch: rewatch) }
     }
 
     /// Nil when it's gone.
     func deleteWatch(_ entry: DiaryEntry) async -> String? {
         guard let uid, let backend else { return Self.failed }
-        let mine = generation
-        diary = diary.map { withoutWatch($0, entry.id) }
-        do {
-            try await backend.deleteWatch(uid, entry.id)
-        } catch {
-            if mine == generation { diary = diary.map { withWatch($0, entry) } }
-            return Self.diaryProblem
-        }
-        return nil
+        return await editDiary { withoutWatch($0, entry.id) } undo: { withWatch($0, entry) } save: { try await backend.deleteWatch(uid, entry.id) }
     }
 
     /// Nil when deleted.

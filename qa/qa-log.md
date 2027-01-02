@@ -314,6 +314,8 @@ What was found in a full check of the website and the iPhone app, and what becam
 
 - **January 2, 2027, in the app**: the same four features, on the practice server in iOS 27 simulators of the iPhone SE and iPhone 17, with the largest text and in dark mode. Website tests 292 of 292, the app’s shared logic 131 of 131, the app’s own tests 138 of 138. Not tried on a real iPhone.
 
+- **January 2, 2027, the diary on both sides**: filled in by ranking, the calendar, the year view and the past week, on the practice server. The website in Chromium at phone and desktop size and in dark mode; the app in iOS 27 simulators of the iPhone SE and iPhone 17, with the largest text and in dark mode. A separate review of the code found small problems, which were fixed, apart from the past week’s day sometimes being one early (see `parity.md`). Website tests 296 of 296, the app’s shared logic 132 of 132, the app’s own tests 146 of 146, database rules 88 of 88. Not tried on a real iPhone.
+
 ## What was not
 
 - iOS 18, the oldest version the app supports: its simulators are no longer offered for this Xcode.

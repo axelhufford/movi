@@ -25,6 +25,9 @@ final class DiaryFill {
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
+    /// All that's kept for an account.
+    static func keys(_ uid: String) -> [String] { ["diaryFill-\(uid)", "diaryRanked-\(uid)", "diaryLeftOut-\(uid)"] }
+
     /// Nil before it was explained.
     func choice(_ uid: String) -> DiaryChoice? {
         _ = changes
@@ -63,7 +66,7 @@ extension Ranker {
     /// What ranking this does to the diary. Nil without an account. `before` is how many
     /// were ranked, without this one.
     func newNote(_ title: Title, in kind: MediaKind, isNew: Bool, before: Int) -> DiaryNote? {
-        guard let social, social.keepsDiary, let uid = social.uid else { return nil }
+        guard let uid = social?.uid else { return nil }
         let day = dayOf(.now), today = isNew && kind == .movies ? fill.countNew(uid, day: day) : fill.ranked(uid, day: day)
         return DiaryNote(title: title, kind: kind, step: afterRanking(isNew: isNew, isTV: kind == .tv, before: before, today: today,
                                                                       choice: fill.choice(uid), isLogged: false))
@@ -73,9 +76,10 @@ extension Ranker {
     /// message says so if it didn't go through.
     func addToDiary(_ note: DiaryNote) async {
         guard let social, let uid = social.uid else { return }
-        if social.diary == nil { await social.loadDiary() }
+        // Again each time: it may have been logged on another device.
+        await social.loadDiary()
         guard social.uid == uid else { return }
-        guard let diary = social.diary else { return problem(note, "Couldn’t update your diary. Check your connection and try again.") }
+        guard social.keepsDiary, !social.diaryFailed, let diary = social.diary else { return problem(note, "Couldn’t update your diary. Check your connection and try again.") }
         guard !seenBefore(diary, title: note.title.id, isTV: note.kind == .tv), let id = social.newWatchID() else { return }
         let entry = DiaryEntry(id: id, title: note.title, isTV: note.kind == .tv, day: dayOf(.now), rewatch: false, at: .now)
         note.entry = entry
@@ -91,6 +95,15 @@ extension Ranker {
         else { withAnimation { notice = "\(note.title.title) isn’t in your diary. \(problem)" } }
     }
 
+    /// Explains what ranking a new movie does, unless this one is in the diary already, which
+    /// isn't added. Next time, if that can't be seen or something else has been opened meanwhile.
+    func explainDiary(_ note: DiaryNote) async {
+        if social?.diary == nil { await social?.loadDiary() }
+        guard self.note === note, matchup == nil, sharing == nil, reviewing == nil, logging == nil,
+              let diary = social?.diary, !seenBefore(diary, title: note.title.id, isTV: note.kind == .tv) else { return }
+        explaining = note
+    }
+
     /// The answer to what was explained: nil leaves it for next time.
     func answerDiary(_ choice: DiaryChoice, for note: DiaryNote) {
         guard let uid = social?.uid else { return }
@@ -98,13 +111,17 @@ extension Ranker {
         if choice == .on { Task { await addToDiary(note) } }
     }
 
+    /// Nil once it's out. The past week's list then doesn't offer it again.
+    func takeOut(_ entry: DiaryEntry) async -> String? {
+        guard let social, let uid = social.uid else { return Social.failed }
+        if let problem = await social.deleteWatch(entry) { return problem }
+        if !entry.isTV { fill.leaveOut(entry.title.id, for: uid) }
+        return nil
+    }
+
     /// Opens the watch just added, or a new one.
     func openDiary(_ note: DiaryNote) {
         withAnimation { notice = nil }
-        Task {
-            // Whether it was watched before takes the diary to know.
-            if note.entry == nil, social?.diary == nil { await social?.loadDiary() }
-            logging = note
-        }
+        logging = note
     }
 }

@@ -129,8 +129,9 @@ final class Ranker {
 
     /// The matchup's screen is gone, so a question can show.
     func matchupClosed() {
-        explaining = unexplained
+        guard let note = unexplained else { return }
         unexplained = nil
+        Task { await explainDiary(note) }
     }
 
     /// Says more about the title just ranked, with the same things to do next.

@@ -3331,7 +3331,7 @@
       };
       // Who I am on what I post.
       const identity = () => ({ displayName: (account.card && account.card.displayName) || (user && user.displayName) || "Anonymous", photoURL: (user && user.photoURL) || null });
-      const ctx = { social, uid: account.uid, connections, act, needUsername, toast: showToast, onSignIn: askToSignIn, onViewProfile: handleViewProfile,
+      const ctx = { social, uid: account.uid, leaveOut, connections, act, needUsername, toast: showToast, onSignIn: askToSignIn, onViewProfile: handleViewProfile,
         identity, isPrivate };
       const activity = useActivity(ctx, !!account.card);
 
@@ -3608,6 +3608,8 @@
           // Whatever was open was about the account before.
           [setShowAccount, setShowInvite, setShowBackups, setShowDelete, setAddApple].forEach(set => set(false));
           setPickUsername(null);
+          setExplaining(null);
+          setDiaryFor(null);
           if (firebaseUser) {
             setAuthMode(null);
             setAskedToSignIn(null);
@@ -4180,7 +4182,8 @@
             sync.forget(uid);
             const kept = readImport();
             if (!kept || kept.uid === uid) keepImport(null);
-            ["movi-seen-follows-", "movi-dismissed-follows-", "movi-hidden-suggestions-", "movi-activity-seen-"].forEach(k => browserStore.remove(k + uid));
+            ["movi-seen-follows-", "movi-dismissed-follows-", "movi-hidden-suggestions-", "movi-activity-seen-",
+              "movi-diary-fill-", "movi-diary-ranked-", "movi-diary-left-"].forEach(k => browserStore.remove(k + uid));
           },
         };
       }
@@ -4462,7 +4465,7 @@
         if (diary) diary.said = said;
         const ranked = { ...rankPayload(had || title, next, index, useTV), lastMatchup: s.previous || null, diary };
         showRanked(said, ranked);
-        if (diary && first && diary.step === "explain") setExplaining(ranked);
+        if (diary && first && diary.step === "explain") explainDiary(ranked);
         if (diary && first && diary.step === "add") addToDiary(ranked);
       }
 
@@ -4515,6 +4518,15 @@
         else if (problem) showToast(`${movie.title} isn’t in your diary.${problem}`, 8000);
       }
 
+      // Not about one that's in the diary already, which isn't added. Explained next time if
+      // that can't be seen, or something else has been done meanwhile.
+      async function explainDiary(ranked) {
+        try {
+          const watches = await social.watchesOfTitle(account.uid, ranked.diary.movie.id, ranked.diary.isTV);
+          if (!watches.length && offered.current && offered.current.diary === ranked.diary) setExplaining(ranked);
+        } catch (e) { console.error("Diary couldn't load:", e); }
+      }
+
       function answerDiary(choice) {
         const ranked = explaining;
         setExplaining(null);
@@ -4529,13 +4541,19 @@
         setDiaryFor(diary);
       }
 
+      // A movie the past week's list won't offer again.
+      function leaveOut(id) {
+        keep("left", [...(readKept("left") || []), String(id)].slice(-300));
+        setDiaryChoices(n => n + 1);
+      }
+
       // For the diary page: what it fills in, and the past week's rankings from the daily copies.
       const diaryHelp = account.uid && social ? {
         fills: fillsDiary !== "off",
         setFills: on => setFillsDiary(on ? "on" : "off"),
         ranked: rankedList,
         leftOut: readKept("left") || [],
-        leaveOut: id => { keep("left", [...(readKept("left") || []), String(id)].slice(-300)); setDiaryChoices(n => n + 1); },
+        leaveOut,
         copies: async () => (await cloud.backupsSince(account.uid, daysBefore(new Date().toISOString().slice(0, 10), LATELY + 1))).map(({ label, data }) => ({
           day: dayOf(backupDate(label, data.savedAt && data.savedAt.toDate ? data.savedAt.toDate() : null)),
           ids: (data.movies || []).map(m => m.id),
@@ -4579,11 +4597,12 @@
         browserStore.set("movi-quick", String(next));
         const s = createSession(activeSession.newMovie, activeSession.list, { quick: next });
         s._isTV = activeSession._isTV;
+        s._diary = activeSession._diary;
         (s._isTV ? setTvSession : setSession)(s);
       }
 
       function handleBackInMatchup() {
-        (activeSession._isTV ? setTvSession : setSession)(activeSession.previous);
+        (activeSession._isTV ? setTvSession : setSession)({ ...activeSession.previous, _diary: activeSession._diary });
       }
 
       function handleChoice(preferNew) {

@@ -2,8 +2,11 @@ import MoviCore
 import SwiftUI
 
 /// "Dec 5, 2026", from a stored day.
+/// Days are kept in this calendar, whichever one the phone shows.
+private let stored = Date.FormatStyle(calendar: .stored)
+
 private func shown(_ day: String) -> String {
-    dateOf(day)?.formatted(.dateTime.month(.abbreviated).day().year()) ?? day
+    dateOf(day)?.formatted(stored.month(.abbreviated).day().year()) ?? day
 }
 
 /// On a title's page: when you watched it, and a way to add another.
@@ -105,7 +108,7 @@ struct LogWatch: View {
                 }
                 if case .existing(let entry) = editing {
                     Section {
-                        Button("Remove from diary", role: .destructive) { run { await social.deleteWatch(entry) ?? "Taken out of your diary" } }
+                        Button("Remove from diary", role: .destructive) { run { await ranker.takeOut(entry) ?? "Taken out of your diary" } }
                             .foregroundStyle(Theme.problem)
                     }
                 }
@@ -148,6 +151,39 @@ struct LogWatch: View {
     }
 }
 
+/// From the notice after ranking: the watch just added, to change or take out, or a new one.
+struct NotedWatch: View {
+    let note: DiaryNote
+    @Environment(Social.self) private var social
+    @Environment(\.dismiss) private var dismiss
+    @State private var failed = false
+
+    var body: some View {
+        if let entry = note.entry {
+            LogWatch(title: note.title, kind: note.kind, editing: .existing(entry))
+        } else if let diary = social.diary {
+            LogWatch(title: note.title, kind: note.kind, editing: .new(rewatch: seenBefore(diary, title: note.title.id, isTV: note.kind == .tv)),
+                     earlier: watchesOf(diary, title: note.title.id, isTV: note.kind == .tv))
+        } else {
+            // Whether it was watched before takes the diary to know.
+            NavigationStack {
+                Group {
+                    if failed { LoadFailed(title: "Couldn’t load your diary") { await load() } } else { ProgressView() }
+                }
+                .navigationTitle(note.title.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            }
+            .task { await load() }
+        }
+    }
+
+    private func load() async {
+        await social.loadDiary()
+        failed = social.diary == nil
+    }
+}
+
 /// Everything someone has logged: a calendar for each month, and each year in full.
 struct DiaryView: View {
     let uid: String
@@ -168,6 +204,8 @@ struct DiaryView: View {
     @State private var day: String?
     @State private var addsLately = false
 
+    private static let dayShown = "the day shown"
+
     private var isMe: Bool { uid == social.uid }
     private var entries: [DiaryEntry]? { isMe ? social.diary : theirs }
     private var theme: Theme { .of(ranker.kind) }
@@ -175,12 +213,16 @@ struct DiaryView: View {
     private var thisMonth: String { String(today.prefix(7)) }
 
     var body: some View {
-        List {
-            if entries != nil && failed {
-                Label("Couldn’t refresh. Pull down to try again.", systemImage: "wifi.slash").font(.footnote).foregroundStyle(theme.muted)
-                    .listRowBackground(theme.background)
+        ScrollViewReader { screen in
+            List {
+                if entries != nil && failed {
+                    Label("Couldn’t refresh. Pull down to try again.", systemImage: "wifi.slash").font(.footnote).foregroundStyle(theme.muted)
+                        .listRowBackground(theme.background)
+                }
+                if let entries { content(entries) }
             }
-            if let entries { content(entries) }
+            // What was watched that day is below the calendar, out of sight on most phones.
+            .onChange(of: day) { if day != nil { withAnimation { screen.scrollTo(Self.dayShown, anchor: .center) } } }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -254,7 +296,7 @@ struct DiaryView: View {
         if isMe { setting }
     }
 
-    private func name(_ month: String) -> String { dateOf(month + "-01")?.formatted(.dateTime.month(.wide).year()) ?? month }
+    private func name(_ month: String) -> String { dateOf(month + "-01")?.formatted(stored.month(.wide).year()) ?? month }
 
     private func nothing(in when: String) -> some View {
         Text("Nothing logged in \(when).").font(.subheadline).foregroundStyle(theme.muted)
@@ -263,7 +305,7 @@ struct DiaryView: View {
 
     private func section(_ name: String, _ entries: [DiaryEntry], showsAll: Bool = false) -> some View {
         Section {
-            ForEach(entries) { entry in row(entry) }
+            ForEach(entries) { entry in row(entry).id(showsAll && entry.id == entries.first?.id ? Self.dayShown : entry.id) }
         } header: {
             HStack {
                 Text(name).font(.subheadline.bold()).foregroundStyle(theme.text)
@@ -278,9 +320,10 @@ struct DiaryView: View {
 
     /// Back and forward, by a month or a year.
     private func steps(_ entries: [DiaryEntry], months: [String], month: String, year: String) -> some View {
-        let years = diaryYears(entries, today: today), at = years.firstIndex(of: year) ?? 0
-        let earlier = byYear ? (at + 1 < years.count ? years[at + 1] + "-12" : nil) : month > (months.last ?? thisMonth) ? monthAfter(month, -1) : nil
-        let later = byYear ? (at > 0 ? min(years[at - 1] + "-12", thisMonth) : nil) : month < thisMonth ? monthAfter(month, 1) : nil
+        // One with nothing in it isn't listed.
+        let years = diaryYears(entries, today: today), before = years.first { $0 < year }, after = years.last { $0 > year }
+        let earlier = byYear ? before.map { $0 + "-12" } : month > (months.last ?? thisMonth) ? monthAfter(month, -1) : nil
+        let later = byYear ? after.map { min($0 + "-12", thisMonth) } : month < thisMonth ? monthAfter(month, 1) : nil
         let what = byYear ? "year" : "month"
         func step(_ label: String, _ image: String, _ to: String?) -> some View {
             Button { show(to ?? month) } label: {
@@ -291,7 +334,7 @@ struct DiaryView: View {
         }
         return HStack {
             step("Earlier \(what)", "chevron.left", earlier)
-            Text(byYear ? year : name(month)).font(.headline).frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
+            Text(byYear ? year : name(month)).font(.headline).multilineTextAlignment(.center).frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
             step("Later \(what)", "chevron.right", later)
         }
     }
@@ -302,7 +345,7 @@ struct DiaryView: View {
 
     private func yearView(_ entries: [DiaryEntry], year: String) -> some View {
         VStack(spacing: 10) {
-            Text(YearTotals(entries, year: year).line).font(.subheadline)
+            Text(YearTotals(entries, year: year).line).font(.subheadline).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                 ForEach(0..<12, id: \.self) { n in
                     let month = monthAfter(year + "-01", n), count = entries.count { $0.day.hasPrefix(month) }
@@ -311,7 +354,7 @@ struct DiaryView: View {
                         withAnimation { byYear = false }
                     } label: {
                         VStack(spacing: 2) {
-                            Text(dateOf(month + "-01")?.formatted(.dateTime.month(.abbreviated)) ?? month).font(.caption)
+                            Text(dateOf(month + "-01")?.formatted(stored.month(.abbreviated)) ?? month).font(.caption)
                             Text(count == 0 ? "–" : "\(count)").font(.subheadline.bold())
                         }
                         .frame(maxWidth: .infinity, minHeight: 50)
@@ -335,7 +378,7 @@ struct DiaryView: View {
                 }
             }
             .tint(theme.accent)
-            .listRowBackground(theme.surface)
+            .listRowBackground(theme.background)
         }
     }
 
@@ -344,8 +387,8 @@ struct DiaryView: View {
         return Button { opened = TitleRef(title: entry.title, kind: kind, isWhole: false) } label: {
             HStack(spacing: 12) {
                 VStack(spacing: 0) {
-                    Text(dateOf(entry.day)?.formatted(.dateTime.day()) ?? "").font(.system(.title3, design: .serif, weight: .bold)).fixedSize()
-                    Text(dateOf(entry.day)?.formatted(.dateTime.weekday(.abbreviated)) ?? "").font(.caption2).foregroundStyle(theme.muted).fixedSize()
+                    Text(dateOf(entry.day)?.formatted(stored.day()) ?? "").font(.system(.title3, design: .serif, weight: .bold)).fixedSize()
+                    Text(dateOf(entry.day)?.formatted(stored.weekday(.abbreviated)) ?? "").font(.caption2).foregroundStyle(theme.muted).fixedSize()
                 }
                 .frame(minWidth: 36)
                 Poster(title: entry.title, size: "w154").frame(width: 36)
@@ -364,7 +407,7 @@ struct DiaryView: View {
         .swipeActions {
             if isMe {
                 Button("Remove", systemImage: "trash", role: .destructive) {
-                    Task { if let problem = await social.deleteWatch(entry) { withAnimation { ranker.notice = problem } } }
+                    Task { if let problem = await ranker.takeOut(entry) { withAnimation { ranker.notice = problem } } }
                 }
                 Button("Change", systemImage: "pencil") { editing = entry }.tint(theme.accent)
             }
@@ -529,6 +572,7 @@ private struct RankedLatelyView: View {
         Task {
             let said = await social.logWatch(title, isTV: false, day: day, rewatch: false)
             withAnimation { problem = said }
+            if said == nil { announce("Added to your diary") }
         }
     }
 

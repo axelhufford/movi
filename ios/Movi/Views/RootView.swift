@@ -29,6 +29,8 @@ struct RootView: View {
     /// Waits for a matchup, a card or something being written that's already open.
     @State private var arrived: Opened?
     @Environment(\.accessibilityVoiceOverEnabled) private var isReadAloud
+    /// The notice last read out.
+    @State private var announced = 0
 
     init(store: LibraryStore, link: Binding<WidgetLink?>, webLink: Binding<WebLink?> = .constant(nil)) {
         _ranker = State(initialValue: Ranker(store: store))
@@ -89,7 +91,7 @@ struct RootView: View {
         .task(id: ranker.ratingMoments) {
             guard ranker.ratingMoments > 0 else { return }
             try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled, ranker.matchup == nil else { return }
+            guard !Task.isCancelled, ranker.matchup == nil, ranker.explaining == nil else { return }
             requestReview()
         }
         .onAppear { ranker.social = social }
@@ -116,9 +118,14 @@ struct RootView: View {
             await social.keepReviewRanks(movies: store.ranked(.movies), tv: store.ranked(.tv))
         }
         .sensoryFeedback(.success, trigger: ranker.said)
-        .task(id: ranker.said) {
+        .task(id: [ranker.said, ranker.explaining == nil ? 0 : 1]) {
             guard let notice = ranker.notice else { return }
-            announce(notice)
+            if announced != ranker.said {
+                announced = ranker.said
+                announce(notice)
+            }
+            // It waits behind the question.
+            if ranker.explaining != nil { return }
             // With VoiceOver, one with buttons stays until it's used or closed: there's no
             // finding them in a few seconds.
             if ranker.offersMore && isReadAloud { return }
@@ -194,12 +201,8 @@ private struct RankerScreens: ViewModifier {
             .sheet(item: Binding { isOnTop ? ranker.reviewing : nil } set: { ranker.reviewing = $0 }) {
                 ReviewEditor(title: $0.title, kind: $0.kind, mine: nil, lookUp: true)
             }
-            .sheet(item: Binding { isOnTop ? ranker.logging : nil } set: { ranker.logging = $0 }) { note in
-                let diary = ranker.social?.diary ?? []
-                LogWatch(title: note.title, kind: note.kind,
-                         editing: note.entry.map { .existing($0) } ?? .new(rewatch: seenBefore(diary, title: note.title.id, isTV: note.kind == .tv)),
-                         earlier: note.entry == nil ? watchesOf(diary, title: note.title.id, isTV: note.kind == .tv) : [])
-                    .presentationDetents([.medium, .large])
+            .sheet(item: Binding { isOnTop ? ranker.logging : nil } set: { ranker.logging = $0 }) {
+                NotedWatch(note: $0).presentationDetents([.medium, .large])
             }
             .alert("New movies go in your diary", isPresented: Binding { isOnTop && ranker.explaining != nil } set: { if !$0 { ranker.explaining = nil } },
                    presenting: ranker.explaining) { note in
@@ -295,6 +298,7 @@ private struct MainToolbar<Switcher: View>: ViewModifier {
                         Logo(kind: ranker.kind, size: 25)
                         Logo(kind: ranker.kind, size: 21)
                         Logo(kind: ranker.kind, size: 18)
+                        Logo(kind: ranker.kind, size: 15)
                     }
                 }
             }
