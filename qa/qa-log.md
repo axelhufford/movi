@@ -309,6 +309,8 @@ What was found in a full check of the website and the iPhone app, and what becam
 - **Speed**: page loads, reads and the app’s main steps were measured on a Mac, partly with a slowed connection.
 - **Tests on the final code**: website 271 of 271, the app’s shared logic 124 of 124, database rules 87 of 87, the app’s own tests 121 of 121.
 
+- **January 1, 2027, on a Windows PC**: Back, Quick or careful, “Does this look right?” and Compare with me, on the practice server in Chromium, WebKit and Firefox at phone size, and in Chromium in dark mode, at desktop size and by keyboard. Website tests 291 of 291. Not tried on a real phone.
+
 ## What was not
 
 - iOS 18, the oldest version the app supports: its simulators are no longer offered for this Xcode.

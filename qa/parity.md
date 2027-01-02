@@ -8,7 +8,7 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 - **different on purpose**: the note says why. The reason comes from a comment or the history where there is one, otherwise from how the two screens are laid out.
 - **only on the website**, **only in the app**: the other side doesn’t have it. The section at the end lists these again.
 - **needs fixing**: still different in that code, with no reason to be.
-- 217 rows: 142 the same, 53 different on purpose, 8 only on the website, 12 only in the app, 2 need fixing.
+- 220 rows: 141 the same, 53 different on purpose, 12 only on the website, 12 only in the app, 2 need fixing.
 - “Heat” and “Ann” stand for any title and any person.
 
 ## Names and tabs
@@ -62,7 +62,8 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Add to watchlist | Hidden if ranked or on the watchlist | The same | same |  |
 | Cancel | A button at the bottom, or Escape; no message | A button at the top; no message | same |  |
 | Looking at a title during a matchup | No | An info button on each card | only in the app |  |
-| Taking back one answer | No | No | same | Nothing promises it. |
+| Taking back one answer | Back, and “Change answer” in the message after the last one | No | only on the website | To do in the app. |
+| Quick or careful | From 16 titles, on the first matchup. Quick stops after four and marks the title “Rough spot” in that browser | Always careful | only on the website | To do in the app. |
 | The list changes on another device meanwhile | The title goes below the nearest one it lost to | The same | same | Shared cases, replayed only by the website’s tests so far. |
 | After ranking | “Heat ranked #3 (8.6).” | The same | same |  |
 | After re-ranking | “Heat re-ranked #3 (8.6).” | The same | same |  |
@@ -88,9 +89,11 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Re-rank | In search, the details and the title’s page | Swipe, search and the title’s page | different on purpose | Swiping belongs to the phone. |
 | Remove | “Remove Heat? It leaves your ranking. You can rank it again later.” | The same | same | The website’s full title page has no Remove; its list and details do. |
 | Clear all | Yes, with a question | No | only on the website | The app’s message about a deleted account says the rankings are “yours to keep or clear”; there it is one title at a time. |
+| Does this look right? | From 10 titles: up to two questions a day about neighbors or a rough spot | No | only on the website | To do in the app. |
 | Long lists | The first 50, then “Show all” | All of it | different on purpose | The website draws less at once. |
 | Searching your own ranking | No | From 12 titles | only in the app |  |
 | Share and Share card above the list | Yes | No; share from a title’s row or page | only on the website |  |
+| Compare with me | A link, `/compare/<username>`, to rank five of someone’s titles without an account | No; the link opens the website | only on the website | Public accounts with five titles or more. To do in the app. |
 | Private / Public button above the list | Yes | No; the switch is in Account | only on the website | The same setting as the switch in Account, which both have. |
 
 ## Watchlist
@@ -322,6 +325,7 @@ Checked against the home page, `iphone.html`, `support.html`, `how-it-works.html
 | Creating an account with an email address | No. The app’s page says “Sign in with Apple, Google or email”, which is true for an account that exists. |
 | Light and dark switch | No. |
 | Post on X | No. |
+| Back and Change answer, Quick or careful, Does this look right?, Compare with me | No. The help pages say they are on the website. |
 
 **Only in the app**
 

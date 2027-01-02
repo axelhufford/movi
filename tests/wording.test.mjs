@@ -164,6 +164,7 @@ const SOURCES = [
   { name: "the iPhone app", words: () => ["ios/Movi/", "ios/Shared/", "ios/MoviCore/Sources/"].flatMap(swiftFiles).concat(whyItAsks()) },
   { name: "the iPhone app's widget", words: () => swiftFiles("ios/MoviWidget/") },
   { name: "a profile's page", words: () => wordsInHtml(renderProfilePage(HOME, "axel")) },
+  { name: "a compare page", words: () => wordsInHtml(renderProfilePage(HOME, "axel", true)) },
 ];
 
 for (const { name, words } of SOURCES) {

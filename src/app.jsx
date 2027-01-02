@@ -1,9 +1,11 @@
     // Pure logic shared with the iPhone app's tests (see shared/fixtures).
     import { getScore, scoreClass } from "./core/score.mjs";
-    import { globalIndexOf, createSession, positionIn, recordChoice } from "./core/ranking.mjs";
+    import { QUICK_MATCHUPS, canBeQuick, globalIndexOf, createSession, positionIn, recordChoice } from "./core/ranking.mjs";
     import { computeCompatibility } from "./core/compatibility.mjs";
     import { computeStats } from "./core/stats.mjs";
     import { findFilm, mergeImported, orderMatches, parseLetterboxdRatings, ratingsFileName, putBack, undoImport } from "./core/letterboxd.mjs";
+    import { afterCheck, checksLeft, dayOf, markRough, nextCheck, readChecks, readRough, stillFits } from "./core/checks.mjs";
+    import { COMPARE_TITLES, agreement, compareChoices, compareLink } from "./core/compare.mjs";
     import { mergeLists } from "./core/merge.mjs";
     import { joinTabs, markOf } from "./core/tabs.mjs";
     import { backupNames, isBeforeRemoval } from "./core/backups.mjs";
@@ -225,6 +227,13 @@
     function readUserRoute() {
       var path = window.location.pathname.match(/^\/u\/@?([A-Za-z0-9_]{3,20})\/?$/);
       var name = path ? path[1] : new URLSearchParams(window.location.search).get("user");
+      return name && /^[A-Za-z0-9_]{3,20}$/.test(name) ? name.toLowerCase() : null;
+    }
+
+    // Comparing with someone is at /compare/<username> (or /?compare=, as 404.html forwards it).
+    function readCompareRoute() {
+      const path = window.location.pathname.match(/^\/compare\/@?([A-Za-z0-9_]{3,20})\/?$/);
+      const name = path ? path[1] : new URLSearchParams(window.location.search).get("compare");
       return name && /^[A-Za-z0-9_]{3,20}$/.test(name) ? name.toLowerCase() : null;
     }
 
@@ -1260,12 +1269,16 @@
     }
 
     // onWatchlist is null for a title that is ranked or on the watchlist already.
-    function ComparisonView({ session, onChoice, onCancel, onWatchlist }) {
+    function ComparisonView({ session, ...rest }) {
       if (!session || session.done) return null;
-      return <Matchup session={session} onChoice={onChoice} onCancel={onCancel} onWatchlist={onWatchlist} />;
+      return <Matchup session={session} {...rest} />;
     }
 
-    function Matchup({ session, onChoice, onCancel, onWatchlist }) {
+    // onQuick changes between quick and careful placing, before the first answer.
+    // `among` ({ at, of }) is for titles being ranked among themselves only: it counts the
+    // titles, and their scores mean nothing yet.
+    // onBack is null when there is no answer to take back.
+    function Matchup({ session, onChoice, onBack, onCancel, onWatchlist, onQuick, among }) {
       const { newMovie, compareMovie, step, maxSteps } = session;
       // The choice on show, before it counts.
       const [picked, setPicked] = useState(null);
@@ -1281,13 +1294,23 @@
 
       function choose(preferNew) {
         if (settling.current || !isMeant()) return;
-        setPicked({ step, preferNew });
+        setPicked({ step, title: newMovie.id, preferNew });
         // The next poster, while this choice is on show.
         const next = recordChoice(session, preferNew);
         if (!next.done && next.compareMovie.poster) new Image().src = TMDB_IMG_LG + next.compareMovie.poster;
         settling.current = setTimeout(() => { settling.current = null; choice.current(preferNew); }, 200);
       }
-      const stateOf = isNew => !picked || picked.step !== step ? null : picked.preferNew === isNew ? "winning" : "losing";
+      // An answer still on show hasn't counted yet, so Back takes just that one.
+      function goBack() {
+        const waiting = !!settling.current;
+        settle();
+        setPicked(null);
+        if (waiting) return;
+        // The button goes with the first answer, and the focus would go with it.
+        if (step <= 1) box.current.focus({ preventScroll: true });
+        onBack();
+      }
+      const stateOf = isNew => !picked || picked.step !== step || picked.title !== newMovie.id ? null : picked.preferNew === isNew ? "winning" : "losing";
 
       let compareScore;
       if (session.phase === 1) {
@@ -1302,20 +1325,23 @@
         <div className="comparison-overlay">
           <div className="comparison-box" ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Which do you prefer?">
             <div className="comparison-title">Which do you <em>prefer?</em></div>
-            <div className="comparison-strip" aria-hidden="true">
+            {!among && <div className="comparison-strip" aria-hidden="true">
               {Array.from({ length: total }, (_, i) => (
                 <span key={i} className={"comparison-strip-cell" + (i < step ? " filled" : "") + (i === current - 1 ? " current" : "")} />
               ))}
-            </div>
+            </div>}
             <div className="comparison-strip-text" role="status">
-              <span aria-hidden="true">{current} of {total}</span>
-              <span className="visually-hidden">Matchup {current} of {total}: {newMovie.title} or {compareMovie.title}</span>
+              <span aria-hidden="true">{among ? `Title ${among.at} of ${among.of}` : `${current} of ${total}`}</span>
+              <span className="visually-hidden">{among ? `Title ${among.at} of ${among.of}` : `Matchup ${current} of ${total}`}: {newMovie.title} or {compareMovie.title}</span>
             </div>
             <div className="comparison-cards">
               <ComparisonCard movie={newMovie} onClick={() => choose(true)} state={stateOf(true)} />
-              <ComparisonCard movie={compareMovie} onClick={() => choose(false)} score={compareScore} state={stateOf(false)} />
+              <ComparisonCard movie={compareMovie} onClick={() => choose(false)} score={among ? undefined : compareScore} state={stateOf(false)} />
             </div>
             <div className="comparison-others">
+              {onBack && (
+                <button className="comparison-cancel" onClick={goBack} aria-label="Back to the matchup before"><span aria-hidden="true">&#x2190; </span>Back</button>
+              )}
               {onWatchlist && (
                 <button className="comparison-cancel" onClick={() => { if (!isMeant()) return; settle(); onWatchlist(); }} style={{borderColor:"var(--gold)",color:"var(--gold)"}}>
                   <span aria-hidden="true">&#x2606; </span>Add to watchlist
@@ -1326,8 +1352,79 @@
               </button>
               <button className="comparison-cancel" onClick={() => { settle(); onCancel(); }}>Cancel</button>
             </div>
+            {onQuick && step === 0 && canBeQuick(session.list) && (
+              <div className="comparison-pace" role="group" aria-label="How many matchups">
+                {[[true, "Quick", `${QUICK_MATCHUPS} matchups, rough spot`], [false, "Careful", `Up to ${createSession(newMovie, session.list).maxSteps}, exact spot`]].map(([quick, name, what]) => (
+                  <button key={name} type="button" aria-pressed={!!session.quick === quick} onClick={() => { settle(); setPicked(null); onQuick(quick); }}>
+                    <b>{name}</b> <small>{what}</small>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
+      );
+    }
+
+    // ─── Does this look right? ──────────────────────────────────
+    // A question or two a day about places in the ranking. `onSwap` moves a title to just
+    // above another; `onPlace` ranks one with a rough spot again.
+    function PlaceCheck({ list, isTV, rough, onSwap, onPlace }) {
+      const name = isTV ? "tvShows" : "movies";
+      const [all, setAll] = useState(() => readChecks(browserStore.get("movi-checks")));
+      const checks = all[name], today = dayOf(new Date());
+      const [check, setCheck] = useState(null);
+      const [answer, setAnswer] = useState(null); // { text, undo }
+      const box = useRef(null);
+      const left = checksLeft(checks, today);
+      const current = check && stillFits(check, list, rough) ? check : null;
+      useEffect(() => {
+        if (!answer && !current) setCheck(left ? nextCheck(list, checks.asked, rough) : null);
+      }, [list, rough, answer, current, left]);
+      function note(question) {
+        const next = { ...all, [name]: afterCheck(checks, today, question) };
+        setAll(next);
+        setCheck(null);
+        browserStore.set("movi-checks", JSON.stringify(next));
+      }
+      const say = said => { setAnswer(said); if (box.current) box.current.focus({ preventScroll: true }); };
+      if (!answer && !current) return null;
+      const place = current && !current.rough ? list.findIndex(m => m.id === current.above.id) + 1 : 0;
+      function prefer(wantsBelow) {
+        const { question, above, below } = current;
+        note(question);
+        if (wantsBelow) onSwap(below.id, above.id);
+        say(wantsBelow ? { text: `${below.title} is now #${place}, just above ${above.title}.`, undo: () => onSwap(above.id, below.id) }
+          : { text: `${above.title} stays at #${place}, just above ${below.title}.` });
+      }
+      const choice = (title, wantsBelow) => (
+        <button type="button" className="check-choice" aria-label={`I prefer ${title.title}`} onClick={() => prefer(wantsBelow)}>
+          <Poster small poster={title.poster} title={title.title} className={title.poster ? "ranked-poster" : "ranked-poster-ph poster-placeholder"} />
+          <span><b>{title.title}</b><small>{[title.year, `#${wantsBelow ? place + 1 : place}`].filter(Boolean).join(" \u00b7 ")}</small></span>
+        </button>
+      );
+      return (
+        <section className="place-check" ref={box} tabIndex={-1} aria-label="Does this look right?">
+          <h3>Does this look right?</h3>
+          {answer ? <>
+            <p role="status">{answer.text}</p>
+            <div className="check-btns">
+              {answer.undo && <button className="share-btn" onClick={() => { answer.undo(); setAnswer({ text: "Put back as it was." }); }}>Undo</button>}
+              {left > 0 && <button className="share-btn" onClick={() => setAnswer(null)}>One more</button>}
+              <button className="share-btn" onClick={() => { setAnswer(null); note(null); }}>Done</button>
+            </div>
+          </> : current.rough ? <>
+            <p>{current.rough.title} was placed quickly, at about #{list.findIndex(m => m.id === current.rough.id) + 1}. A few more matchups find its exact spot.</p>
+            <div className="check-btns">
+              <button className="share-btn" onClick={() => { note(current.question); onPlace(current.rough); }}>Find its spot</button>
+              <button className="share-btn" onClick={() => note(null)}>Not now</button>
+            </div>
+          </> : <>
+            <p>These two are next to each other on your list. Which do you prefer?</p>
+            <div className="check-pair">{choice(current.above, false)}{choice(current.below, true)}</div>
+            <div className="check-btns"><button className="share-btn" onClick={() => note(null)}>Not now</button></div>
+          </>}
+        </section>
       );
     }
 
@@ -1398,7 +1495,7 @@
     }
 
     // ─── Ranked List (with optional read-only mode) ─────────────
-    function RankedList({ list, onRemove, onClear, onShare, onShareCard, onMove, readOnly, user, onAddMovie, onBookmark, rankedIds, watchlistIds, itemLabel, onMovieClick, isPrivate, onTogglePrivate, canTogglePrivate = true, onImport, importToUndo, onUndoImport, onDiary, loading, unreached }) {
+    function RankedList({ list, onRemove, onClear, onShare, onShareCard, onMove, readOnly, user, onAddMovie, onBookmark, rankedIds, watchlistIds, itemLabel, onMovieClick, isPrivate, rough, onCompareLink, onTogglePrivate, canTogglePrivate = true, onImport, importToUndo, onUndoImport, onDiary, loading, unreached }) {
       const [confirmClear, setConfirmClear] = useState(false);
       const [confirmUndo, setConfirmUndo] = useState(false);
       const [chosenGenre, setGenreFilter] = useState(null);
@@ -1661,6 +1758,11 @@
                     <span aria-hidden="true">&#x1F517;</span> Share
                   </button>
                 )}
+                {onCompareLink && total >= COMPARE_TITLES && (
+                  <button className="share-btn" onClick={onCompareLink} title="A link for friends to compare their taste with yours">
+                    <span aria-hidden="true">&#x1F91D;</span> Compare
+                  </button>
+                )}
                 {onShareCard && (
                   <button className="share-btn" onClick={() => onShareCard(list[0])}>
                     <span aria-hidden="true">&#x1F4E3;</span> Share card
@@ -1688,10 +1790,11 @@
               if (overIndex === displayIdx && overIndex !== dragIndex && overIndex !== dragIndex + 1) itemClass += " drop-before";
               if (overIndex === displayList.length && displayIdx === overIndex - 1 && dragIndex !== displayIdx) itemClass += " drop-after";
               const Row = onMovieClick ? "button" : "div";
+              const isRough = !!rough && rough.includes(String(movie.id));
               return (
                 <div key={movie.id} className={itemClass} style={{"--score-scale": Math.max(0.04, Math.min(1, score / 10))}}>
                   <Row className="ranked-item-tap" onPointerDown={onMovieClick && (() => readyPoster(movie))} onClick={onMovieClick && (() => onMovieClick(movie))}
-                    aria-label={onMovieClick && `Number ${i + 1}, ${movie.title}, score ${score.toFixed(1)}`}>
+                    aria-label={onMovieClick && `Number ${i + 1}, ${movie.title}, score ${score.toFixed(1)}${isRough ? ", rough spot" : ""}`}>
                     <span className="rank-number">{i + 1}</span>
                     <Poster small poster={movie.poster} title={movie.title}
                       className={movie.poster ? "ranked-poster" : "ranked-poster-ph poster-placeholder"} />
@@ -1700,6 +1803,7 @@
                       <span className="ranked-item-year">
                         {[movie.year, movie.genre].filter(Boolean).join(" \u00b7 ")}
                         <NytTag id={movie.id} isTV={isTV} />
+                        {isRough && <span className="rough-tag" title="Placed quickly. Re-rank it for an exact spot.">Rough spot</span>}
                       </span>
                     </span>
                     <span className={`score-badge ${scoreClass(score)}`}>{score.toFixed(1)}</span>
@@ -1960,7 +2064,7 @@
     // ─── Profile View (someone's rankings) ──────────────────────
     // `mine` is set for my own: { card, name, photoURL, movies, tvShows, loading, unreached }, the lists
     // as they are on this page, so nothing needs loading.
-    function ProfileView({ uid, onBack, onAddMovie, onBookmark, rankedIds, tvRankedIds, watchlistIds, tvWatchlistIds, defaultTab, isAdmin, onTabChange, onMovieClick, ctx, myMovies, myTv, mine, onToast, onReady }) {
+    function ProfileView({ uid, onBack, onAddMovie, onBookmark, rankedIds, tvRankedIds, watchlistIds, tvWatchlistIds, defaultTab, isAdmin, onCompare, onTabChange, onMovieClick, ctx, myMovies, myTv, mine, onToast, onReady }) {
       const [theirs, setProfile] = useState(null);
       const [theirCard, setCard] = useState(null);
       const profile = mine ? { displayName: mine.name, photoURL: mine.photoURL, movies: mine.movies, tvShows: mine.tvShows } : theirs;
@@ -2127,6 +2231,9 @@
               score={ctx.uid && ctx.uid !== uid ? computeCompatibility(myMovies, myTv, movieList, tvList) : null} />}
             {isAdmin && <div style={{color:"var(--gold)",fontSize:"0.75rem",fontWeight:600,marginBottom:4}}>Admin mode{profile.isPrivate ? " \uD83D\uDD12 Private" : ""}</div>}
             {counts.length > 0 && <div className="profile-count">{counts.join(" · ")} ranked</div>}
+            {!mine && !isAdmin && card && card.username && [movieList, tvList].some(l => compareChoices(l).length >= COMPARE_TITLES) && (
+              <div className="profile-actions"><button className="follow-btn" onClick={() => onCompare(card.username, profileTab === "tv")}>Compare your taste</button></div>
+            )}
             <div className="profile-subtabs" role="tablist">
               {[["movies", "Movies" + howMany(movieList)], ["tv", "TV Shows" + howMany(tvList)], ["diary", "Diary"]].map(([id, label]) => (
                 <button key={id} role="tab" aria-selected={profileTab === id} className={`profile-subtab ${profileTab === id ? "active" : ""}`}
@@ -2162,6 +2269,148 @@
           )}
         </div>
       );
+    }
+
+    // ─── Compare with someone ───────────────────────────────────
+    const POPULAR = { movies: MOVIE_DB.map(m => m.id), tv: TV_DB.map(m => m.id) };
+    const CHOICES_SHOWN = 24;
+
+    // A visitor, signed in or not, ranks five of someone's titles and sees how alike the two
+    // orders are. The answers stay on this page unless the visitor keeps them.
+    function CompareView({ name, startTV, ctx, onBack, onProfile, onKeep, canKeep, onToast }) {
+      const [found, setFound] = useState(null); // { card, profile }, or { missing } or { failed }
+      const [attempt, setAttempt] = useState(0);
+      const [isTV, setIsTV] = useState(startTV);
+      const [chosen, setChosen] = useState([]);
+      const [showAll, setShowAll] = useState(false);
+      const [turn, setTurn] = useState(null); // { ranked, left, session, previous }
+      const [result, setResult] = useState(null); // my order
+      const heading = useRef(null);
+      useEffect(() => {
+        let on = true;
+        setFound(null);
+        (async () => {
+          const uid = await ctx.social.uidFor(name);
+          if (!uid) return { missing: true };
+          const [profiles, cards] = await Promise.all([ctx.social.visibleProfiles([uid]), ctx.social.getCards([uid], { fresh: true })]);
+          return { uid, card: cards.get(uid) || null, profile: profiles[0] || null };
+        })().then(got => { if (on) setFound(got); }, e => { console.error("Comparing couldn't load:", e); if (on) setFound({ failed: true }); });
+        return () => { on = false; };
+      }, [name, ctx.uid, attempt]);
+      useEffect(() => {
+        const before = document.title;
+        document.title = `Compare with @${name} · Movirank`;
+        return () => { document.title = before; };
+      }, [name]);
+      const choices = useMemo(() => {
+        const p = found && found.profile;
+        return { movies: compareChoices(p ? p.movies : [], POPULAR.movies), tv: compareChoices(p ? p.tvShows : [], POPULAR.tv) };
+      }, [found]);
+      const enough = { movies: choices.movies.length >= COMPARE_TITLES, tv: choices.tv.length >= COMPARE_TITLES };
+      const tv = enough.tv && (isTV || !enough.movies);
+      const kind = tv ? "tv" : "movies", noun = tv ? "shows" : "movies";
+
+      const back = <button className="profile-back" onClick={onBack}>&#x2190; Back</button>;
+      const note = (text, more) => <div className="compare-page compare-note" role="status"><p>{text}</p>{more}{" "}{back}</div>;
+      if (!found) return <div className="compare-page compare-note" role="status"><div className="spinner"></div><p>Loading…</p></div>;
+      if (found.failed) return note("Couldn’t load this ranking. Check your connection and try again.", <button className="profile-back" onClick={() => setAttempt(n => n + 1)}>Try again</button>);
+      if (found.missing || !found.card) return note(`There’s no @${name} on Movirank.`);
+      const who = firstName(found.card.displayName) || "@" + name;
+      if (ctx.connections.blocked.has(found.uid)) return note("You blocked this person.");
+      if (found.uid === ctx.uid) return note("This is your own link. Send it to a friend to see how well you match.",
+        <button className="profile-back" onClick={() => copyLink(compareLink(name, startTV), onToast, "Link copied.")}>Copy link</button>);
+      if (!found.profile) return note("This account is private. Only followers they approve can compare.");
+      if (!enough.movies && !enough.tv) return note(`${who} hasn’t ranked enough to compare yet.`);
+
+      // Ranks the next chosen title among those before it, until none is left.
+      function goOn(state) {
+        let { ranked, left } = state;
+        while (left.length) {
+          const session = createSession(left[0], ranked);
+          if (!session.done) return setTurn({ ranked, left, session, previous: state.previous || null });
+          ranked = [...ranked.slice(0, session.insertIndex), left[0], ...ranked.slice(session.insertIndex)];
+          left = left.slice(1);
+        }
+        setTurn(null);
+        setResult(ranked);
+        setTimeout(() => heading.current && heading.current.focus(), 0);
+      }
+      function answer(preferNew) {
+        const session = recordChoice(turn.session, preferNew);
+        if (!session.done) return setTurn({ ...turn, session, previous: turn });
+        const { ranked, left } = turn, at = session.insertIndex;
+        goOn({ ranked: [...ranked.slice(0, at), left[0], ...ranked.slice(at)], left: left.slice(1), previous: turn });
+      }
+      function again() { setResult(null); setChosen([]); setTurn(null); window.scrollTo(0, 0); }
+
+      if (result) {
+        const mine = new Set(result.map(m => m.id));
+        const theirs = (tv ? found.profile.tvShows : found.profile.movies).filter(m => mine.has(m.id));
+        const { same, pairs, score } = agreement(result, theirs);
+        const text = `${who} and I have a ${score}% match on five ${noun}. How well do you match?`, link = compareLink(name, tv);
+        const share = () => {
+          if (navigator.share) navigator.share({ title: "Movirank", text, url: link }).catch(() => {});
+          else copyLink(text + " " + link, onToast, "Result copied.");
+        };
+        const order = (title, list) => (
+          <div><h3>{title}</h3><ol>{list.map(m => <li key={m.id}><Poster small poster={m.poster} title={m.title} className={m.poster ? "ranked-poster" : "ranked-poster-ph poster-placeholder"} /><span>{m.title}</span></li>)}</ol></div>
+        );
+        return (
+          <div className="compare-page">
+            <h1 ref={heading} tabIndex={-1} className="compare-score"><b>{score}%</b> match with {who}</h1>
+            <p>You agree on {same} of the {pairs} pairs you can make from these five {noun}.</p>
+            <div className="compare-lists">{order("You", result)}{order(who, theirs)}</div>
+            <div className="compare-btns">
+              {canKeep(tv) && <button className="import-btn import-btn-primary" onClick={() => onKeep(result, tv)}>Start my ranking with these</button>}
+              <button className="import-btn import-btn-secondary" onClick={share}>Share result</button>
+              <button className="import-btn import-btn-secondary" onClick={() => onProfile(found.uid)}>See {who}’s ranking</button>
+              <button className="import-btn import-btn-cancel" onClick={again}>Try five others</button>
+            </div>
+            {back}
+          </div>
+        );
+      }
+
+      const all = choices[kind], shown = showAll ? all : all.slice(0, CHOICES_SHOWN), full = chosen.length === COMPARE_TITLES;
+      const toggle = m => setChosen(now => (now.some(c => c.id === m.id) ? now.filter(c => c.id !== m.id) : now.length < COMPARE_TITLES ? [...now, m] : now));
+      return (
+        <div className="compare-page">
+          <h1 tabIndex={-1} data-focus-home>Compare with {who}</h1>
+          <p>Choose five {noun} you’ve both seen and answer a few matchups. Then see how well your order matches {who}’s. They won’t see your answers.</p>
+          {enough.movies && enough.tv && (
+            <div className="profile-subtabs" role="group" aria-label="Movies or TV shows">
+              {[[false, "Movies"], [true, "TV Shows"]].map(([value, label]) => (
+                <button key={label} aria-pressed={tv === value} className={"profile-subtab" + (tv === value ? " active" : "")} onClick={() => { setIsTV(value); setChosen([]); setShowAll(false); }}>{label}</button>
+              ))}
+            </div>
+          )}
+          <div className="compare-grid">
+            {shown.map(m => {
+              const on = chosen.some(c => c.id === m.id);
+              return (
+                <button key={m.id} type="button" className={"compare-choice" + (on ? " is-on" : "")} aria-pressed={on} disabled={full && !on} onClick={() => toggle(m)}>
+                  <Poster poster={m.poster} title={m.title} />
+                  <span>{m.title}{m.year ? <small> {m.year}</small> : null}</span>
+                </button>
+              );
+            })}
+          </div>
+          {all.length > shown.length && <button className="show-more-ranked" onClick={() => setShowAll(true)}>Show all {all.length} {noun}</button>}
+          <div className="compare-go">
+            <span role="status">{chosen.length} of {COMPARE_TITLES} chosen</span>
+            <button className="import-btn import-btn-primary" disabled={!full} onClick={() => goOn({ ranked: [], left: chosen })}>Start</button>
+          </div>
+          {back}
+          {turn && <Matchup session={turn.session} onChoice={answer} onBack={turn.previous ? () => setTurn(turn.previous) : null} onCancel={() => setTurn(null)}
+            among={{ at: turn.ranked.length + 1, of: COMPARE_TITLES }} />}
+        </div>
+      );
+    }
+
+    // Copies text, and shows it if the browser won't.
+    function copyLink(text, onToast, done) {
+      if (!navigator.clipboard) return onToast(text, 8000);
+      navigator.clipboard.writeText(text).then(() => onToast(done), () => onToast(text, 8000));
     }
 
     // ─── Auth Bar ───────────────────────────────────────────────
@@ -2402,16 +2651,17 @@
 
     // ─── Toast ──────────────────────────────────────────────────
     // The outer element is always there, or screen readers wouldn't notice a message.
-    function Toast({ message, actionLabel, onAction, secondLabel, onSecond }) {
+    function Toast({ message, actionLabel, onAction, secondLabel, onSecond, thirdLabel, onThird }) {
       return (
         <div role="status">
           {message && (
             <div className="toast">
               <span className="toast-text">{message}</span>
-              {(actionLabel || secondLabel) && (
+              {(actionLabel || secondLabel || thirdLabel) && (
                 <span className="toast-actions">
                   {actionLabel && onAction && <button className="toast-action" onClick={onAction}>{actionLabel}</button>}
                   {secondLabel && onSecond && <button className="toast-action" onClick={onSecond}>{secondLabel}</button>}
+                  {thirdLabel && onThird && <button className="toast-action" onClick={onThird}>{thirdLabel}</button>}
                 </span>
               )}
             </div>
@@ -2992,6 +3242,7 @@
       const [authError, setAuthError] = useState("");
       const [tab, setTab] = useState("rank"); // "rank", "community"
       const [viewingUid, setViewingUid] = useState(null);
+      const [comparing, setComparing] = useState(null); // { name, isTV }, at /compare/<username>
       const [diaryOpen, setDiaryOpen] = useState(FIREBASE_READY && isDiaryRoute()); // my whole diary, at /?diary
       // While finding whose /u/<username> an address is: { name, failed }.
       const [finding, setFinding] = useState(null);
@@ -3023,7 +3274,10 @@
         // then is kept, moved onto the new list. `replace` is a different
         // account's lists, which share nothing with what was here.
         onLibrary: (next, seen, replace, stands, away) => {
-          if (replace) return changeLists(next, stands, away);
+          if (replace) {
+            setRough(readRough(null)); // it was about the other lists
+            return changeLists(next, stands, away);
+          }
           const apply = (set, name) => set(prev => rebaseList(seen[name], prev, next[name], sync.removedIds()[name]));
           apply(setRankedList, "movies");
           apply(setTvRankedList, "tvShows");
@@ -3037,6 +3291,12 @@
         onStatus: (state, error) => syncHandlers.current.status(state, error),
       }));
       const toastTimerRef = useRef(null);
+
+      // Places that are a guess (src/core/checks.mjs), and how to place the next title.
+      const [rough, setRough] = useState(() => readRough(browserStore.get("movi-rough")));
+      useEffect(() => { browserStore.set("movi-rough", JSON.stringify(rough)); }, [rough]);
+      const noteRough = (useTV, id, isRough) => setRough(prev => markRough(prev, useTV ? "tvShows" : "movies", id, isRough));
+      const [quick, setQuick] = useState(() => browserStore.get("movi-quick") === "true");
 
       // Titles only leave a list through here; anything else that goes missing is
       // put back by the next sync.
@@ -3218,6 +3478,8 @@
         setViewingUid(FIREBASE_READY && uid ? uid : null);
         setFinding(null);
         setDiaryOpen(FIREBASE_READY && isDiaryRoute());
+        const compare = FIREBASE_READY && !uid && !name ? readCompareRoute() : null;
+        setComparing(compare && { name: compare, isTV: new URLSearchParams(window.location.search).get("type") === "tv" });
         if (FIREBASE_READY && name) findProfile(name);
       }
       const findingRef = useRef(null);
@@ -3249,7 +3511,7 @@
       moved.current = e => {
         const state = e.state || {}, route = readTitleRoute();
         // A title's page stays as it was behind a profile, as when the profile was opened from it.
-        const isOver = state.profile || new URLSearchParams(window.location.search).get("u") || readUserRoute() || isDiaryRoute();
+        const isOver = state.profile || new URLSearchParams(window.location.search).get("u") || readUserRoute() || isDiaryRoute() || readCompareRoute();
         const samePage = !titleRoute || !!isOver || (!!route && titleRoute.id === route.id && titleRoute.isTV === route.isTV);
         if ((details && !mayLeaveReview(".movie-detail-box")) || (!samePage && !mayLeaveReview(".title-page"))) {
           // They'd rather keep writing. The browser has already moved, so put this page back on top.
@@ -3270,7 +3532,7 @@
         return () => window.removeEventListener("popstate", heard);
       }, []);
       const ownProfile = !!user && viewingUid === user.uid;
-      const viewing = !!finding || !!viewingUid || diaryOpen;
+      const viewing = !!finding || !!viewingUid || diaryOpen || !!comparing;
       // My own pages close when I sign out; the diary has nothing to show without an account.
       const wasMine = useRef(false);
       useEffect(() => {
@@ -3283,7 +3545,7 @@
       React.useLayoutEffect(() => {
         if (viewing) window.scrollTo(0, 0);
         else if (scrollTo.current !== null) { window.scrollTo(0, scrollTo.current); scrollTo.current = null; }
-      }, [viewing, viewingUid, diaryOpen]);
+      }, [viewing, viewingUid, diaryOpen, comparing]);
       // The lists behind a profile stay as they were, once they've been shown.
       const listsShown = useRef(false), listsBox = useRef(null);
       if (!viewing) listsShown.current = true;
@@ -4080,6 +4342,23 @@
         navigator.clipboard.writeText(url).then(() => showToast("Link copied"), failed);
       }
 
+      // For friends, with an account or not. Private accounts have none: visitors couldn't use it.
+      function copyCompareLink() {
+        copyLink(compareLink(account.card.username, isTV), showToast, `Link copied. Friends rank five of your ${isTV ? "shows" : "movies"} and see how well you match.`);
+      }
+
+      // What someone ranked while comparing becomes the start of their own list, and never
+      // touches one that is there or still on its way.
+      const canKeep = useTV => !isLoading && !isUnreached && !(useTV ? tvRankedList : rankedList).length;
+      function keepCompared(list, useTV) {
+        if (!canKeep(useTV)) return;
+        (useTV ? setTvRankedList : setRankedList)(list);
+        list.forEach(m => removeFromWatchlistById(m.id, useTV));
+        setMode(useTV ? "tv" : "movies");
+        handleGoHome();
+        showToast(`Your ranking has its first ${list.length} ${useTV ? "shows" : "movies"}.`);
+      }
+
       function handleAddToWatchlistFromComparison() {
         // Add the movie being compared to watchlist instead of ranking
         const s = activeSession;
@@ -4143,7 +4422,7 @@
           setMode(forceType);
         }
 
-        const s = createSession(movie, targetList);
+        const s = createSession(movie, targetList, { quick });
         // Store type in session so handleChoice uses the correct list
         s._isTV = useTV;
         if (s.done) finishRanking(s); else targetSetSession(s);
@@ -4160,7 +4439,16 @@
         next.splice(index, 0, had || title);
         (useTV ? setTvRankedList : setRankedList)(next);
         removeFromWatchlistById(title.id, useTV);
-        showToast(`${title.title} ${had ? "re-ranked" : "ranked"} #${index + 1} (${getScore(index, next.length).toFixed(1)}).`, 6000, rankPayload(had || title, next, index, useTV));
+        noteRough(useTV, title.id, !!s.rough);
+        showToast(`${title.title} ${had ? "re-ranked" : "ranked"} ${s.rough ? "about " : ""}#${index + 1} (${getScore(index, next.length).toFixed(1)}).`, 6000, { ...rankPayload(had || title, next, index, useTV), lastMatchup: s.previous || null });
+      }
+
+      // The last answer places the title at once, so taking it back is offered with the
+      // message. The title stays where it is until the matchup is answered again.
+      function reopenMatchup({ lastMatchup }) {
+        (lastMatchup._isTV ? setTvSession : setSession)(lastMatchup);
+        setToast("");
+        setJustRanked(null);
       }
 
       function handleRerank(movie, useTV = isTV) {
@@ -4174,7 +4462,8 @@
           showToast(`That’s your only ranked ${useTV ? "TV show" : "movie"}.`);
           return;
         }
-        const s = createSession(movie, others);
+        // Placed quickly before: this time it's for the exact spot.
+        const s = createSession(movie, others, { quick: quick && !rough[useTV ? "tvShows" : "movies"].includes(String(movie.id)) });
         s._isTV = useTV;
         if (s.done) finishRanking(s); else (useTV ? setTvSession : setSession)(s);
       }
@@ -4184,6 +4473,19 @@
         setJustRanked(null);
         setSession(null);
         setTvSession(null);
+      }
+
+      // The same title again, from the first matchup, and what to do next time too.
+      function handleQuick(next) {
+        setQuick(next);
+        browserStore.set("movi-quick", String(next));
+        const s = createSession(activeSession.newMovie, activeSession.list, { quick: next });
+        s._isTV = activeSession._isTV;
+        (s._isTV ? setTvSession : setSession)(s);
+      }
+
+      function handleBackInMatchup() {
+        (activeSession._isTV ? setTvSession : setSession)(activeSession.previous);
       }
 
       function handleChoice(preferNew) {
@@ -4209,12 +4511,14 @@
       function removeRanked({ title, isTV: fromTV }) {
         setRemoving(null);
         recordRemoved(fromTV ? "tvShows" : "movies", [title.id]);
+        noteRough(fromTV, title.id, false);
         (fromTV ? setTvRankedList : setRankedList)(prev => prev.filter(m => m.id !== title.id));
         setDetails(null);
         setReviewFor(null);
       }
       function handleClear() {
         recordRemoved(isTV ? "tvShows" : "movies", activeList.map(m => m.id));
+        setRough(prev => ({ ...prev, [isTV ? "tvShows" : "movies"]: [] }));
         setActiveList([]);
       }
       function handleMove(draggedId, beforeId) {
@@ -4258,12 +4562,21 @@
         if (uid === viewingUid) return;
         openOver({ profile: uid, pushed: true }, "/?u=" + encodeURIComponent(uid));
         setDiaryOpen(false);
+        setComparing(null);
         setViewingUid(uid);
+      }
+
+      function openCompare(name, useTV) {
+        openOver({ pushed: true }, "/compare/" + name + (useTV ? "?type=tv" : ""));
+        setViewingUid(null);
+        setDiaryOpen(false);
+        setComparing({ name, isTV: useTV });
       }
 
       function openDiary() {
         openOver({ pushed: true }, "/?diary");
         setViewingUid(null);
+        setComparing(null);
         setDiaryOpen(true);
       }
 
@@ -4296,12 +4609,13 @@
         scrollTo.current = 0;
         setViewingUid(null);
         setDiaryOpen(false);
+        setComparing(null);
         setFinding(null);
         const url = new URL(window.location);
         // The page it was opened from is still there behind it.
         if (titleRoute) url.pathname = titlePath(titleRoute.id, titleRoute.isTV);
-        else if (url.pathname.startsWith("/u/")) url.pathname = "/";
-        ["u", "user", "type", "diary"].forEach(k => url.searchParams.delete(k));
+        else if (/^\/(u|compare)\//.test(url.pathname)) url.pathname = "/";
+        ["u", "user", "type", "diary", "compare"].forEach(k => url.searchParams.delete(k));
         window.history.replaceState({}, "", url);
       }
 
@@ -4380,7 +4694,8 @@
       const sessionId = activeSession && activeSession.newMovie.id;
       const isTaken = !!activeSession && (activeSession._isTV ? [tvRankedIds, tvWatchlistIds] : [rankedIds, watchlistIds]).some(ids => ids.has(sessionId));
       const detailsTV = !!details && details.isTV;
-      const matchup = <ComparisonView session={activeSession} onChoice={handleChoice} onCancel={handleCancelSession}
+      const matchup = <ComparisonView session={activeSession} onChoice={handleChoice} onCancel={handleCancelSession} onQuick={handleQuick}
+        onBack={activeSession && activeSession.previous ? handleBackInMatchup : null}
         onWatchlist={activeSession && !isTaken ? handleAddToWatchlistFromComparison : null} />;
 
       return (
@@ -4418,6 +4733,11 @@
                 <button className="profile-back" onClick={handleBackFromProfile}>&#x2190; Back</button>
               </> : <div className="spinner"></div>}
             </div>
+          ) : comparing ? (
+            <Guard key={"compare" + comparing.name} onBack={handleBackFromProfile}>
+              <CompareView name={comparing.name} startTV={comparing.isTV} ctx={ctx} onBack={handleBackFromProfile} onProfile={handleViewProfile}
+                canKeep={canKeep} onKeep={keepCompared} onToast={showToast} />
+            </Guard>
           ) : diaryOpen ? (
             <MyDiary ctx={ctx} onBack={handleBackFromProfile} onMovieClick={handleActivityMovieClick} onReady={() => profileReady(null)} />
           ) : (
@@ -4428,7 +4748,7 @@
               defaultTab={isTV ? "tv" : "movies"}
               isAdmin={!!user && user.uid === ADMIN_UID && !ownProfile}
               mine={ownProfile ? { card: account.card, name: shownAs(user), photoURL: user.photoURL, movies: rankedList, tvShows: tvRankedList, loading: isLoading, unreached: isUnreached } : null}
-              onTabChange={(tab) => setMode(tab === "tv" ? "tv" : "movies")}
+              onTabChange={(tab) => setMode(tab === "tv" ? "tv" : "movies")} onCompare={openCompare}
               onMovieClick={openDetails}
               ctx={ctx} myMovies={rankedList} myTv={tvRankedList} onToast={showToast} /></Guard>
           ))}
@@ -4465,8 +4785,13 @@
                 onRerank={handleRerank} rankedIds={activeIds} watchlistIds={activeWatchlistIds} />
               <Recommendations key={"lists" + isTV} isTV={isTV} onSelect={handleSelectMovie} onOpen={openDetails}
                 rankedIds={activeIds} watchlistIds={activeWatchlistIds} rankedList={activeList} />
+              {!isLoading && !isUnreached && (
+                <PlaceCheck key={"check" + isTV} list={activeList} isTV={isTV} rough={rough[isTV ? "tvShows" : "movies"]} onPlace={title => handleRerank(title)}
+                  onSwap={(id, before) => { if (sync) sync.quietly(); handleMove(id, before); }} />
+              )}
               <RankedList list={activeList} onRemove={handleRemove} onClear={handleClear}
-                onMove={handleMove} onShare={handleShare} user={user}
+                onMove={(id, before) => { noteRough(isTV, id, false); handleMove(id, before); }} rough={rough[isTV ? "tvShows" : "movies"]} onShare={handleShare} user={user}
+                onCompareLink={account.card && !isPrivate ? copyCompareLink : null}
                 onShareCard={(m) => openShareCardFor(m, isTV)}
                 onMovieClick={openDetails}
                 isPrivate={isPrivate} onTogglePrivate={handleTogglePrivate} canTogglePrivate={canTogglePrivate}
@@ -4567,7 +4892,9 @@
             actionLabel={justRanked ? "Share" : null}
             onAction={() => { setShareCard(justRanked); setToast(""); setJustRanked(null); }}
             secondLabel={justRanked && account.uid ? "Review" : null}
-            onSecond={() => reviewJustRanked(justRanked)} />
+            onSecond={() => reviewJustRanked(justRanked)}
+            thirdLabel={justRanked && justRanked.lastMatchup ? "Change answer" : null}
+            onThird={() => reopenMatchup(justRanked)} />
           <AppStoreLink />
           <Footer />
         </div>
