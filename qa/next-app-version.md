@@ -8,7 +8,7 @@ On the App Store now: 1.0.6, build 9. The next upload must be build 10 or higher
 
 | Change | Where |
 |---|---|
-| Diary: easier to find, and filled in by ranking a new title. Being planned for the website and the app together. | Not decided yet |
+| Nothing waiting |  |
 
 ## For a later release of its own
 
@@ -28,6 +28,7 @@ On the App Store now: 1.0.6, build 9. The next upload must be build 10 or higher
 | Quick or careful placing, from 16 titles. The rough marks stay on the phone. | The same. |
 | “Does this look right?” in My Ranking, up to two a day | The same. Listen to it with VoiceOver on an iPhone. |
 | “Compare” in the menu in My Ranking | The share sheet opened in a simulator. Send a link from a real iPhone. |
+| Diary: a calendar button in My Ranking, a month calendar and a year view, new movies added when they are ranked, and the past week’s to add. The website has the same. | Tried in a simulator. Try it on an iPhone, and listen to the calendar with VoiceOver. |
 | How-it-works and support pages, and `llms.txt`, say these are “on the website” | Change them once the app version is out. |
 
 ## Before sending it to Apple

@@ -42,11 +42,13 @@ struct RankingView: View {
             .mainToolbar()
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    // One button, so the logo keeps its room.
                     if social.keepsDiary, let uid = social.uid {
+                        Button("Diary", systemImage: "calendar") { opened = .diary(uid) }
+                    }
+                    // One button, so the logo keeps its room.
+                    if social.keepsDiary, !ranked.isEmpty {
                         Menu("More", systemImage: "ellipsis") {
-                            Button("Diary", systemImage: "calendar") { opened = .diary(uid) }
-                            if !ranked.isEmpty { Button("Stats", systemImage: "chart.bar") { opened = .stats } }
+                            Button("Stats", systemImage: "chart.bar") { opened = .stats }
                             if let compare {
                                 ShareLink(item: compare) {
                                     Text("Compare")

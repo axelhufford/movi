@@ -56,7 +56,7 @@ struct RatingTests {
         ranker.start(title(2))
         try answer(ranker, true)
         #expect(store.ranked(.movies).map(\.id) == [2, 1])
-        #expect(ranker.canChangeAnswer && ranker.loggable != nil)
+        #expect(ranker.canChangeAnswer)
 
         ranker.changeAnswer()
         #expect(ranker.notice == nil && !ranker.canChangeAnswer)
@@ -65,23 +65,11 @@ struct RatingTests {
         #expect(store.ranked(.movies).map(\.id) == [1, 2])
         #expect(ranker.notice == "T2 re-ranked #2 (0.0).")
         #expect(ranker.rankedHere == 2) // not a third title
-        #expect(ranker.loggable?.title.id == 2) // still just watched
         // And changed back.
         ranker.changeAnswer()
         try answer(ranker, true)
         #expect(store.ranked(.movies).map(\.id) == [2, 1])
-        #expect(ranker.rankedHere == 2 && ranker.loggable != nil)
-    }
-
-    @Test func reRankingIsNotJustWatched() throws {
-        let store = store(), ranker = Ranker(store: store, defaults: defaults)
-        for id in 1...3 { store.place(title(id), at: 0, in: .movies) }
-        ranker.start(title(1))
-        try answer(ranker, true)
-        #expect(ranker.loggable == nil && ranker.canChangeAnswer)
-        ranker.changeAnswer()
-        try answer(ranker, false)
-        #expect(ranker.loggable == nil)
+        #expect(ranker.rankedHere == 2)
     }
 
     @Test func noAnswerToChangeOnceTheTitleIsGone() throws {

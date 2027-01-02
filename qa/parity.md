@@ -68,7 +68,7 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | After ranking | “Heat ranked #3 (8.6).” | The same | same |  |
 | After re-ranking | “Heat re-ranked #3 (8.6).” | The same | same |  |
 | Only one title | “That’s your only ranked movie.” | The same | same |  |
-| Buttons in that message | Share, Review | Share, Review, Watched today | only in the app | Only Watched today. |
+| Buttons in that message | Share, Add to diary or Edit diary, Review, Change answer | The same | same | Under Diary below is which. |
 | How long it stays | 6 seconds | 6 seconds, longer for long messages, or until used with VoiceOver | same |  |
 | Rating request for the App Store | No | After the 10th, 50th and 200th new title | only in the app | It is about the app. |
 
@@ -140,12 +140,16 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Taking an entry out | Remove from diary | The same | same |  |
 | On a title’s page | Every watch | The first 5, “and 3 more” | different on purpose | Less scrolling on a phone. |
 | Without a username | Works | The same | same |  |
-| Your whole diary | My Diary, from My Ranking, and a Diary tab on your profile; newest 1,000, by month | My Diary, from My Ranking and your profile; newest 1,000, by month | same | Rows, order and changes are held by shared cases. |
+| Your whole diary | My Diary, from a calendar button beside Account and in My Ranking, and a Diary tab on your profile; newest 1,000 | My Diary, from a calendar button in My Ranking and from your profile; newest 1,000 | same | Rows, order and changes are held by shared cases. |
+| Month and Year | A calendar of posters for each month, where a day can be chosen; a year with totals, rewatches and every watch | The same | same | Held by shared cases. Weeks start as they do where the person is. |
+| Ranking a new movie | “Added to your diary for today.”, explained before the first one | The same | same | Held by shared cases. Only offered for shows, re-ranking, a title the diary has, the first 10 movies and from the third new movie in a day. Never for an import. |
+| Turning that off | “Add new movies when I rank them”, in My Diary, for that browser | The same, for that phone | same | Kept on the device, so each one asks once. |
+| Add movies you ranked this past week | In My Diary; each with a likely day, from the daily copies, to add or leave out | The same | same | Held by shared cases. More than 20 from one day are taken for an import and left out. |
 | Changing a watch from the diary | Change on each row, with the day, Seen it before and Remove from diary | Swipe a row for Change and Remove | different on purpose | Swiping belongs to the phone. |
 | A change that doesn’t save | The window stays open with what was entered | The window has closed; the row goes back to what it was | different on purpose | The message is the same. |
-| Your own diary, empty | “Nothing logged yet. Log a watch from any title’s page.” | The same, and “or right after ranking it” | different on purpose | Only the app offers Watched today after ranking. |
+| Your own diary, empty | “Nothing logged yet. Rank a new movie, or log a watch from any title’s page.” | The same | same |  |
 | Someone else’s diary | A Diary tab on their profile, newest 500 | A Diary button on their profile, newest 500 | same |  |
-| Someone else’s, empty | “Nothing logged yet.” | “Nothing logged yet”, “Watches they log will show here.” | different on purpose | The app’s empty screens have a second line. |
+| Someone else’s, empty | “Nothing logged yet.” | The same | same |  |
 | Who can see it | Whoever can see the lists | The same | same |  |
 
 ## Reviews
@@ -334,7 +338,6 @@ Checked against the home page, `iphone.html`, `support.html`, `how-it-works.html
 | Home Screen widgets | No. `llms.txt` lists them under iPhone. |
 | Notifications | No. `llms.txt` lists them under iPhone, and the privacy page speaks of an iPhone. |
 | Searching your own ranking | No. |
-| Watched today, right after ranking | No. |
 | A look at a title during a matchup | No. |
 | Invite from Contacts | No. Only the app’s page mentions contacts. |
 | Newer version notice and rating request | No. They are about the app. |

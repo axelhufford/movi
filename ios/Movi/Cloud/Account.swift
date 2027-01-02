@@ -318,6 +318,17 @@ final class Account {
         return try await backend.backups(uid)
     }
 
+    /// The movies ranked as of each copy from the past week, oldest first.
+    func rankedCopies() async throws -> [RankedCopy] {
+        guard let uid, let backend else { return [] }
+        var calendar = Calendar.stored
+        calendar.timeZone = .gmt
+        let since = daysBefore(dayOf(.now, calendar: calendar), lately + 1)
+        return try await backend.backups(uid, since: since).reversed().compactMap { copy in
+            copy.date.map { RankedCopy(day: dayOf($0), ids: copy.library.movies.map(\.id)) }
+        }
+    }
+
     /// Never says whether an account exists.
     func sendPasswordReset(to email: String) async throws {
         do {

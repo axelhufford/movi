@@ -92,6 +92,7 @@ struct RootView: View {
             guard !Task.isCancelled, ranker.matchup == nil else { return }
             requestReview()
         }
+        .onAppear { ranker.social = social }
         // Outside the sheets, so what they show has it too.
         .tint(Theme.of(ranker.kind).accent)
         .environment(ranker)
@@ -168,8 +169,8 @@ extension RootView {
 
 private extension Ranker {
     /// Whether the notice comes with something to do next.
-    var offersMore: Bool { shareable != nil || reviewable != nil || loggable != nil || canChangeAnswer }
-    var isShowingScreen: Bool { matchup != nil || sharing != nil || reviewing != nil || writing > 0 }
+    var offersMore: Bool { shareable != nil || reviewable != nil || note != nil || canChangeAnswer }
+    var isShowingScreen: Bool { matchup != nil || sharing != nil || reviewing != nil || explaining != nil || logging != nil || writing > 0 }
 }
 
 /// The matchup, share card and review, wherever they were asked for. Only the screen on
@@ -180,7 +181,7 @@ private struct RankerScreens: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .fullScreenCover(item: Binding { isOnTop ? ranker.matchup : nil } set: { ranker.matchup = $0 }) { matchup in
+            .fullScreenCover(item: Binding { isOnTop ? ranker.matchup : nil } set: { ranker.matchup = $0 }, onDismiss: ranker.matchupClosed) { matchup in
                 let title = matchup.session.newTitle
                 let canWait = !ranker.isRanked(title.id, in: matchup.kind) && !ranker.isOnWatchlist(title.id, in: matchup.kind)
                 MatchupView(session: matchup.session, kind: matchup.kind,
@@ -192,6 +193,20 @@ private struct RankerScreens: ViewModifier {
             .sheet(item: Binding { isOnTop ? ranker.sharing : nil } set: { ranker.sharing = $0 }) { ShareCardView(item: $0) }
             .sheet(item: Binding { isOnTop ? ranker.reviewing : nil } set: { ranker.reviewing = $0 }) {
                 ReviewEditor(title: $0.title, kind: $0.kind, mine: nil, lookUp: true)
+            }
+            .sheet(item: Binding { isOnTop ? ranker.logging : nil } set: { ranker.logging = $0 }) { note in
+                let diary = ranker.social?.diary ?? []
+                LogWatch(title: note.title, kind: note.kind,
+                         editing: note.entry.map { .existing($0) } ?? .new(rewatch: seenBefore(diary, title: note.title.id, isTV: note.kind == .tv)),
+                         earlier: note.entry == nil ? watchesOf(diary, title: note.title.id, isTV: note.kind == .tv) : [])
+                    .presentationDetents([.medium, .large])
+            }
+            .alert("New movies go in your diary", isPresented: Binding { isOnTop && ranker.explaining != nil } set: { if !$0 { ranker.explaining = nil } },
+                   presenting: ranker.explaining) { note in
+                Button("OK") { ranker.answerDiary(.on, for: note) }
+                Button("Don’t add them", role: .cancel) { ranker.answerDiary(.off, for: note) }
+            } message: { _ in
+                Text("A new movie you rank is added for that day. You can change the day, take it out, or turn this off in your diary. Anyone who can see your lists can see your diary.")
             }
     }
 }
@@ -296,7 +311,7 @@ private struct NoticeBar: ViewModifier {
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom) {
             if let notice = ranker.notice {
-                let hasActions = ranker.shareable != nil || (ranker.reviewable != nil && social.state == .ready) || (ranker.loggable != nil && social.keepsDiary) || ranker.canChangeAnswer
+                let hasActions = ranker.shareable != nil || (ranker.reviewable != nil && social.state == .ready) || (ranker.note != nil && social.keepsDiary) || ranker.canChangeAnswer
                 // One line when it all fits; otherwise the words above and the buttons below,
                 // so a long title never squeezes a button's label onto two lines.
                 ViewThatFits(in: .horizontal) {
@@ -346,18 +361,10 @@ private struct NoticeBar: ViewModifier {
                 ranker.sharing = item
             } label: { pill("Share", "square.and.arrow.up") }
         }
-        if let target = ranker.loggable, social.keepsDiary {
-            Button {
-                withAnimation { ranker.notice = nil }
-                Task {
-                    // Whether it was watched before takes the diary to know.
-                    if social.diary == nil { await social.loadDiary() }
-                    let seen = seenBefore(social.diary ?? [], title: target.title.id, isTV: target.kind == .tv)
-                    let said = await social.logWatch(target.title, isTV: target.kind == .tv, day: dayOf(.now), rewatch: seen)
-                    withAnimation { ranker.notice = said ?? "Added to your diary" }
-                }
-            } label: { pill(isShort ? nil : "Watched today", "calendar.badge.plus") }
-                .accessibilityLabel("Log \(target.title.title) as watched today")
+        if let note = ranker.note, social.keepsDiary {
+            let label = note.entry == nil ? "Add to diary" : "Edit diary"
+            Button { ranker.openDiary(note) } label: { pill(isShort ? nil : label, note.entry == nil ? "calendar.badge.plus" : "calendar") }
+                .accessibilityLabel("\(label), \(note.title.title)")
         }
     }
 

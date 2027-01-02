@@ -690,13 +690,16 @@ final class Social {
         return sortDiary(found.map { DiaryEntry(id: $0.id, title: shownToOthers($0.title), isTV: $0.isTV, day: $0.day, rewatch: $0.rewatch, at: $0.at) })
     }
 
+    /// For a watch that's pointed to before it's saved.
+    func newWatchID() -> String? { uid.flatMap { backend?.newWatchID($0) } }
+
     /// Nil when it's in the diary. Shows at once; taken back if it couldn't be sent.
-    func logWatch(_ title: Title, isTV: Bool, day: String, rewatch: Bool) async -> String? {
+    func logWatch(_ title: Title, isTV: Bool, day: String, rewatch: Bool, id: String? = nil) async -> String? {
         guard keepsDiary, let uid, let backend else { return "Sign in to keep a diary." }
         guard validDay(day, today: dayOf(.now)) else { return "Pick a day up to today." }
         if diary == nil { await loadDiary() }
         let mine = generation
-        let entry = DiaryEntry(id: backend.newWatchID(uid), title: Title(id: title.id, title: title.title, year: title.year, poster: title.poster),
+        let entry = DiaryEntry(id: id ?? backend.newWatchID(uid), title: Title(id: title.id, title: title.title, year: title.year, poster: title.poster),
                                isTV: isTV, day: day, rewatch: rewatch, at: .now)
         // One that couldn't be loaded stays that way, rather than seem to hold only this.
         diary = diary.map { withWatch($0, entry) }

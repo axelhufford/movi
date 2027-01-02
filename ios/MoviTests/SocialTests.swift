@@ -991,6 +991,112 @@ struct SocialTests {
         #expect(social.diary?.map(\.id) == ["old"] && !social.diaryFailed)
     }
 
+    // MARK: The diary, filled in by ranking
+
+    private func ranking(_ count: Int, _ social: Social) -> (Ranker, LibraryStore) {
+        let store = LibraryStore(file: URL.temporaryDirectory.appending(path: UUID().uuidString + ".json"))
+        for id in 0..<count { store.place(Title(id: .tmdb(1000 + id), title: "Old \(id)"), at: 0, in: .movies) }
+        let ranker = Ranker(store: store, defaults: defaults)
+        ranker.social = social
+        return (ranker, store)
+    }
+    private func logged() -> [String] { cloud.diaries["me"]?.map { "\($0.title.title) \($0.day)" } ?? [] }
+
+    @Test func newMoviesGoInTheDiaryOnceExplained() async throws {
+        let social = await signedIn(following: [:]), today = dayOf(.now)
+        let (ranker, _) = ranking(10, social)
+        ranker.finish(Title(id: 1, title: "A"), at: 0, in: .movies)
+        #expect(ranker.note?.step == .explain && ranker.explaining == nil) // not over the matchup
+        ranker.matchupClosed()
+        let note = try #require(ranker.explaining)
+        await settle()
+        #expect(logged().isEmpty)
+        ranker.explaining = nil
+        ranker.answerDiary(.on, for: note)
+        await settle()
+        #expect(logged() == ["A \(today)"])
+        #expect(ranker.notice == "A ranked #1 (10.0). Added to your diary for today.")
+        #expect(ranker.note?.entry != nil && ranker.shareable != nil && ranker.reviewable != nil)
+        // The second by itself, the third only if asked.
+        ranker.finish(Title(id: 2, title: "B"), at: 0, in: .movies)
+        await settle()
+        ranker.finish(Title(id: 3, title: "C"), at: 0, in: .movies)
+        await settle()
+        #expect(logged() == ["A \(today)", "B \(today)"])
+        #expect(ranker.note?.step == .ask && ranker.notice == "C ranked #1 (10.0).")
+    }
+
+    @Test func onlyAsksAboutFirstListsShowsAndReRanking() async {
+        let social = await signedIn(following: [:])
+        let (ranker, _) = ranking(9, social)
+        ranker.fill.choose(.on, for: "me")
+        ranker.finish(Title(id: 1, title: "Tenth"), at: 0, in: .movies)
+        #expect(ranker.note?.step == .ask)
+        ranker.finish(Title(id: 1, title: "Tenth"), at: 3, in: .movies)
+        #expect(ranker.note?.step == .ask)
+        ranker.finish(Title(id: 2, title: "Show"), at: 0, in: .tv)
+        #expect(ranker.note?.step == .ask)
+        ranker.fill.choose(.off, for: "me")
+        ranker.finish(Title(id: 3, title: "Eleventh"), at: 0, in: .movies)
+        #expect(ranker.note?.step == .ask)
+        await settle()
+        #expect(logged().isEmpty)
+    }
+
+    @Test func aWatchLoggedAlreadyIsNotDoubled() async {
+        let social = await signedIn(following: [:])
+        cloud.diaries["me"] = [DiaryEntry(id: "old", title: Title(id: 1, title: "A"), isTV: false, day: "2026-12-01", rewatch: false, at: .now)]
+        let (ranker, _) = ranking(10, social)
+        ranker.fill.choose(.on, for: "me")
+        ranker.finish(Title(id: 1, title: "A"), at: 0, in: .movies)
+        await settle()
+        #expect(logged() == ["A 2026-12-01"] && ranker.note?.entry == nil && ranker.notice == "A ranked #1 (10.0).")
+    }
+
+    @Test func anAnswerChangedKeepsItsOneWatch() async throws {
+        let social = await signedIn(following: [:])
+        let (ranker, store) = ranking(10, social)
+        ranker.fill.choose(.on, for: "me")
+        func answer(_ preferNew: Bool) throws {
+            let matchup = try #require(ranker.matchup)
+            var session = matchup.session
+            while !session.isDone { session.choose(preferNew: preferNew) }
+            ranker.finish(session, in: matchup.kind)
+        }
+        ranker.start(Title(id: 1, title: "A"), in: .movies)
+        try answer(true)
+        await settle()
+        ranker.changeAnswer()
+        try answer(false)
+        await settle()
+        #expect(logged().count == 1 && store.ranked(.movies).count == 11)
+        #expect(ranker.note?.entry != nil && ranker.notice?.hasSuffix("Added to your diary for today.") == true)
+        #expect(ranker.fill.ranked("me", day: dayOf(.now)) == 1)
+    }
+
+    @Test func saysWhenTheDiaryCouldNotBeUpdated() async {
+        let social = await signedIn(following: [:])
+        let (ranker, store) = ranking(10, social)
+        ranker.fill.choose(.on, for: "me")
+        await social.loadDiary()
+        cloud.isDown = true
+        ranker.finish(Title(id: 1, title: "A"), at: 0, in: .movies)
+        await settle()
+        #expect(store.ranked(.movies).first?.id == 1) // ranked all the same
+        #expect(ranker.note?.entry == nil && social.diary?.isEmpty == true)
+        #expect(ranker.notice == "A ranked #1 (10.0). Couldn’t update your diary. Check your connection and try again.")
+    }
+
+    @Test func eachAccountHasItsOwnDiaryChoices() {
+        let fill = DiaryFill(defaults: defaults)
+        fill.choose(.off, for: "me")
+        fill.leaveOut(.tmdb(5), for: "me")
+        #expect(fill.countNew("me", day: "2027-01-02") == 0 && fill.countNew("me", day: "2027-01-02") == 1)
+        #expect(fill.choice("me") == .off && fill.choice("ann") == nil)
+        #expect(fill.leftOut("me") == ["5"] && fill.leftOut("ann").isEmpty)
+        #expect(fill.ranked("ann", day: "2027-01-02") == 0 && fill.ranked("me", day: "2027-01-03") == 0)
+    }
+
     @Test func aDiaryNeedsNoUsername() async {
         let social = Social(backend: cloud, defaults: defaults)
         social.signIn("new")

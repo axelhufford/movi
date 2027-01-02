@@ -8,7 +8,8 @@
     import { COMPARE_TITLES, agreement, compareChoices, compareLink } from "./core/compare.mjs";
     import { mergeLists } from "./core/merge.mjs";
     import { joinTabs, markOf } from "./core/tabs.mjs";
-    import { backupNames, isBeforeRemoval } from "./core/backups.mjs";
+    import { backupDate, backupNames, isBeforeRemoval } from "./core/backups.mjs";
+    import { LATELY, afterRanking, daysBefore, rankedOn } from "./core/diary.mjs";
     import { countryName, watchOptions, watchRegion } from "./core/watch.mjs";
     import { ENOUGH_TO_SUGGEST, createBrowse, favorites, mixed } from "./core/browse.mjs";
     import { searchTitles } from "./core/search.mjs";
@@ -23,7 +24,7 @@
     import { createEraser, rankingsCopy, removeAccount } from "./account.mjs";
     import { deleteAccount, finishDeletion } from "./core/deletion.mjs";
     import { accountProof, joinExisting } from "./core/joining.mjs";
-    import { AddAppleModal, Avatar, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, DiaryList, FeedTab, InviteModal, MyDiary, ProfileHeader, TitleDiary, TitleReviews, UsernameModal, mayLeaveReview, useActivity, useSocial } from "./social-ui.jsx";
+    import { AddAppleModal, Avatar, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, DiaryList, DiaryWindow, FeedTab, InviteModal, MyDiary, ProfileHeader, TitleDiary, TitleReviews, UsernameModal, mayLeaveReview, useActivity, useSocial } from "./social-ui.jsx";
 
     const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -1231,7 +1232,8 @@
     }
 
     // ─── A question before something that matters ────────────────
-    function ConfirmBox({ title, children, yes, onYes, onNo }) {
+    // `no` and `onRefuse`: for when saying no is an answer of its own, not just closing it.
+    function ConfirmBox({ title, children, yes, no = "Cancel", onYes, onNo, onRefuse = onNo }) {
       const box = usePopup(onNo);
       return (
         <div className="confirm-overlay">
@@ -1240,7 +1242,7 @@
             {children && <p>{children}</p>}
             <div className="confirm-btns">
               <button className="confirm-yes" onClick={onYes}>{yes}</button>
-              <button className="confirm-no" onClick={onNo}>Cancel</button>
+              <button className="confirm-no" onClick={onRefuse}>{no}</button>
             </div>
           </div>
         </div>
@@ -1739,6 +1741,7 @@
             <h2 tabIndex={-1} data-focus-home>{heading} ({genreFilter ? `${filteredList.length} of ${total} \u00b7 ${genreFilter}` : total})</h2>
             {!readOnly && (
               <div className="ranked-header-btns">
+                {diaryButton}
                 {user && onTogglePrivate && (
                   <button className={`private-toggle ${isPrivate ? "active" : ""}`} onClick={onTogglePrivate} disabled={!canTogglePrivate}
                     aria-label={isPrivate ? "Private account. Make it public" : "Public account. Make it private"}
@@ -1746,7 +1749,6 @@
                     <span aria-hidden="true">{isPrivate ? "\uD83D\uDD12" : "\uD83D\uDD13"}</span> {isPrivate ? "Private" : "Public"}
                   </button>
                 )}
-                {diaryButton}
                 {user && onImport && (
                   <button className="share-btn" onClick={onImport} title="Import from Letterboxd">
                     <span aria-hidden="true">&#x1F4E5;</span> Import
@@ -2426,7 +2428,7 @@
     // Someone who gave no name. Apple's stand-in addresses mean nothing to anyone.
     const shownAs = user => user.displayName || (user.email && !user.email.endsWith("@privaterelay.appleid.com") ? user.email : "Signed in with Apple");
 
-    function AuthBar({ user, onAppleSignIn, card, syncStatus, onAccount, onProfile, onRestore, onSignIn, onSignOut, authLoading, authMode, setAuthMode,
+    function AuthBar({ user, onAppleSignIn, card, syncStatus, onAccount, onProfile, onDiary, onRestore, onSignIn, onSignOut, authLoading, authMode, setAuthMode,
       authEmail, setAuthEmail, authPassword, setAuthPassword, authDisplayName, setAuthDisplayName,
       authError, onEmailSignIn, onEmailSignUp, onForgotPassword, hint }) {
       if (!FIREBASE_READY) return null;
@@ -2509,6 +2511,7 @@
           </div>
           {/* My name leads to my profile, once there is one. */}
           <div className="auth-user">{card ? <button className="auth-me" title="Your profile" onClick={onProfile}>{me}</button> : me}</div>
+          {onDiary && <button className="auth-btn auth-btn-signout" onClick={onDiary}><span aria-hidden="true">&#x1F4C5;</span> Diary</button>}
           {card !== undefined && <button className="auth-btn auth-btn-signout" onClick={card ? onAccount : onRestore}>{card ? "Account" : "Backups"}</button>}
           <button className="auth-btn auth-btn-signout" onClick={onSignOut}>Sign out</button>
         </div>
@@ -2651,15 +2654,16 @@
 
     // ─── Toast ──────────────────────────────────────────────────
     // The outer element is always there, or screen readers wouldn't notice a message.
-    function Toast({ message, actionLabel, onAction, secondLabel, onSecond, thirdLabel, onThird }) {
+    function Toast({ message, actionLabel, onAction, secondLabel, onSecond, thirdLabel, onThird, diaryLabel, onDiary }) {
       return (
         <div role="status">
           {message && (
             <div className="toast">
               <span className="toast-text">{message}</span>
-              {(actionLabel || secondLabel || thirdLabel) && (
+              {(actionLabel || secondLabel || thirdLabel || diaryLabel) && (
                 <span className="toast-actions">
                   {actionLabel && onAction && <button className="toast-action" onClick={onAction}>{actionLabel}</button>}
+                  {diaryLabel && <button className="toast-action" onClick={onDiary}>{diaryLabel}</button>}
                   {secondLabel && onSecond && <button className="toast-action" onClick={onSecond}>{secondLabel}</button>}
                   {thirdLabel && onThird && <button className="toast-action" onClick={onThird}>{thirdLabel}</button>}
                 </span>
@@ -3220,6 +3224,11 @@
       const [toast, setToast] = useState("");
       // The ranking that just completed, offered via the toast action pill.
       const [justRanked, setJustRanked] = useState(null);
+      // What the message on screen offers, for work that finishes after it was shown.
+      const offered = useRef(null);
+      // A ranking to explain the diary for, and one whose watch is being added or changed.
+      const [explaining, setExplaining] = useState(null);
+      const [diaryFor, setDiaryFor] = useState(null);
       // Non-null while the share modal is open; same shape as justRanked.
       const [shareCard, setShareCard] = useState(null);
       const [details, setDetails] = useState(null); // { movie, isTV }, for the window about a title
@@ -3944,9 +3953,16 @@
       // it, so an unrelated message can never resurrect a stale "Share" pill.
       function showToast(msg, ms, share) {
         setToast(msg);
+        offered.current = share || null;
         setJustRanked(share || null);
         if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-        toastTimerRef.current = setTimeout(() => { setToast(""); setJustRanked(null); }, ms || 4000);
+        toastTimerRef.current = setTimeout(closeToast, ms || 4000);
+      }
+
+      function closeToast() {
+        setToast("");
+        offered.current = null;
+        setJustRanked(null);
       }
 
       // `list` must be the post-splice array and `index` the insert index —
@@ -3963,7 +3979,7 @@
       // From the toast after ranking: the title's details, ready for a review.
       function reviewJustRanked(ranked) {
         if (!ranked || needUsername()) return;
-        setToast(""); setJustRanked(null);
+        closeToast();
         handleActivityMovieClick(ranked.movie, !!ranked.isTV);
         setReviewFor(ranked.movie.id);
       }
@@ -4440,15 +4456,97 @@
         (useTV ? setTvRankedList : setRankedList)(next);
         removeFromWatchlistById(title.id, useTV);
         noteRough(useTV, title.id, !!s.rough);
-        showToast(`${title.title} ${had ? "re-ranked" : "ranked"} ${s.rough ? "about " : ""}#${index + 1} (${getScore(index, next.length).toFixed(1)}).`, 6000, { ...rankPayload(had || title, next, index, useTV), lastMatchup: s.previous || null });
+        const said = `${title.title} ${had ? "re-ranked" : "ranked"} ${s.rough ? "about " : ""}#${index + 1} (${getScore(index, next.length).toFixed(1)}).`;
+        // An answer changed a moment later is still the same ranking, as far as the diary goes.
+        const first = !s._diary, diary = s._diary || newDiaryNote(had || title, useTV, !had, now.length);
+        if (diary) diary.said = said;
+        const ranked = { ...rankPayload(had || title, next, index, useTV), lastMatchup: s.previous || null, diary };
+        showRanked(said, ranked);
+        if (diary && first && diary.step === "explain") setExplaining(ranked);
+        if (diary && first && diary.step === "add") addToDiary(ranked);
       }
+
+      // ─── The diary, filled in by ranking ───
+      // Kept in this browser for each account: whether new movies go in by themselves, how
+      // many were ranked today, and the ones from the past week not to offer again.
+      const diaryKey = name => `movi-diary-${name}-${account.uid}`;
+      const readKept = name => { try { return JSON.parse(browserStore.get(diaryKey(name))); } catch { return null; } };
+      const keep = (name, value) => browserStore.set(diaryKey(name), JSON.stringify(value));
+      const [, setDiaryChoices] = useState(0); // drawn again when one changes
+      const fillsDiary = account.uid ? readKept("fill") : null; // "on", "off", or null before it was explained
+      function setFillsDiary(choice) {
+        keep("fill", choice);
+        setDiaryChoices(n => n + 1);
+      }
+
+      // What a ranking does to the diary, for as long as its message is there. `entry` is
+      // the watch, once it's in. Null without an account.
+      function newDiaryNote(movie, useTV, isNew, before) {
+        if (!account.uid || !social) return null;
+        const day = dayOf(new Date()), today = rankedOn(readKept("ranked"), day);
+        if (isNew && !useTV) keep("ranked", { day, count: today + 1 });
+        return { movie, isTV: useTV, entry: null, step: afterRanking({ isNew, isTV: useTV, before, today, choice: fillsDiary, isLogged: false }) };
+      }
+
+      function showRanked(said, ranked) {
+        const diary = ranked.diary;
+        showToast(diary && diary.entry && diary.entry.added ? `${said} Added to your diary for today.` : said, 6000, ranked);
+      }
+
+      // Puts it in for today, unless the diary has it already. The message says how that
+      // went, if it's still about this title.
+      async function addToDiary({ diary }) {
+        const { movie, isTV: useTV } = diary, day = dayOf(new Date());
+        let problem = "";
+        diary.saving = true;
+        try {
+          const watches = await social.watchesOfTitle(account.uid, movie.id, useTV);
+          if (!watches.length) {
+            const id = await social.logWatch(account.uid, { movie, isTV: useTV, day, rewatch: false });
+            diary.entry = { _id: id, day, rewatch: false, added: true };
+          }
+        } catch (e) {
+          console.error(e);
+          problem = " Couldn’t update your diary. Check your connection and try again.";
+        }
+        diary.saving = false;
+        const now = offered.current;
+        if (now && now.diary === diary) { if (problem) showToast(diary.said + problem, 8000, { ...now }); else showRanked(diary.said, { ...now }); }
+        else if (problem) showToast(`${movie.title} isn’t in your diary.${problem}`, 8000);
+      }
+
+      function answerDiary(choice) {
+        const ranked = explaining;
+        setExplaining(null);
+        if (choice) setFillsDiary(choice);
+        showRanked(ranked.diary.said, ranked);
+        if (choice === "on") addToDiary(ranked);
+      }
+
+      // From the message: the watch just added, to change or take out, or a new one.
+      function openDiaryNote({ diary }) {
+        closeToast();
+        setDiaryFor(diary);
+      }
+
+      // For the diary page: what it fills in, and the past week's rankings from the daily copies.
+      const diaryHelp = account.uid && social ? {
+        fills: fillsDiary !== "off",
+        setFills: on => setFillsDiary(on ? "on" : "off"),
+        ranked: rankedList,
+        leftOut: readKept("left") || [],
+        leaveOut: id => { keep("left", [...(readKept("left") || []), String(id)].slice(-300)); setDiaryChoices(n => n + 1); },
+        copies: async () => (await cloud.backupsSince(account.uid, daysBefore(new Date().toISOString().slice(0, 10), LATELY + 1))).map(({ label, data }) => ({
+          day: dayOf(backupDate(label, data.savedAt && data.savedAt.toDate ? data.savedAt.toDate() : null)),
+          ids: (data.movies || []).map(m => m.id),
+        })),
+      } : null;
 
       // The last answer places the title at once, so taking it back is offered with the
       // message. The title stays where it is until the matchup is answered again.
-      function reopenMatchup({ lastMatchup }) {
-        (lastMatchup._isTV ? setTvSession : setSession)(lastMatchup);
-        setToast("");
-        setJustRanked(null);
+      function reopenMatchup({ lastMatchup, diary }) {
+        (lastMatchup._isTV ? setTvSession : setSession)({ ...lastMatchup, _diary: diary });
+        closeToast();
       }
 
       function handleRerank(movie, useTV = isTV) {
@@ -4685,6 +4783,13 @@
             It leaves your ranking. You can rank it again later.
           </ConfirmBox>
         )}
+        {explaining && (
+          <ConfirmBox title="New movies go in your diary" yes="OK" no="Don’t add them"
+            onYes={() => answerDiary("on")} onRefuse={() => answerDiary("off")} onNo={() => answerDiary(null)}>
+            A new movie you rank is added for that day. You can change the day, take it out, or turn this off in your diary. Anyone who can see your lists can see your diary.
+          </ConfirmBox>
+        )}
+        {diaryFor && account.uid && <DiaryWindow ctx={ctx} note={diaryFor} onClose={() => setDiaryFor(null)} />}
         {goingPublic && user && (
           <ConfirmBox title="Make your account public?" yes="Make public" onYes={() => { setGoingPublic(false); setPrivacy(false); }} onNo={() => setGoingPublic(false)}>
             Anyone will be able to see your lists and activity{waitingRequests === 0 ? "." : waitingRequests === 1 ? ", and the request waiting will be approved." : `, and the ${waitingRequests} requests waiting will be approved.`}
@@ -4716,7 +4821,7 @@
           )}
 
           <div ref={authBox}>
-          <AuthBar user={user} card={account.card} onAccount={() => setShowAccount(true)} onProfile={() => handleViewProfile(user.uid)} syncStatus={syncStatus} onRestore={() => setShowBackups(true)} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
+          <AuthBar user={user} card={account.card} onAccount={() => setShowAccount(true)} onProfile={() => handleViewProfile(user.uid)} onDiary={diaryOpen ? null : openDiary} syncStatus={syncStatus} onRestore={() => setShowBackups(true)} onSignIn={handleSignIn} onSignOut={handleSignOut} authLoading={authLoading}
                 authMode={authMode} setAuthMode={setAuthMode}
                 authEmail={authEmail} setAuthEmail={setAuthEmail}
                 authPassword={authPassword} setAuthPassword={setAuthPassword}
@@ -4739,7 +4844,7 @@
                 canKeep={canKeep} onKeep={keepCompared} onToast={showToast} />
             </Guard>
           ) : diaryOpen ? (
-            <MyDiary ctx={ctx} onBack={handleBackFromProfile} onMovieClick={handleActivityMovieClick} onReady={() => profileReady(null)} />
+            <MyDiary ctx={ctx} help={diaryHelp} onBack={handleBackFromProfile} onMovieClick={handleActivityMovieClick} onReady={() => profileReady(null)} />
           ) : (
             <Guard key={viewingUid + (ownProfile ? " mine" : "")} onBack={handleBackFromProfile}><ProfileView uid={viewingUid} onBack={handleBackFromProfile} onReady={profileReady} onAddMovie={handleSelectMovie}
               onBookmark={handleAddToWatchlist}
@@ -4890,7 +4995,9 @@
           )}
           <Toast message={toast}
             actionLabel={justRanked ? "Share" : null}
-            onAction={() => { setShareCard(justRanked); setToast(""); setJustRanked(null); }}
+            onAction={() => { setShareCard(justRanked); closeToast(); }}
+            diaryLabel={justRanked && justRanked.diary && !justRanked.diary.saving ? (justRanked.diary.entry ? "Edit diary" : "Add to diary") : null}
+            onDiary={() => openDiaryNote(justRanked)}
             secondLabel={justRanked && account.uid ? "Review" : null}
             onSecond={() => reviewJustRanked(justRanked)}
             thirdLabel={justRanked && justRanked.lastMatchup ? "Change answer" : null}
