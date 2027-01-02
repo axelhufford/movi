@@ -71,13 +71,13 @@ export function bundled(list, { catalog, popular, ranked }) {
 }
 
 // Loads and keeps the lists for movies or for shows.
-//   today: the day it is here
+//   today(): the day it is here, asked each time, as a page can stay open for days
 //   fetchPage(path, query, page) -> { movies, totalPages }, or throws
 //   saved: { get(), set(value) } keeps the lists between page loads
 // `shelves` holds { movies, nextPage } by list key: a list with no shelf yet is still
 // loading, and nextPage is null when there is no more to get.
 export function createBrowse({ isTV, today, catalog, popular, fetchPage, saved, now = Date.now }) {
-  const lists = browseLists(isTV, today);
+  let lists = browseLists(isTV, today());
   const listeners = new Set(), gettingMore = new Set();
   let shelves = {}, offline = false, loadedAt = 0, favoritesNow = null, loading = null, version = 0;
 
@@ -143,7 +143,7 @@ export function createBrowse({ isTV, today, catalog, popular, fetchPage, saved, 
   }
 
   return {
-    lists,
+    get lists() { return lists; },
     get shelves() { return shelves; },
     get offline() { return offline; },
     // Goes up with every change, for telling when to redraw.
@@ -155,6 +155,7 @@ export function createBrowse({ isTV, today, catalog, popular, fetchPage, saved, 
     async load(ranked, force) {
       let waited = false;
       while (loading) { waited = true; await loading; }
+      lists = browseLists(isTV, today());
       const fresh = loadedAt && now() - loadedAt < FRESH_FOR;
       const liked = favorites(ranked);
       // After waiting, only what the last load didn't cover.

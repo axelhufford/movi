@@ -988,7 +988,7 @@
       if (!browseLists[key]) {
         const place = "movi-browse-" + key;
         browseLists[key] = createBrowse({
-          isTV, today: dayOf(new Date()),
+          isTV, today: () => dayOf(new Date()),
           catalog: isTV ? TV_DB : MOVIE_DB, popular: isTV ? POPULAR_TV_IDS : POPULAR_MOVIE_IDS,
           // Titles without a poster are left out of these lists, but not out of a search.
           fetchPage: (path, query, page) => askTMDB(path, { ...query, page })

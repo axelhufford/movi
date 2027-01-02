@@ -17,7 +17,7 @@ function fakeTMDB(pages = 5) {
   } };
   return tmdb;
 }
-const make = (tmdb, more) => createBrowse({ isTV: false, today: "2026-06-15", catalog: [], popular: [], fetchPage: tmdb.fetchPage, ...more });
+const make = (tmdb, more) => createBrowse({ isTV: false, today: () => "2026-06-15", catalog: [], popular: [], fetchPage: tmdb.fetchPage, ...more });
 
 test("the lists are the app's, in its order", () => {
   assert.deepEqual(browseLists(false, "2026-06-15").map(l => l.title),
@@ -109,8 +109,18 @@ test("the lists are kept between page loads for an hour, without anyone's sugges
 
 test("one favorite TMDB no longer has doesn't cost the suggestions", async () => {
   const tmdb = fakeTMDB();
-  const browse = createBrowse({ isTV: false, today: "2026-06-15", catalog: [], popular: [],
+  const browse = createBrowse({ isTV: false, today: () => "2026-06-15", catalog: [], popular: [],
     fetchPage: (path, query, page) => path.startsWith("movie/2/") ? Promise.reject(new Error("404")) : tmdb.fetchPage(path, query, page) });
   await browse.load([T(1), T(2), T(3)]);
   assert.equal(browse.shelves.forYou.movies.length, 40);
+});
+
+test("New Releases goes up to the day it is when the lists are loaded", async () => {
+  let day = "2026-06-15", at = 1e12;
+  const asked = [], fetchPage = async (path, query) => { asked.push(query["primary_release_date.lte"]); return { movies: [], totalPages: 1 }; };
+  const browse = createBrowse({ isTV: false, today: () => day, catalog: [], popular: [], fetchPage, now: () => at });
+  await browse.load([]);
+  [day, at] = ["2026-06-20", at + 5 * 864e5];
+  await browse.load([]);
+  assert.ok(asked.includes("2026-06-15") && asked.includes("2026-06-20"));
 });
