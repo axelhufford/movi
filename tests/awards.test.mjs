@@ -28,6 +28,23 @@ test("everyone gets one badge and no label is given twice", () => {
   assert.equal(badges.get("new").label, "Fresh Face");
 });
 
+test("each TV genre award goes by a genre TMDB gives shows", () => {
+  const app = readFileSync(new URL("../src/app.jsx", import.meta.url), "utf8");
+  const genres = [...app.match(/const TV_GENRE_MAP = \{([^}]+)\}/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
+  const given = Object.fromEntries(genres.map(genre => {
+    const badge = computePersonalBadges([person("ann", [], range(1, 12, { genre }))]).get("ann");
+    return [genre, badge.tooltip === "100% of their ranked TV shows are " + genre ? badge.label : null];
+  }));
+  assert.equal(given["Sci-Fi & Fantasy"], "Sci-Fi Showrunner");
+  assert.equal(given["Action & Adventure"], "TV Action Fan");
+  assert.equal(given.Mystery, "Edge-of-Seat Fan");
+  // All nine can be won: none waits for a genre that no show has.
+  const code = readFileSync(new URL("../src/core/awards.mjs", import.meta.url), "utf8");
+  const wanted = [...code.match(/var TV_GENRES = \[([^\]]+)\]/)[1].matchAll(/g: "([^"]+)", +e: "[^"]+", l: "([^"]+)"/g)];
+  assert.equal(wanted.length, 9);
+  for (const [, genre, label] of wanted) assert.equal(given[genre], label);
+});
+
 const shown = people => [...computeTrophies(people).flatMap(t => [t.name, t.detail, TROPHY_DESCRIPTIONS[t.name]]), ...[...computePersonalBadges(people).values()].flatMap(b => [b.label, b.tooltip])];
 
 test("award texts count one as one, and claim only what was compared", () => {
