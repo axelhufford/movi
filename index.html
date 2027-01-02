@@ -986,7 +986,41 @@
     .diary-page-head .profile-back { margin: 0; }
     .diary-list { max-width: 640px; margin: 0 auto; padding: 0 12px 24px; }
     .diary-month { font-size: 0.95rem; margin: 18px 0 6px; }
-    .diary-page-head + .diary-list > :first-child .diary-month { margin-top: 0; }
+    h3.diary-month { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .diary-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .diary-views { display: flex; gap: 6px; }
+    .diary-when { display: flex; align-items: center; gap: 4px; margin: 0 auto; }
+    .diary-when h2 { font-size: 1rem; min-width: 8.5em; text-align: center; }
+    .diary-when h2:focus { outline: none; }
+    .diary-step { background: none; border: 0; width: 44px; height: 44px; font-size: 1.5rem; line-height: 1; color: var(--accent-text); cursor: pointer; }
+    .diary-step:disabled { opacity: 0.3; cursor: default; }
+    .diary-calendar { width: 100%; max-width: 440px; margin: 0 auto; table-layout: fixed; border-collapse: separate; border-spacing: 3px; }
+    .diary-calendar th { font-size: 0.68rem; font-weight: 600; color: var(--text-muted); padding-bottom: 2px; }
+    .diary-calendar td { padding: 0; }
+    .diary-day { position: relative; display: block; width: 100%; aspect-ratio: 2 / 3; padding: 0; border: 0; border-radius: 5px; overflow: hidden; background: var(--surface2); color: var(--text); font: inherit; cursor: pointer; }
+    .diary-day.empty { background: var(--surface); cursor: default; }
+    .diary-day img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .diary-day-number { position: absolute; top: 3px; left: 3px; font-size: 0.68rem; line-height: 1; padding: 2px 3px; border-radius: 4px; }
+    .diary-day img ~ .diary-day-number, .diary-day-more { background: rgba(0,0,0,0.72); color: #fff; }
+    .diary-day-more { position: absolute; right: 3px; bottom: 3px; font-size: 0.68rem; line-height: 1; font-weight: 700; padding: 3px 5px; border-radius: 999px; }
+    .diary-calendar .today .diary-day { box-shadow: 0 0 0 2px var(--accent); }
+    .diary-day[aria-pressed="true"] { outline: 3px solid var(--accent-text); outline-offset: 1px; }
+    .diary-totals { text-align: center; font-size: 0.9rem; margin: 4px 0 10px; }
+    .diary-year { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    @media (min-width: 600px) { .diary-year { grid-template-columns: repeat(6, 1fr); } }
+    .diary-year button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px; min-height: 52px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 0.78rem; cursor: pointer; }
+    .diary-year button:disabled { color: var(--text-muted); cursor: default; }
+    .diary-note { color: var(--text-muted); font-size: 0.82rem; margin: 4px 0 8px; }
+    .diary-lately-open { display: block; margin: 14px auto 0; }
+    .diary-lately-row { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+    .diary-lately-what { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+    .diary-lately-what strong { flex: 1 0 100%; overflow-wrap: anywhere; }
+    .diary-lately-what .auth-input { width: auto; min-width: 0; margin: 0; }
+    .diary-lately-btns { display: flex; gap: 8px; }
+    .diary-lately-btns .title-page-btn { flex: 0 1 auto; }
+    .diary-fills { display: flex; align-items: flex-start; gap: 10px; margin-top: 22px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; font-size: 0.88rem; }
+    .diary-fills input { margin-top: 3px; accent-color: var(--accent); }
+    .diary-fills small { display: block; margin-top: 3px; color: var(--text-muted); }
     .diary-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; column-gap: 8px; border-bottom: 1px solid var(--border); }
     .diary-item .diary-edit { flex: none; min-height: 44px; padding: 0 8px; }
     .diary-row {
@@ -1288,7 +1322,7 @@
       width: max-content; max-width: min(560px, calc(100vw - 32px));
     }
     .toast-text { min-width: 0; overflow-wrap: anywhere; }
-    .toast-actions { display: flex; gap: 8px; flex-shrink: 0; }
+    .toast-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
     /* Read aloud, not shown. */
     .visually-hidden {
       position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
@@ -1948,6 +1982,6 @@
   <script src="/nyt-lists.js?v=f06f95b2d8"></script>
   <script src="/firebase-config.js?v=265ac4fcf9"></script>
 
-  <script src="/app.js?v=677825976e"></script>
+  <script src="/app.js?v=5315d938cc"></script>
 </body>
 </html>

@@ -4,6 +4,8 @@ import SwiftUI
 struct MatchupView: View {
     @State var session: RankingSession
     let kind: MediaKind
+    /// Remembers how to place the next title, too.
+    let onQuick: (Bool) -> Void
     /// Nil when the title is ranked or on the watchlist already.
     let onWatchLater: (() -> Void)?
     let onDone: (RankingSession) -> Void
@@ -13,6 +15,11 @@ struct MatchupView: View {
     @State private var picked: TitleID?
     @State private var choices = 0
     @State private var glance: TitleRef?
+    @Environment(\.dynamicTypeSize) private var textSize
+    /// The cards come from the other side when going back.
+    @State private var isGoingBack = false
+    /// Each matchup starts at the top, whatever was scrolled to in the one before.
+    @State private var position = ScrollPosition(edge: .top)
     /// A choice being shown before it counts.
     @State private var settling: Task<Void, Never>?
 
@@ -48,17 +55,16 @@ struct MatchupView: View {
                         }
                         .fixedSize(horizontal: false, vertical: true)
                         .id(session.step)
-                        .transition(reduceMotion ? .opacity : .push(from: .trailing))
+                        .transition(reduceMotion ? .opacity : .push(from: isGoingBack ? .leading : .trailing))
                     }
+                    // Large text needs the room below for the cards.
+                    if textSize.isAccessibilitySize { others; pace }
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
-            // Side by side, or stacked when large text needs it.
-            ViewThatFits {
-                HStack(spacing: 12) { otherChoices }
-                VStack(spacing: 12) { otherChoices }
-            }
-            .buttonStyle(.bordered)
+            .scrollPosition($position)
+            .onChange(of: session.step) { position.scrollTo(edge: .top) }
+            if !textSize.isAccessibilitySize { others; pace }
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -74,14 +80,78 @@ struct MatchupView: View {
         }
     }
 
-    @ViewBuilder private var otherChoices: some View {
+    /// Side by side, without pictures or in two rows when they don't fit, or stacked when
+    /// large text needs it.
+    private var others: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { back; cannotDecide; watchLater }
+            HStack(spacing: 8) { back; cannotDecide; watchLater }.labelStyle(.titleOnly)
+            VStack(spacing: 12) {
+                HStack(spacing: 12) { back; cannotDecide }
+                watchLater
+            }
+            VStack(spacing: 12) { back; cannotDecide; watchLater }
+        }
+        .buttonStyle(.bordered)
+    }
+
+    /// Not on the first matchup: there's nothing to take back.
+    @ViewBuilder private var back: some View {
+        if session.step > 0 {
+            Button("Back", systemImage: "arrow.backward", action: goBack).accessibilityLabel("Back to the matchup before")
+        }
+    }
+
+    private var cannotDecide: some View {
         Button("Can’t decide", systemImage: "dice") { choose(Bool.random()) }
+    }
+
+    @ViewBuilder private var watchLater: some View {
         if let onWatchLater {
             Button("Add to watchlist", systemImage: "bookmark") {
                 settling?.cancel()
                 onWatchLater()
             }
         }
+    }
+
+    /// How carefully to place it, on the first matchup and in a list long enough to matter.
+    @ViewBuilder private var pace: some View {
+        if session.step == 0 && RankingSession.canBeQuick(session.list.count) {
+            let careful = RankingSession(newTitle: session.newTitle, list: session.list).maxSteps
+            let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                paceButton("Quick", "\(RankingSession.quickMatchups) matchups, rough spot", isQuick: true)
+                paceButton("Careful", "Up to \(careful), exact spot", isQuick: false)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("How many matchups")
+        }
+    }
+
+    private func paceButton(_ name: String, _ what: String, isQuick: Bool) -> some View {
+        let isOn = session.isQuick == isQuick
+        return Button {
+            // The same title again, from the first matchup.
+            settling?.cancel()
+            picked = nil
+            onQuick(isQuick)
+            session = RankingSession(newTitle: session.newTitle, list: session.list, quick: isQuick)
+        } label: {
+            VStack(spacing: 1) {
+                Text(name).font(.subheadline.bold())
+                Text(what).font(.caption).foregroundStyle(theme.muted)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 8).padding(.vertical, 7)
+            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(isOn ? theme.accent : theme.muted.opacity(0.4), lineWidth: isOn ? 2 : 1) }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     private var filmStrip: some View {
@@ -128,10 +198,20 @@ struct MatchupView: View {
         }
     }
 
+    /// Takes back one answer: the one still being shown, if there is one.
+    private func goBack() {
+        settling?.cancel()
+        guard picked == nil else { return picked = nil }
+        guard let previous = session.previous else { return }
+        isGoingBack = true
+        withAnimation(.snappy) { session = previous }
+    }
+
     private func choose(_ preferNew: Bool) {
         guard picked == nil, let opponent = session.opponent else { return }
         picked = preferNew ? session.newTitle.id : opponent.id
         choices += 1
+        isGoingBack = false
         settling = Task {
             guard (try? await Task.sleep(for: .milliseconds(220))) != nil else { return }
             withAnimation(.snappy) {

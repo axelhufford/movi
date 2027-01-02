@@ -102,10 +102,19 @@ public struct TMDBEndpoint: Hashable, Sendable {
         TMDBEndpoint("\(isTV ? "tv" : "movie")/\(id)", ["append_to_response": "credits,watch/providers"])
     }
 
-    public static func search(_ text: String, isTV: Bool, year: String = "") -> TMDBEndpoint {
-        var query = ["query": text, "include_adult": "false"]
-        if !year.isEmpty { query["year"] = year }
-        return TMDBEndpoint("search/\(isTV ? "tv" : "movie")", query)
+    public static func search(_ text: String, isTV: Bool) -> TMDBEndpoint {
+        TMDBEndpoint("search/\(isTV ? "tv" : "movie")", ["query": text, "include_adult": "false"])
+    }
+
+    /// Films of this name, perhaps only from a year.
+    public static func film(_ name: String, _ when: FilmYear) -> TMDBEndpoint {
+        let year: [String: String] = switch when {
+        case .firstOut(let year): ["primary_release_year": year]
+        case .anyRelease(let year): ["year": year]
+        case .any: [:]
+        }
+        let search = search(name, isTV: false)
+        return TMDBEndpoint(search.path, search.query.merging(year) { $1 })
     }
 
     public func url(key: String, page: Int = 1) -> URL {
@@ -120,19 +129,23 @@ public struct TMDBEndpoint: Hashable, Sendable {
 public struct TMDBPage: Sendable {
     /// All of them, as a search or an import needs.
     public let titles: [Title]
+    /// What each is called in its own language, in the same order. Not kept in any list.
+    public let originalNames: [String]
     /// The ones to browse: those lists are walls of posters.
     public var browsable: [Title] { titles.filter { $0.poster != nil } }
     public let totalPages: Int
 
-    public init(titles: [Title], totalPages: Int) {
+    /// Without `originalNames`, they go by the same names.
+    public init(titles: [Title], originalNames: [String]? = nil, totalPages: Int) {
         self.titles = titles
+        self.originalNames = originalNames ?? titles.map(\.title)
         self.totalPages = totalPages
     }
 
     public init(_ data: Data, isTV: Bool) throws {
         struct Entry: Decodable {
             let id: Int
-            let title, name, release_date, first_air_date, poster_path: String?
+            let title, name, original_title, original_name, release_date, first_air_date, poster_path: String?
             let genre_ids: [Int]?
             let vote_average: Double?
         }
@@ -144,12 +157,15 @@ public struct TMDBPage: Sendable {
         struct Page: Decodable { let results: [Tolerant]; let total_pages: Int? }
         let page = try JSONDecoder().decode(Page.self, from: data)
         let genres = tmdbGenres(isTV: isTV)
-        titles = page.results.compactMap(\.entry).compactMap { entry in
+        let found = page.results.compactMap(\.entry).compactMap { entry -> (Title, String)? in
             guard let title = isTV ? entry.name : entry.title, !title.isEmpty else { return nil }
             let rating = entry.vote_average.flatMap { $0 == 0 ? nil : $0 }
-            return Title(id: .tmdb(entry.id), title: title, year: String(((isTV ? entry.first_air_date : entry.release_date) ?? "").prefix(4)),
-                         genre: entry.genre_ids?.first.flatMap { genres[$0] } ?? "Drama", poster: entry.poster_path, rating: rating)
+            return (Title(id: .tmdb(entry.id), title: title, year: String(((isTV ? entry.first_air_date : entry.release_date) ?? "").prefix(4)),
+                          genre: entry.genre_ids?.first.flatMap { genres[$0] } ?? "Drama", poster: entry.poster_path, rating: rating),
+                    (isTV ? entry.original_name : entry.original_title) ?? "")
         }
+        titles = found.map(\.0)
+        originalNames = found.map(\.1)
         totalPages = page.total_pages ?? 1
     }
 }

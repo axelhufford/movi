@@ -108,9 +108,10 @@ final class FirestoreBackend: SyncBackend {
     }
 
     /// The copies kept of this account's lists, newest first. One that can't be read is
-    /// left out rather than failing the rest.
-    func backups(_ uid: String) async throws -> [Backup] {
-        let found = try await profile(uid).collection("backups").getDocuments(source: .server)
+    /// left out rather than failing the rest. Labels start with a day in UTC.
+    func backups(_ uid: String, since label: String? = nil) async throws -> [Backup] {
+        let all = profile(uid).collection("backups")
+        let found = try await (label.map { all.whereField(FieldPath.documentID(), isGreaterThanOrEqualTo: $0) } ?? all).getDocuments(source: .server)
         return found.documents.compactMap { document in
             (try? document.data(as: Library.self)).map {
                 Backup(label: document.documentID, library: $0, savedAt: (document.get("savedAt") as? Timestamp)?.dateValue())

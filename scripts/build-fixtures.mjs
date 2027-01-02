@@ -5,13 +5,15 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { getScore } from "../src/core/score.mjs";
 import { computeStats } from "../src/core/stats.mjs";
 import { bestAnswer, mergeImported, parseLetterboxdRatings, ratingsFileName } from "../src/core/letterboxd.mjs";
+import { afterCheck, checksLeft, nextCheck, readChecks, stillFits } from "../src/core/checks.mjs";
+import { compareChoices, compareLink } from "../src/core/compare.mjs";
 import { createSession, positionIn, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
 import { activityItems, likedWhat, unseen, visibleLikers } from "../src/core/likes.mjs";
 import { cleanReview, hasSlur, reviewId, reviewLength, reviewProblem, reviewRankChanges, titleReviews } from "../src/core/reviews.mjs";
 import { countryName, watchOptions, watchRegion } from "../src/core/watch.mjs";
-import { diaryMonths, seenBefore, validDay, watchFacts, watchesOf, withChange, withWatch, withoutWatch } from "../src/core/diary.mjs";
+import { afterRanking, daysBefore, diaryMonths, diaryYears, monthAfter, monthWeeks, rankedLately, rankedOn, totalsLine, yearTotals, seenBefore, validDay, watchFacts, watchesOf, withChange, withWatch, withoutWatch } from "../src/core/diary.mjs";
 import { countGenres, moveRows, titleGenres, wholeListMove } from "../src/core/genres.mjs";
 import { readPost } from "../src/core/feed.mjs";
 import { searchTitles, titleKey } from "../src/core/search.mjs";
@@ -456,3 +458,76 @@ const shared = [
 const LINK = "https://movirank.com/u/a_longer_username";
 write("share", shared.map(([title, rank, total, isTV, name]) => ({ title, rank, total, isTV, name, link: LINK,
   caption: shareCaption({ movie: title, rank, total, isTV, score: getScore(rank - 1, total) }, name, LINK) })));
+
+// Quick placing. Lists shorter than 16 are placed carefully whatever was asked.
+const quickCases = [];
+for (let n = 0; n < 80; n++) {
+  const list = shuffled(titles(1, n < 24 ? n : int(n % 10 === 0 ? 900 : 120))), newMovie = title(5000 + int(5));
+  const steps = [], choices = [];
+  let s = createSession(newMovie, list, { quick: true });
+  while (!s.done) {
+    steps.push({ compareId: s.compareMovie.id, maxSteps: s.maxSteps, phase: s.phase });
+    choices.push(rand() < 0.5);
+    s = recordChoice(s, choices.at(-1));
+  }
+  quickCases.push({ newMovie: { id: newMovie.id, genre: newMovie.genre }, list: list.map(m => ({ id: m.id, genre: m.genre })), choices, steps, insertIndex: s.insertIndex, rough: !!s.rough });
+}
+write("quick", quickCases);
+
+// Does this look right? What is asked, whether it still fits a changed list, and the day's count.
+const asks = [];
+for (let n = 0; n < 120; n++) {
+  const list = shuffled(titles(1, n < 14 ? n : int(60))).map(m => ({ id: m.id }));
+  const rough = n % 3 ? [] : list.filter(() => int(8) === 0).map(m => String(m.id));
+  const asked = [];
+  // Some already asked, by asking them.
+  for (let k = int(n % 10 === 9 ? 80 : 12); k > 0; k--) { const c = nextCheck(list, asked, rough, () => rand()); if (c) asked.push(c.question); }
+  const random = n % 7 === 0 ? 0.9999999999 : n % 7 === 1 ? 0 : rand();
+  const check = nextCheck(list, asked, rough, () => random);
+  const changed = [...list];
+  if (changed.length && n % 2) changed.splice(int(changed.length), 1);
+  asks.push({ list: ids(list), asked, rough, random, question: check && check.question, isRough: !!(check && check.rough), above: check && check.above ? check.above.id : null,
+    changed: ids(changed), fits: !!check && stillFits(check, changed, rough) });
+}
+const days = ["2027-01-01", "2027-01-02", "2027-01-03"], countCases = [];
+for (let n = 0; n < 30; n++) {
+  let checks = readChecks(null).movies;
+  const notes = Array.from({ length: int(8) }, () => ({ day: days[int(3)], question: int(4) ? "q" + int(4) : null })).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
+  for (const { day, question } of notes) checks = afterCheck(checks, day, question);
+  countCases.push({ notes, checks, left: days.map(day => checksLeft(checks, day)) });
+}
+write("checks", [...asks.map(ask => ({ ask })), ...countCases.map(day => ({ day }))]);
+
+// Comparing: the link, and how many of a list's titles others can know.
+write("compare", [
+  ...[["ann", false], ["ann", true], ["movie_fan_2", true]].map(([username, isTV]) => ({ username, isTV, link: compareLink(username, isTV) })),
+  ...[0, 4, 5, 6, 11, 23].map(n => titles(1, n)).concat([[{ id: 0 }, { id: -3 }, { id: "custom_x" }, { id: 7 }]]).map(list => ({ list: ids(list), count: compareChoices(list).length })),
+]);
+
+// Filling the diary in by ranking, and looking back through it.
+const afterCases = [];
+for (const isNew of [true, false]) for (const isTV of [false, true]) for (const isLogged of [false, true]) for (const choice of ["on", "off", null])
+  for (const [before, today] of [[9, 0], [10, 0], [10, 1], [10, 2], [300, 7]]) {
+    const given = { isNew, isTV, before, today, choice, isLogged };
+    afterCases.push({ ...given, does: afterRanking(given) });
+  }
+const countedCases = [null, { day: "2027-01-02", count: 2 }, { day: "2027-01-01", count: 2 }].map(kept => ({ kept, day: "2027-01-02", count: rankedOn(kept, "2027-01-02") }));
+const weekCases = ["2026-12", "2027-01", "2027-02", "2024-02", "2026-02", "1900-02", "1888-01"].flatMap(month => [0, 1, 6].map(first => ({ month, first, weeks: monthWeeks(month, first) })));
+const shiftCases = [["2026-12", 1], ["2027-01", -1], ["2026-06", 0], ["2026-03", -15], ["2026-03", 22]].map(([month, by]) => ({ month, by, is: monthAfter(month, by) }));
+const backCases = [["2027-01-02", 7], ["2024-03-01", 1], ["2026-03-01", 1], ["2026-03-09", 1], ["2026-11-02", 1]].map(([day, n]) => ({ day, n, is: daysBefore(day, n) }));
+const yearCases = monthCases.slice(0, 8).map(({ entries: bare }) => {
+  const entries = bare.map((e, i) => ({ ...e, rewatch: i % 3 === 0 })), years = diaryYears(entries, "2027-01-02");
+  return { entries, today: "2027-01-02", years, totals: years.map(y => yearTotals(entries, y)), lines: years.map(y => totalsLine(yearTotals(entries, y))) };
+});
+const many = Array.from({ length: 21 }, (_, i) => 1000 + i);
+const week = [{ day: "2026-12-24", ids: [1, 2] }, { day: "2026-12-28", ids: [1, 2, 3, 9] }, { day: "2026-12-30", ids: [1, 2, 3, 4, "custom_a"] }, { day: "2027-01-01", ids: [1, 2, 3, 4, 5, "custom_a"] }];
+const latelyCases = [
+  { ranked: [7, 1, 5, 2, 4, "custom_a", 3, 9, 6], copies: week, entries: [], leftOut: [] },
+  { ranked: [7, 1, 5, 2, 4, "custom_a", 3, 6], copies: week, entries: [{ titleId: 5, isTV: false }, { titleId: 7, isTV: true }], leftOut: ["custom_a", "6"] },
+  { ranked: [1, 2, ...many], copies: week, entries: [], leftOut: [] },
+  { ranked: [1, 2, ...many.slice(1)], copies: week, entries: [], leftOut: [] },
+  { ranked: [1, 2], copies: [], entries: [], leftOut: [] },
+  { ranked: [1, 2, 8], copies: [{ day: "2026-12-25", ids: [1, 2] }, { day: "2026-12-26", ids: [1, 2, 8] }], entries: [], leftOut: [] },
+  { ranked: [1, 2, 8], copies: [{ day: "2027-01-03", ids: [1, 2] }], entries: [], leftOut: [] },
+].map(c => ({ ...c, today: "2027-01-02", found: rankedLately({ ...c, today: "2027-01-02" }) }));
+write("lookback", [{ after: afterCases }, { counted: countedCases }, { weeks: weekCases }, { months: shiftCases }, { back: backCases }, { years: yearCases }, { lately: latelyCases }]);

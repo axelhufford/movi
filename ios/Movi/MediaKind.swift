@@ -6,5 +6,6 @@ nonisolated enum MediaKind: String, CaseIterable, Identifiable {
     var noun: String { self == .movies ? "movie" : "TV show" }
     var nouns: String { self == .movies ? "movies" : "TV shows" }
     var ranked: ListName { self == .movies ? .movies : .tvShows }
+    var rough: WritableKeyPath<RoughSpots, Set<String>> { self == .movies ? \.movies : \.tvShows }
     var watchlist: ListName { self == .movies ? .watchlist : .tvWatchlist }
 }

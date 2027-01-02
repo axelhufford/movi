@@ -48,6 +48,20 @@ public struct ShareItem: Hashable, Identifiable, Sendable {
     }
 }
 
+/// Titles a visitor ranks to compare with someone.
+public let compareTitles = 5
+
+/// Where anyone can rank five of this person's titles and see how well they match, with or
+/// without the app. The website's page: WebLink leaves it alone.
+public func compareLink(username: String, isTV: Bool) -> URL {
+    URL(string: "https://movirank.com/compare/\(username)\(isTV ? "?type=tv" : "")")!
+}
+
+/// How many of a list's titles others can know: TMDB's own, without typed-in ones.
+public func comparable(_ list: [Title]) -> Int {
+    list.count { if case .tmdb(let id) = $0.id { id > 0 } else { false } }
+}
+
 /// Someone's rankings on the website. The home page when nobody else may see them: a
 /// link to a locked page helps no one.
 public func rankingsLink(username: String?, uid: String?, isPrivate: Bool, isTV: Bool) -> URL {

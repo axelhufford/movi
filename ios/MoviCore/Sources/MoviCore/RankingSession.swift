@@ -1,9 +1,13 @@
 import Foundation
 
 /// Finds a new title's place by binary search: first among titles of its genre
-/// when there are enough of them, then across the whole list.
+/// when there are enough of them, then across the whole list. Quick placing asks only a
+/// few times in a long list, without the genre step, and takes the middle of what's left.
 public struct RankingSession: Sendable {
     public static let genreMinPeers = 3
+    /// Quick placing asks this many at most. Shorter lists never need more anyway.
+    public static let quickMatchups = 4
+    public static func canBeQuick(_ count: Int) -> Bool { count >= 1 << quickMatchups }
 
     public enum Phase: Int, Sendable { case genre = 1, overall = 2 }
 
@@ -17,12 +21,17 @@ public struct RankingSession: Sendable {
     public private(set) var opponent: Title?
     /// Where the new title belongs, set once the session is done.
     public private(set) var insertIndex: Int?
+    public let isQuick: Bool
+    /// Whether that place is a guess among a few.
+    public private(set) var isRough = false
 
     private let peers: [Title]
     private var low = 0
     private var high: Int
     private var mid = 0
     private var genreSteps = 0
+    /// Every answer so far, to go back by.
+    private var answers: [Bool] = []
 
     public var isDone: Bool { insertIndex != nil }
 
@@ -32,10 +41,12 @@ public struct RankingSession: Sendable {
         return list.firstIndex { $0.id == opponent.id }
     }
 
-    public init(newTitle: Title, list: [Title]) {
+    /// `quick` only counts in a list long enough for it.
+    public init(newTitle: Title, list: [Title], quick: Bool = false) {
         self.newTitle = newTitle
         self.list = list
-        let sameGenre = newTitle.genre.isEmpty ? [] : list.filter { $0.genre == newTitle.genre }
+        isQuick = quick && Self.canBeQuick(list.count)
+        let sameGenre = newTitle.genre.isEmpty || isQuick ? [] : list.filter { $0.genre == newTitle.genre }
         if sameGenre.count >= Self.genreMinPeers {
             peers = sameGenre
             phase = .genre
@@ -46,16 +57,26 @@ public struct RankingSession: Sendable {
             peers = []
             phase = nil
             high = list.count
-            maxSteps = Self.steps(list.count)
+            maxSteps = isQuick ? Self.quickMatchups : Self.steps(list.count)
         }
         advance()
     }
 
     public mutating func choose(preferNew: Bool) {
         guard !isDone else { return }
+        answers.append(preferNew)
         step += 1
         if preferNew { high = mid } else { low = mid + 1 }
         advance()
+    }
+
+    /// As it was before the last answer. Nil before the first. The website keeps it in
+    /// `previous` (src/core/ranking.mjs).
+    public var previous: RankingSession? {
+        guard !answers.isEmpty else { return nil }
+        var session = RankingSession(newTitle: newTitle, list: list, quick: isQuick)
+        for answer in answers.dropLast() { session.choose(preferNew: answer) }
+        return session
     }
 
     /// Where it goes in the list as it is now, which may have changed since it began:
@@ -80,6 +101,9 @@ public struct RankingSession: Sendable {
             opponent = peers[mid]
         } else if low >= high {
             finish(at: low)
+        } else if isQuick && step >= Self.quickMatchups {
+            isRough = true
+            finish(at: (low + high) / 2)
         } else {
             mid = (low + high) / 2
             opponent = list[mid]

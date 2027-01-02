@@ -109,6 +109,13 @@ export function createCloud({ db, firebase, identity, documents, token, hasCard 
       await Promise.all(old.map(id => backups(uid).doc(id).delete()));
     },
 
+    // The copies labelled `since` or later, oldest first: only as many of them as needed,
+    // since each is whole. Labels are days in UTC.
+    async backupsSince(uid, since) {
+      const found = await backups(uid).where(firebase.firestore.FieldPath.documentId(), ">=", since).get({ source: "server" });
+      return found.docs.map(d => ({ label: d.id, data: d.data() })).sort((a, b) => (a.label < b.label ? -1 : 1));
+    },
+
     async listBackups(uid) {
       const all = await backups(uid).get({ source: "server" });
       return all.docs.map(d => ({ label: d.id, data: d.data() })).sort((a, b) => b.label.localeCompare(a.label));

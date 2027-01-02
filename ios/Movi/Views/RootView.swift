@@ -13,6 +13,7 @@ struct RootView: View {
     @Environment(\.requestReview) private var requestReview
     @State private var screen = Screen.browse
     @State private var ranker: Ranker
+    @State private var questions: PlaceQuestions
     /// A new one shows a list from its start, not a page left open over it.
     @State private var visits = 0
     @State private var movies = BrowseModel(kind: .movies)
@@ -28,9 +29,12 @@ struct RootView: View {
     /// Waits for a matchup, a card or something being written that's already open.
     @State private var arrived: Opened?
     @Environment(\.accessibilityVoiceOverEnabled) private var isReadAloud
+    /// The notice last read out.
+    @State private var announced = 0
 
     init(store: LibraryStore, link: Binding<WidgetLink?>, webLink: Binding<WebLink?> = .constant(nil)) {
         _ranker = State(initialValue: Ranker(store: store))
+        _questions = State(initialValue: PlaceQuestions(store: store))
         _link = link
         _webLink = webLink
     }
@@ -87,12 +91,14 @@ struct RootView: View {
         .task(id: ranker.ratingMoments) {
             guard ranker.ratingMoments > 0 else { return }
             try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled, ranker.matchup == nil else { return }
+            guard !Task.isCancelled, ranker.matchup == nil, ranker.explaining == nil else { return }
             requestReview()
         }
+        .onAppear { ranker.social = social }
         // Outside the sheets, so what they show has it too.
         .tint(Theme.of(ranker.kind).accent)
         .environment(ranker)
+        .environment(questions)
         .task(id: store.status) {
             switch store.status {
             case .waiting: await account.stopIfDeleted()
@@ -112,9 +118,14 @@ struct RootView: View {
             await social.keepReviewRanks(movies: store.ranked(.movies), tv: store.ranked(.tv))
         }
         .sensoryFeedback(.success, trigger: ranker.said)
-        .task(id: ranker.said) {
+        .task(id: [ranker.said, ranker.explaining == nil ? 0 : 1]) {
             guard let notice = ranker.notice else { return }
-            announce(notice)
+            if announced != ranker.said {
+                announced = ranker.said
+                announce(notice)
+            }
+            // It waits behind the question.
+            if ranker.explaining != nil { return }
             // With VoiceOver, one with buttons stays until it's used or closed: there's no
             // finding them in a few seconds.
             if ranker.offersMore && isReadAloud { return }
@@ -165,8 +176,8 @@ extension RootView {
 
 private extension Ranker {
     /// Whether the notice comes with something to do next.
-    var offersMore: Bool { shareable != nil || reviewable != nil || loggable != nil }
-    var isShowingScreen: Bool { matchup != nil || sharing != nil || reviewing != nil || writing > 0 }
+    var offersMore: Bool { shareable != nil || reviewable != nil || note != nil || canChangeAnswer }
+    var isShowingScreen: Bool { matchup != nil || sharing != nil || reviewing != nil || explaining != nil || logging != nil || writing > 0 }
 }
 
 /// The matchup, share card and review, wherever they were asked for. Only the screen on
@@ -177,10 +188,11 @@ private struct RankerScreens: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .fullScreenCover(item: Binding { isOnTop ? ranker.matchup : nil } set: { ranker.matchup = $0 }) { matchup in
+            .fullScreenCover(item: Binding { isOnTop ? ranker.matchup : nil } set: { ranker.matchup = $0 }, onDismiss: ranker.matchupClosed) { matchup in
                 let title = matchup.session.newTitle
                 let canWait = !ranker.isRanked(title.id, in: matchup.kind) && !ranker.isOnWatchlist(title.id, in: matchup.kind)
                 MatchupView(session: matchup.session, kind: matchup.kind,
+                            onQuick: { ranker.isQuick = $0 },
                             onWatchLater: canWait ? { ranker.watchLater(title, in: matchup.kind) } : nil) { session in
                     ranker.finish(session, in: matchup.kind)
                 }
@@ -188,6 +200,16 @@ private struct RankerScreens: ViewModifier {
             .sheet(item: Binding { isOnTop ? ranker.sharing : nil } set: { ranker.sharing = $0 }) { ShareCardView(item: $0) }
             .sheet(item: Binding { isOnTop ? ranker.reviewing : nil } set: { ranker.reviewing = $0 }) {
                 ReviewEditor(title: $0.title, kind: $0.kind, mine: nil, lookUp: true)
+            }
+            .sheet(item: Binding { isOnTop ? ranker.logging : nil } set: { ranker.logging = $0 }) {
+                NotedWatch(note: $0).presentationDetents([.medium, .large])
+            }
+            .alert("New movies go in your diary", isPresented: Binding { isOnTop && ranker.explaining != nil } set: { if !$0 { ranker.explaining = nil } },
+                   presenting: ranker.explaining) { note in
+                Button("OK") { ranker.answerDiary(.on, for: note) }
+                Button("Don’t add them", role: .cancel) { ranker.answerDiary(.off, for: note) }
+            } message: { _ in
+                Text("A new movie you rank is added for that day. You can change the day, take it out, or turn this off in your diary. Anyone who can see your lists can see your diary.")
             }
     }
 }
@@ -276,6 +298,7 @@ private struct MainToolbar<Switcher: View>: ViewModifier {
                         Logo(kind: ranker.kind, size: 25)
                         Logo(kind: ranker.kind, size: 21)
                         Logo(kind: ranker.kind, size: 18)
+                        Logo(kind: ranker.kind, size: 15)
                     }
                 }
             }
@@ -292,7 +315,7 @@ private struct NoticeBar: ViewModifier {
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom) {
             if let notice = ranker.notice {
-                let hasActions = ranker.shareable != nil || (ranker.reviewable != nil && social.state == .ready) || (ranker.loggable != nil && social.keepsDiary)
+                let hasActions = ranker.shareable != nil || (ranker.reviewable != nil && social.state == .ready) || (ranker.note != nil && social.keepsDiary) || ranker.canChangeAnswer
                 // One line when it all fits; otherwise the words above and the buttons below,
                 // so a long title never squeezes a button's label onto two lines.
                 ViewThatFits(in: .horizontal) {
@@ -301,11 +324,13 @@ private struct NoticeBar: ViewModifier {
                         if hasActions { actions }
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(notice).padding(.top, hasActions ? 10 : 0)
+                        Text(notice).fixedSize(horizontal: false, vertical: true).padding(.top, hasActions ? 10 : 0)
                         if hasActions { actions }
                     }
                 }
                 .font(.subheadline.bold()).foregroundStyle(.white)
+                // Larger than this, the buttons lose their words and cover the screen.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .buttonStyle(.plain)
                 .padding(.leading, 18).padding(.trailing, hasActions ? 10 : 18).padding(.vertical, hasActions ? 2 : 12)
                 .background(Theme.of(ranker.kind).fill, in: .rect(cornerRadius: 22))
@@ -315,23 +340,39 @@ private struct NoticeBar: ViewModifier {
         }
     }
 
-    /// What can be done next with the title just ranked: in a row, with less said when
-    /// there isn't the width, or one under another when the words are large.
+    /// What can be done next with the title just ranked: in a row, or two when there isn't
+    /// the width, with less said if need be, or one under another when the words are large.
     private var actions: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { buttons() }
-            HStack(spacing: 10) { buttons(isShort: true) }
-            VStack(alignment: .leading, spacing: 0) { buttons() }
+            HStack(spacing: 10) { first(); second }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) { first() }
+                HStack(spacing: 10) { second }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) { first(isShort: true) }
+                HStack(spacing: 10) { second }
+            }
+            VStack(alignment: .leading, spacing: 0) { first(); second }
         }
     }
 
-    @ViewBuilder private func buttons(isShort: Bool = false) -> some View {
+    /// Paired so that two rows keep their words on the smallest iPhone.
+    @ViewBuilder private func first(isShort: Bool = false) -> some View {
         if let item = ranker.shareable {
             Button {
                 withAnimation { ranker.notice = nil }
                 ranker.sharing = item
             } label: { pill("Share", "square.and.arrow.up") }
         }
+        if let note = ranker.note, social.keepsDiary {
+            let label = note.entry == nil ? "Add to diary" : "Edit diary"
+            Button { ranker.openDiary(note) } label: { pill(isShort ? nil : label, note.entry == nil ? "calendar.badge.plus" : "calendar") }
+                .accessibilityLabel("\(label), \(note.title.title)")
+        }
+    }
+
+    @ViewBuilder private var second: some View {
         if let target = ranker.reviewable, social.state == .ready {
             Button {
                 withAnimation { ranker.notice = nil }
@@ -339,18 +380,8 @@ private struct NoticeBar: ViewModifier {
             } label: { pill("Review", "text.bubble") }
                 .accessibilityLabel("Review \(target.title.title)")
         }
-        if let target = ranker.loggable, social.keepsDiary {
-            Button {
-                withAnimation { ranker.notice = nil }
-                Task {
-                    // Whether it was watched before takes the diary to know.
-                    if social.diary == nil { await social.loadDiary() }
-                    let seen = seenBefore(social.diary ?? [], title: target.title.id, isTV: target.kind == .tv)
-                    let said = await social.logWatch(target.title, isTV: target.kind == .tv, day: dayOf(.now), rewatch: seen)
-                    withAnimation { ranker.notice = said ?? "Added to your diary" }
-                }
-            } label: { pill(isShort ? nil : "Watched today", "calendar.badge.plus") }
-                .accessibilityLabel("Log \(target.title.title) as watched today")
+        if ranker.canChangeAnswer {
+            Button { withAnimation { ranker.changeAnswer() } } label: { pill("Change answer", "arrow.uturn.backward") }
         }
         if isReadAloud {
             Button { withAnimation { ranker.notice = nil } } label: { pill(nil, "xmark") }.accessibilityLabel("Close")
@@ -405,6 +436,8 @@ struct ProblemLabel: View {
 struct TitleRow: View {
     let title: Title
     let theme: Theme
+    /// A label after what it is.
+    var tag: String?
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
@@ -412,11 +445,24 @@ struct TitleRow: View {
             Poster(title: title, size: "w154").frame(width: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title.title).font(.system(.body, design: .serif, weight: .semibold)).lineLimit(textSize.isAccessibilitySize ? nil : 2)
-                Text([title.year, title.genre].filter { !$0.isEmpty }.joined(separator: " · "))
+                let what = [title.year, title.genre].filter { !$0.isEmpty }.joined(separator: " · ")
+                if let tag {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) { Text(what).lineLimit(1); label(tag) }
+                        VStack(alignment: .leading, spacing: 3) { Text(what); label(tag) }
+                    }
                     .font(.caption).foregroundStyle(theme.muted)
+                } else {
+                    Text(what).font(.caption).foregroundStyle(theme.muted)
+                }
             }
             Spacer(minLength: 0)
         }
+    }
+
+    private func label(_ words: String) -> some View {
+        Text(words).padding(.horizontal, 7).padding(.vertical, 1)
+            .overlay { Capsule().strokeBorder(theme.muted, style: StrokeStyle(lineWidth: 1, dash: [3, 2])) }
     }
 }
 
@@ -426,7 +472,11 @@ struct RankedRow: View {
     let total: Int
     let title: Title
     let theme: Theme
+    /// Placed quickly, so its place is a guess.
+    var isRough = false
     @Environment(\.dynamicTypeSize) private var textSize
+
+    private var row: some View { TitleRow(title: title, theme: theme, tag: isRough ? "Rough spot" : nil) }
 
     var body: some View {
         // Large words need the whole width for the title.
@@ -437,12 +487,12 @@ struct RankedRow: View {
                     Spacer()
                     points
                 }
-                TitleRow(title: title, theme: theme)
+                row
             }
         } else {
             HStack(spacing: 12) {
                 place.frame(minWidth: 28)
-                TitleRow(title: title, theme: theme)
+                row
                 points
             }
         }
@@ -454,7 +504,7 @@ struct RankedRow: View {
         Text(formatScore(value)).font(.headline.monospacedDigit()).foregroundStyle(theme.score(value))
     }
 
-    static func spoken(_ index: Int, of total: Int, _ title: Title) -> String {
-        "Number \(index + 1), \(title.title), score \(formatScore(score(index: index, total: total)))"
+    static func spoken(_ index: Int, of total: Int, _ title: Title, isRough: Bool = false) -> String {
+        "Number \(index + 1), \(title.title), score \(formatScore(score(index: index, total: total)))\(isRough ? ", rough spot" : "")"
     }
 }

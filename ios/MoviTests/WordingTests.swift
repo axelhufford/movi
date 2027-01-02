@@ -24,5 +24,6 @@ struct WordingTests {
 
     @Test func rankedRowsAreReadWithPlaceAndScore() {
         #expect(RankedRow.spoken(0, of: 3, Title(id: .tmdb(1), title: "Heat")) == "Number 1, Heat, score 10.0")
+        #expect(RankedRow.spoken(2, of: 3, Title(id: .tmdb(1), title: "Heat"), isRough: true) == "Number 3, Heat, score 0.0, rough spot")
     }
 }

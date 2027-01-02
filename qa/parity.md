@@ -62,13 +62,13 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Add to watchlist | Hidden if ranked or on the watchlist | The same | same |  |
 | Cancel | A button at the bottom, or Escape; no message | A button at the top; no message | same |  |
 | Looking at a title during a matchup | No | An info button on each card | only in the app |  |
-| Taking back one answer | Back, and “Change answer” in the message after the last one | No | only on the website | To do in the app. |
-| Quick or careful | From 16 titles, on the first matchup. Quick stops after four and marks the title “Rough spot” in that browser | Always careful | only on the website | To do in the app. |
+| Taking back one answer | Back, and “Change answer” in the message after the last one | The same | same | In the app from the next version. Held by shared cases. |
+| Quick or careful | From 16 titles, on the first matchup. Quick stops after four and marks the title “Rough spot” in that browser | The same, marked on that phone | same | In the app from the next version. Held by shared cases. The marks are never in the profile. |
 | The list changes on another device meanwhile | The title goes below the nearest one it lost to | The same | same | Shared cases, replayed only by the website’s tests so far. |
 | After ranking | “Heat ranked #3 (8.6).” | The same | same |  |
 | After re-ranking | “Heat re-ranked #3 (8.6).” | The same | same |  |
 | Only one title | “That’s your only ranked movie.” | The same | same |  |
-| Buttons in that message | Share, Review | Share, Review, Watched today | only in the app | Only Watched today. |
+| Buttons in that message | Share, Add to diary or Edit diary, Review, Change answer | The same | same | Under Diary below is which. |
 | How long it stays | 6 seconds | 6 seconds, longer for long messages, or until used with VoiceOver | same |  |
 | Rating request for the App Store | No | After the 10th, 50th and 200th new title | only in the app | It is about the app. |
 
@@ -89,11 +89,11 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Re-rank | In search, the details and the title’s page | Swipe, search and the title’s page | different on purpose | Swiping belongs to the phone. |
 | Remove | “Remove Heat? It leaves your ranking. You can rank it again later.” | The same | same | The website’s full title page has no Remove; its list and details do. |
 | Clear all | Yes, with a question | No | only on the website | The app’s message about a deleted account says the rankings are “yours to keep or clear”; there it is one title at a time. |
-| Does this look right? | From 10 titles: up to two questions a day about neighbors or a rough spot | No | only on the website | To do in the app. |
+| Does this look right? | From 10 titles: up to two questions a day about neighbors or a rough spot | The same | same | In the app from the next version. Held by shared cases. Each device keeps its own count. |
 | Long lists | The first 50, then “Show all” | All of it | different on purpose | The website draws less at once. |
 | Searching your own ranking | No | From 12 titles | only in the app |  |
 | Share and Share card above the list | Yes | No; share from a title’s row or page | only on the website |  |
-| Compare with me | A link, `/compare/<username>`, to rank five of someone’s titles without an account | No; the link opens the website | only on the website | Public accounts with five titles or more. To do in the app. |
+| Compare with me | A link, `/compare/<username>`, to rank five of someone’s titles without an account | Compare, in the menu in My Ranking, shares the link; the page itself opens on the website | different on purpose | Public accounts with five titles or more; the app leaves typed-in titles out of the five. In the app from the next version. |
 | Private / Public button above the list | Yes | No; the switch is in Account | only on the website | The same setting as the switch in Account, which both have. |
 
 ## Watchlist
@@ -140,12 +140,16 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Taking an entry out | Remove from diary | The same | same |  |
 | On a title’s page | Every watch | The first 5, “and 3 more” | different on purpose | Less scrolling on a phone. |
 | Without a username | Works | The same | same |  |
-| Your whole diary | My Diary, from My Ranking, and a Diary tab on your profile; newest 1,000, by month | My Diary, from My Ranking and your profile; newest 1,000, by month | same | Rows, order and changes are held by shared cases. |
+| Your whole diary | My Diary, from a calendar button beside Account and in My Ranking, and a Diary tab on your profile; newest 1,000 | My Diary, from a calendar button in My Ranking and from your profile; newest 1,000 | same | Rows, order and changes are held by shared cases. |
+| Month and Year | A calendar of posters for each month, where a day can be chosen; a year with totals, rewatches and every watch | The same | same | Held by shared cases. Weeks start as they do where the person is. |
+| Ranking a new movie | “Added to your diary for today.”, explained before the first one | The same | same | Held by shared cases. Only offered for shows, re-ranking, a title the diary has, the first 10 movies and from the third new movie in a day. Never for an import. |
+| Turning that off | “Add new movies when I rank them”, in My Diary, for that browser | The same, for that phone | same | Kept on the device, so each one asks once. |
+| Add movies you ranked this past week | In My Diary; each with a likely day, from the daily copies, to add or leave out | The same | same | Held by shared cases. One taken out of the diary isn’t offered again on that device. The day can be one early: the daily copy is made once a day, and not always before the first ranking. The website also shows “Added to your diary”; the app only reads it out. More than 20 from one day are taken for an import and left out. |
 | Changing a watch from the diary | Change on each row, with the day, Seen it before and Remove from diary | Swipe a row for Change and Remove | different on purpose | Swiping belongs to the phone. |
 | A change that doesn’t save | The window stays open with what was entered | The window has closed; the row goes back to what it was | different on purpose | The message is the same. |
-| Your own diary, empty | “Nothing logged yet. Log a watch from any title’s page.” | The same, and “or right after ranking it” | different on purpose | Only the app offers Watched today after ranking. |
+| Your own diary, empty | “Nothing logged yet. Rank a new movie, or log a watch from any title’s page.” | The same | same |  |
 | Someone else’s diary | A Diary tab on their profile, newest 500 | A Diary button on their profile, newest 500 | same |  |
-| Someone else’s, empty | “Nothing logged yet.” | “Nothing logged yet”, “Watches they log will show here.” | different on purpose | The app’s empty screens have a second line. |
+| Someone else’s, empty | “Nothing logged yet.” | The same | same |  |
 | Who can see it | Whoever can see the lists | The same | same |  |
 
 ## Reviews
@@ -287,8 +291,8 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Introduction | “Bring in the movies you’ve rated on Letterboxd. …” | The same, with three steps | same |  |
 | Choosing the file | Choose file | The same | same |  |
 | What it reads | The same files, columns and stars; a ZIP is told by its contents | The same | same |  |
-| Finding a film | By name and the year it first came out | The first answer for any release that year, which can be the original of a remake | needs fixing | The app is to follow: `next-app-version.md`. |
-| Going private when picking a username | In the same save | A moment after | needs fixing | The same. |
+| Finding a film | By name and the year it first came out | The same | same | In the app from the next version. |
+| Going private when picking a username | In the same save | The same | same | In the app from the next version. |
 | Problems with the file | “This ZIP file has no ratings.csv. Is it Letterboxd’s export?” and so on | The same | same |  |
 | Merge | Merge, or Import into an empty list | Add 12 movies | same | The same placing. |
 | Replace all | Yes, with a question | No | only on the website | On purpose, says the app’s code: it only adds. |
@@ -325,7 +329,7 @@ Checked against the home page, `iphone.html`, `support.html`, `how-it-works.html
 | Creating an account with an email address | No. The app’s page says “Sign in with Apple, Google or email”, which is true for an account that exists. |
 | Light and dark switch | No. |
 | Post on X | No. |
-| Back and Change answer, Quick or careful, Does this look right?, Compare with me | No. The help pages say they are on the website. |
+| The page a Compare link opens | No. The help pages say it is on the website, and say the same of Back, Quick or careful and “Does this look right?” until the next app version is out. |
 
 **Only in the app**
 
@@ -334,7 +338,6 @@ Checked against the home page, `iphone.html`, `support.html`, `how-it-works.html
 | Home Screen widgets | No. `llms.txt` lists them under iPhone. |
 | Notifications | No. `llms.txt` lists them under iPhone, and the privacy page speaks of an iPhone. |
 | Searching your own ranking | No. |
-| Watched today, right after ranking | No. |
 | A look at a title during a matchup | No. |
 | Invite from Contacts | No. Only the app’s page mentions contacts. |
 | Newer version notice and rating request | No. They are about the app. |
