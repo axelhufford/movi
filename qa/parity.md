@@ -287,8 +287,8 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Introduction | “Bring in the movies you’ve rated on Letterboxd. …” | The same, with three steps | same |  |
 | Choosing the file | Choose file | The same | same |  |
 | What it reads | The same files, columns and stars; a ZIP is told by its contents | The same | same |  |
-| Finding a film | By name and the year it first came out | The first answer for any release that year, which can be the original of a remake | needs fixing | The app is to follow: `next-app-version.md`. |
-| Going private when picking a username | In the same save | A moment after | needs fixing | The same. |
+| Finding a film | By name and the year it first came out | The same | same | In the app from the next version. |
+| Going private when picking a username | In the same save | The same | same | In the app from the next version. |
 | Problems with the file | “This ZIP file has no ratings.csv. Is it Letterboxd’s export?” and so on | The same | same |  |
 | Merge | Merge, or Import into an empty list | Add 12 movies | same | The same placing. |
 | Replace all | Yes, with a question | No | only on the website | On purpose, says the app’s code: it only adds. |

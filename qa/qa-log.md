@@ -9,7 +9,7 @@ What was found in a full check of the website and the iPhone app, and what becam
 - **Severity**: data loss or privacy; broken (something doesn’t work); mismatch (it says something untrue, or the website and the app differ); polish.
 - **Status**: *fixed* means the change is in the code on the branch `qa-pass-2026-12`, or for rows 68 and 72 the one after it, not that people have it yet. *Partly fixed* says what is left. *Left for the owner* needs a decision. *Not a problem* was looked into and dropped.
 - “Not tried” in a note means the fix was read and built, or tested without a screen, but nobody saw it work.
-- 270 rows: 260 fixed, 6 partly fixed, 1 left for the owner, 3 not a problem or left on purpose. Rows 216 to 267 were found by reviewing the fixes themselves and by the last full passes, and 268 to 270 in January 2027.
+- 271 rows: 263 fixed, 4 partly fixed, 1 left for the owner, 3 not a problem or left on purpose. Rows 216 to 267 were found by reviewing the fixes themselves and by the last full passes, and 268 to 270 in January 2027.
 
 ## How to pick it up again
 
@@ -290,9 +290,10 @@ What was found in a full check of the website and the iPhone app, and what becam
 | 265 | website | Sign out | a page left open from the older version | It could put the lists back a moment after signing out in a new page. | data loss or privacy | fixed | Can only happen around the release. Checked in a model of many tabs. |
 | 266 | website | Any page | two tabs, shared browser | A film taken off, then ranked again in one tab just as another tab signed in, was dropped. | data loss or privacy | fixed | Came in with the fixes on this branch. Checked in Chromium. |
 | 267 | website | Sign out | any | Take a film off, sign out within about 2 seconds, rank it again signed out, then sign in: it can disappear. | data loss or privacy | left for the owner | Rare, and the live website does it too. The likely fix changes every sign-in, so it needs its own testing. |
-| 268 | both | Picking a username | new accounts | Choosing “Followers you approve” took effect a moment after the account was made, and not at all if the page was closed first. | data loss or privacy | partly fixed | Website fixed on `website-review-fixes`, checked in Chromium. The app is in `next-app-version.md`. |
-| 269 | both | Letterboxd import | remakes | A remake came in as the original, or was dropped if the original was in the file too. | broken | partly fixed | The same. |
+| 268 | both | Picking a username | new accounts | Choosing “Followers you approve” took effect a moment after the account was made, and not at all if the page was closed first. | data loss or privacy | fixed | Website fixed on `website-review-fixes`, checked in Chromium. App fixed on `app-important-fixes`, checked in a simulator; not on phones yet. |
+| 269 | both | Letterboxd import | remakes | A remake came in as the original, or was dropped if the original was in the file too. | broken | fixed | The same. |
 | 270 | website | Profiles and Feed |  | An odd field in someone’s profile could take the page down. | broken | fixed | Other people’s fields are checked, and an error stays in its part of the page. Checked in Chromium. |
+| 271 | app | Notifications | all, in 1.0.6 too | Tapping a notification closed the app, unless the app was already open. | broken | fixed | Fixed on `app-important-fixes`, checked in a simulator; not on phones yet. |
 
 ## Seen but not explained
 
@@ -314,6 +315,7 @@ What was found in a full check of the website and the iPhone app, and what becam
 ## What was not
 
 - iOS 18, the oldest version the app supports: its simulators are no longer offered for this Xcode.
+- Movirank being removed from someone’s Apple account when they delete their account. It needs a real Apple sign-in.
 - Notifications arriving, sending an invite from contacts, and the real Apple and Google sign-in on a phone.
 - Widgets on a real Home Screen, tinted and clear looks included.
 - VoiceOver and other screen readers by ear, on either side. Labels were read out by a script.
