@@ -140,7 +140,10 @@ final class Account {
     func claim(_ username: String, name: String, choice: Bool?) async throws {
         guard let uid, let backend else { throw URLError(.notConnectedToInternet) }
         let shown = name.trimmingCharacters(in: .whitespacesAndNewlines), isPrivate = choice ?? store.library.isPrivate
-        let created = try await social.claim(username, name: shown, photo: backend.identity.photoURL, isPrivate: isPrivate)
+        // A post on its way would miss the change of who sees it. Without a connection it
+        // never gets there, and nor would this.
+        if let posting { await waitAtMost(.seconds(3)) { await posting.value } }
+        let created = try await social.claim(username, name: shown, photo: backend.identity.photoURL, isPrivate: isPrivate, choice: choice)
         if created { Task { try? await backend.post(.joined, by: uid, isPrivate: isPrivate) } }
         if let choice, choice != store.library.isPrivate { store.setPrivate(choice) }
         await loadCard(uid)

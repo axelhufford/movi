@@ -831,10 +831,10 @@ final class Social {
     }
 
     /// Takes a username, or changes to another. Says whether the account is new.
-    func claim(_ username: String, name: String, photo: String?, isPrivate: Bool) async throws -> Bool {
+    func claim(_ username: String, name: String, photo: String?, isPrivate: Bool, choice: Bool?) async throws -> Bool {
         guard let uid, let backend else { throw URLError(.notConnectedToInternet) }
         let mine = generation
-        let created = try await backend.claim(username, for: uid, name: name, photo: photo, isPrivate: isPrivate)
+        let created = try await backend.claim(username, for: uid, name: name, photo: photo, isPrivate: isPrivate, choice: choice)
         guard mine == generation else { throw CancellationError() }
         try await reloadCard()
         return created

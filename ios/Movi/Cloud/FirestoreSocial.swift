@@ -29,7 +29,10 @@ import MoviCore
     func owner(of username: String) async throws -> String?
     /// Claims a username and makes the account's card, and an empty profile for a new
     /// account. Says whether it made the profile. Throws `SocialError.taken`.
-    func claim(_ username: String, for uid: String, name: String, photo: String?, isPrivate: Bool) async throws -> Bool
+    /// `choice` is who may see the account, if they were asked: true for private, nil if
+    /// not. The profile, the card and the posts so far change in that same save, so a
+    /// private account is never public after it. `isPrivate` is for a new profile.
+    func claim(_ username: String, for uid: String, name: String, photo: String?, isPrivate: Bool, choice: Bool?) async throws -> Bool
     func rename(_ uid: String, _ name: String, username: String) async throws
     /// Gives a card from before name search its search keys.
     func keepSearchable(_ uid: String) async throws
@@ -587,8 +590,11 @@ final class FirestoreSocial: SocialBackend {
         return !found.exists || found.get("uid") as? String == uid
     }
 
-    nonisolated func claim(_ username: String, for uid: String, name: String, photo: String?, isPrivate: Bool) async throws -> Bool {
-        try await Self.transact { transaction in
+    nonisolated func claim(_ username: String, for uid: String, name: String, photo: String?, isPrivate: Bool, choice: Bool?) async throws -> Bool {
+        let shownToAll = choice == true
+            ? try await Self.db.collection("activity").whereField("uid", isEqualTo: uid).whereField("visibility", isEqualTo: "public")
+                .limit(to: 200).getDocuments(source: .server).documents.map(\.documentID) : []
+        return try await Self.transact { transaction in
             let db = Self.db, usernames = db.collection("usernames")
             let cardRef = db.collection("users").document(uid), profileRef = db.collection("profiles").document(uid)
             let taken = try transaction.getDocument(usernames.document(username))
@@ -596,9 +602,15 @@ final class FirestoreSocial: SocialBackend {
             if taken.exists && taken.get("uid") as? String != uid { throw NSError(domain: Self.takenDomain, code: 1) }
             let profile = try FirestoreBackend.read(found)
             var library = profile?.library ?? Library()
-            // A profile already there says whether it is private.
-            if profile == nil { library.isPrivate = isPrivate }
-            if profile == nil {
+            // Unless they chose just now, a profile already there says whether it is private.
+            let before = library.isPrivate
+            library.isPrivate = choice ?? (profile == nil ? isPrivate : before)
+            if let profile {
+                if library.isPrivate != before {
+                    transaction.setData(["isPrivate": library.isPrivate, "rev": profile.rev + 1, "updatedAt": FieldValue.serverTimestamp()],
+                                        forDocument: profileRef, merge: true)
+                }
+            } else {
                 var fields = FirestoreBackend.fields(library)
                 fields["displayName"] = name
                 fields["photoURL"] = photo ?? NSNull()
@@ -607,6 +619,7 @@ final class FirestoreSocial: SocialBackend {
                 fields["updatedAt"] = FieldValue.serverTimestamp()
                 transaction.setData(fields, forDocument: profileRef)
             }
+            for post in shownToAll { transaction.updateData(["visibility": "followers"], forDocument: db.collection("activity").document(post)) }
             if !taken.exists { transaction.setData(["uid": uid], forDocument: usernames.document(username)) }
             let shown = CardFields(library)
             transaction.setData(["username": username, "displayName": name, "nameLower": name.lowercased(),

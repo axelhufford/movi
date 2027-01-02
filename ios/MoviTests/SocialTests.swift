@@ -72,10 +72,11 @@ private final class FakeCloud: SocialBackend {
     func approve(_ followers: [String], for me: String) async throws { try send("approve \(followers.joined(separator: ","))") }
     func isFree(_ username: String, for uid: String) async throws -> Bool { takenNames[username] == nil || takenNames[username] == uid }
     func owner(of username: String) async throws -> String? { takenNames[username] }
-    func claim(_ username: String, for uid: String, name: String, photo: String?, isPrivate: Bool) async throws -> Bool {
+    func claim(_ username: String, for uid: String, name: String, photo: String?, isPrivate: Bool, choice: Bool?) async throws -> Bool {
         if let owner = takenNames[username], owner != uid { throw SocialError.taken }
-        try send("claim \(username) \(isPrivate ? "private" : "public")")
-        cards[uid] = Person(uid: uid, username: username, displayName: name, isPrivate: isPrivate)
+        let hidden = choice ?? isPrivate
+        try send("claim \(username) \(hidden ? "private" : "public")\(choice == nil ? "" : ", chosen")")
+        cards[uid] = Person(uid: uid, username: username, displayName: name, isPrivate: hidden)
         return !hasProfile
     }
     func rename(_ uid: String, _ name: String, username: String) async throws { try send("rename \(name) @\(username)") }
@@ -650,12 +651,23 @@ struct SocialTests {
         await settle()
         cloud.takenNames = ["ann": "ann"]
         cloud.hasProfile = false
-        await #expect(throws: SocialError.taken) { try await social.claim("ann", name: "New", photo: nil, isPrivate: false) }
+        await #expect(throws: SocialError.taken) { try await social.claim("ann", name: "New", photo: nil, isPrivate: false, choice: nil) }
         #expect(social.state == .needsUsername)
-        #expect(try await social.claim("newbie", name: "New", photo: nil, isPrivate: true))
+        #expect(try await social.claim("newbie", name: "New", photo: nil, isPrivate: true, choice: nil))
         #expect(social.state == .ready)
         #expect(social.me?.username == "newbie")
         #expect(cloud.sent == ["claim newbie private"])
+    }
+
+    /// Who can see the rankings is saved with the username, not a moment after.
+    @Test func whoCanSeeGoesInWithTheUsername() async throws {
+        let social = Social(backend: cloud, defaults: defaults)
+        social.signIn("new")
+        cloud.watching["new"]?(connected([:]))
+        await settle()
+        _ = try await social.claim("newbie", name: "New", photo: nil, isPrivate: false, choice: true)
+        #expect(cloud.sent == ["claim newbie private, chosen"])
+        #expect(social.me?.isPrivate == true)
     }
 
     @Test func privacyIsSettledOncePerChange() async {
