@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mergeImported, orderMatches, putBack, undoImport } from "../src/core/letterboxd.mjs";
+import { bestAnswer, findFilm, mergeImported, orderMatches, putBack, undoImport } from "../src/core/letterboxd.mjs";
 
 const asList = ids => ids.map(id => ({ id }));
 const ids = list => list.map(m => m.id);
@@ -24,6 +24,35 @@ test("undoing one that replaced the list brings it back, and keeps what was rank
   assert.equal(back.indexOf(50), back.indexOf(2) + 1);
   assert.equal(back[0], 51);
   assert.deepEqual(ids(undoImport([], { imported: [10], before })), [1, 2, 3, 4]);
+});
+
+// TMDB as it answers: `year` counts any release, so older films shown again come first.
+test("a remake isn't taken for the original", async () => {
+  const film = (id, title, year, original_title = title) => ({ id, title, original_title, release_date: year + "-10-18" });
+  const all = { halloween: [film(948, "Halloween", 1978), film(424139, "Halloween", 2018), film(2082, "Halloween", 2007)], lion: [film(8587, "The Lion King", 1994), film(420818, "The Lion King", 2019)] };
+  const asked = [];
+  const ask = async (title, when) => {
+    asked.push(when);
+    const found = title === "Halloween" ? all.halloween : title === "The Lion King" ? all.lion : [];
+    return when.primary_release_year ? found.filter(f => f.release_date.startsWith(when.primary_release_year)) : found;
+  };
+  for (const [title, year, id] of [["Halloween", "1978", 948], ["Halloween", "2018", 424139], ["Halloween", "2007", 2082], ["The Lion King", "2019", 420818], ["Halloween", "", 948]]) {
+    assert.equal((await findFilm(title, year, ask)).id, id, `${title} ${year}`);
+  }
+  assert.equal(asked.length, 5, "one question each");
+  assert.equal((await findFilm("Halloween", "2019", ask)).id, 424139, "a year apart is the same film");
+  assert.equal(await findFilm("Halloween", "1999", ask), null, "no film from about then: not another one");
+  assert.equal(await findFilm("Nothing", "1999", ask), null);
+});
+
+test("another name for a film is taken only if nothing has the same one", async () => {
+  const other = { id: 1, title: "Léon", original_title: "Léon", release_date: "1994-09-14" }, same = { id: 2, title: "The Professional!", release_date: "1995-01-01" };
+  assert.deepEqual(bestAnswer([other], "The Professional", "1994"), { index: 0, sure: false });
+  assert.deepEqual(bestAnswer([other, same], "The Professional", "1994"), { index: 1, sure: true });
+  assert.equal(bestAnswer([{ id: 3, title: "The Professional" }], "The Professional", "1994"), null, "no date at all");
+  assert.equal((await findFilm("The Professional", "1994", async (t, when) => (when.primary_release_year ? [other] : when.year ? [] : [other, same]))).id, 2);
+  assert.equal((await findFilm("The Professional", "1994", async (t, when) => (when.primary_release_year ? [other] : []))).id, 1);
+  await assert.rejects(findFilm("Heat", "1995", async () => { throw new Error("offline"); }), /offline/);
 });
 
 test("a film listed twice in the file is imported once", () => {

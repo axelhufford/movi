@@ -4,7 +4,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { getScore } from "../src/core/score.mjs";
 import { computeStats } from "../src/core/stats.mjs";
-import { mergeImported, parseLetterboxdRatings, ratingsFileName } from "../src/core/letterboxd.mjs";
+import { bestAnswer, mergeImported, parseLetterboxdRatings, ratingsFileName } from "../src/core/letterboxd.mjs";
 import { createSession, positionIn, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
@@ -249,6 +249,17 @@ write("letterboxd", [
   ...lbNames.map(names => ({ names, found: ratingsFileName(names) })),
   ...lbMerges.map(m => ({ merge: m })),
 ]);
+
+// Which of TMDB's answers is the film in the file.
+const LB_ANSWERS = [
+  { title: "Halloween", original_title: "Halloween", release_date: "1978-10-25" }, { title: "Halloween", original_title: "Halloween", release_date: "2018-10-18" },
+  { title: "IT", original_title: "IT", release_date: "2017-09-06" }, { title: "Spirited Away", original_title: "千と千尋の神隠し", release_date: "2001-07-20" },
+  { title: "Amélie", original_title: "Le Fabuleux Destin d'Amélie Poulain", release_date: "2001-04-25" }, { title: "Lilo & Stitch", original_title: "Lilo & Stitch", release_date: "2002-06-21" },
+  { title: "No date", original_title: "No date", release_date: "" }, { title: "…", original_title: "…", release_date: "2001-01-01" },
+];
+const lbAsked = [["Halloween", "1978"], ["Halloween", "2018"], ["Halloween", "2019"], ["Halloween", "1999"], ["Halloween", ""], ["It", "2017"], ["千と千尋の神隠し", "2001"], ["Amelie", "2001"],
+  ["Lilo and Stitch", "2002"], ["No date", "2001"], ["…", "2001"], ["Something else", "2001"], ["Something else", ""], ["Halloween", "abc"]];
+write("films", [[], LB_ANSWERS, [...LB_ANSWERS].reverse()].flatMap(answers => lbAsked.map(([title, year]) => ({ answers, title, year, best: bestAnswer(answers, title, year) }))));
 
 // Likes. Times repeat on purpose, to pin down how ties are ordered.
 // Posts as stored, so the app reads them the way it reads real ones.

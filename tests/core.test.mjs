@@ -7,7 +7,7 @@ import { computeCompatibility, computeListCompatibility } from "../src/core/comp
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
 import { computeStats } from "../src/core/stats.mjs";
 import { countGenres } from "../src/core/genres.mjs";
-import { mergeImported, parseLetterboxdRatings, ratingsFileName } from "../src/core/letterboxd.mjs";
+import { bestAnswer, mergeImported, parseLetterboxdRatings, ratingsFileName } from "../src/core/letterboxd.mjs";
 
 const fixture = name => JSON.parse(readFileSync(new URL(`../shared/fixtures/${name}.json`, import.meta.url)));
 const ids = list => list.map(m => m.id);
@@ -203,6 +203,10 @@ test("Letterboxd imports match the fixtures", () => {
       assert.deepEqual(ids(out.added), merge.added);
     }
   }
+});
+
+test("films found on TMDB match the fixtures", () => {
+  for (const { answers, title, year, best } of fixture("films")) assert.deepEqual(bestAnswer(answers, title, year), best, `${title} ${year}`);
 });
 
 test("a Letterboxd import never takes anything away", () => {

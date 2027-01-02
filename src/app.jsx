@@ -3,7 +3,7 @@
     import { globalIndexOf, createSession, positionIn, recordChoice } from "./core/ranking.mjs";
     import { computeCompatibility } from "./core/compatibility.mjs";
     import { computeStats } from "./core/stats.mjs";
-    import { mergeImported, orderMatches, parseLetterboxdRatings, ratingsFileName, putBack, undoImport } from "./core/letterboxd.mjs";
+    import { findFilm, mergeImported, orderMatches, parseLetterboxdRatings, ratingsFileName, putBack, undoImport } from "./core/letterboxd.mjs";
     import { mergeLists } from "./core/merge.mjs";
     import { joinTabs, markOf } from "./core/tabs.mjs";
     import { backupNames, isBeforeRemoval } from "./core/backups.mjs";
@@ -24,6 +24,25 @@
     import { AddAppleModal, Avatar, NewcomerModal, AccountModal, AdminPanel, DeleteAccountModal, DiaryList, FeedTab, InviteModal, MyDiary, ProfileHeader, TitleDiary, TitleReviews, UsernameModal, mayLeaveReview, useActivity, useSocial } from "./social-ui.jsx";
 
     const { useState, useEffect, useRef, useMemo, useCallback } = React;
+
+    // Keeps an error in one part of the page to that part: without this, React takes the
+    // whole page away. `onBack` is a way out, where there is one.
+    class Guard extends React.Component {
+      constructor(props) { super(props); this.state = { failed: false }; }
+      static getDerivedStateFromError() { return { failed: true }; }
+      componentDidCatch(error) { console.error("Couldn't show this part:", error); }
+      render() {
+        if (!this.state.failed) return this.props.children;
+        const { onBack } = this.props;
+        return (
+          <div style={{ textAlign: "center", padding: 60 }} role="alert">
+            <p style={{ color: "var(--text-muted)" }}>Couldn’t show this. Your rankings are safe.</p>
+            <button className="profile-back" onClick={() => this.setState({ failed: false })}>Try again</button>{" "}
+            {onBack && <button className="profile-back" onClick={onBack}>&#x2190; Back</button>}
+          </div>
+        );
+      }
+    }
 
     // ─── This browser's storage ─────────────────────────────────
     // It can be full, or blocked for the site. Neither may stop the page.
@@ -804,8 +823,8 @@
     }
 
     // Asks again after a moment if TMDB is busy or the connection drops, then throws.
-    async function searchTMDBFor(title, year) {
-      const url = `${TMDB_SEARCH_URL}?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(title)}&include_adult=false&language=en-US&page=1${year ? `&year=${year}` : ""}`;
+    async function searchTMDBFor(title, when) {
+      const url = `${TMDB_SEARCH_URL}?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(title)}&include_adult=false&language=en-US&page=1${Object.entries(when).map(([field, year]) => `&${field}=${encodeURIComponent(year)}`).join("")}`;
       for (let attempt = 0; ; attempt++) {
         try {
           const resp = await fetch(url);
@@ -820,16 +839,13 @@
       }
     }
 
-    // TMDB's first answer for the name and year, or for the name alone. Null if it has
-    // none. Throws if TMDB can't be reached.
+    // TMDB's film with this name and year. Null if it has none. Throws if TMDB can't be
+    // reached.
     async function lookupTMDB(title, year) {
-      for (const y of year ? [year, ""] : [""]) {
-        const m = (await searchTMDBFor(title, y))[0];
-        if (!m) continue;
-        const baseGenre = m.genre_ids && m.genre_ids.length ? (GENRE_MAP[m.genre_ids[0]] || "Drama") : "Drama";
-        return { id: m.id, title: m.title, year: m.release_date ? m.release_date.slice(0, 4) : "", genre: baseGenre, poster: m.poster_path || null, rating: m.vote_average || null };
-      }
-      return null;
+      const m = await findFilm(title, year, searchTMDBFor);
+      if (!m) return null;
+      const baseGenre = m.genre_ids && m.genre_ids.length ? (GENRE_MAP[m.genre_ids[0]] || "Drama") : "Drama";
+      return { id: m.id, title: m.title, year: m.release_date ? m.release_date.slice(0, 4) : "", genre: baseGenre, poster: m.poster_path || null, rating: m.vote_average || null };
     }
 
     // ─── Firestore Helpers ──────────────────────────────────────
@@ -4405,7 +4421,7 @@
           ) : diaryOpen ? (
             <MyDiary ctx={ctx} onBack={handleBackFromProfile} onMovieClick={handleActivityMovieClick} onReady={() => profileReady(null)} />
           ) : (
-            <ProfileView key={viewingUid + (ownProfile ? " mine" : "")} uid={viewingUid} onBack={handleBackFromProfile} onReady={profileReady} onAddMovie={handleSelectMovie}
+            <Guard key={viewingUid + (ownProfile ? " mine" : "")} onBack={handleBackFromProfile}><ProfileView uid={viewingUid} onBack={handleBackFromProfile} onReady={profileReady} onAddMovie={handleSelectMovie}
               onBookmark={handleAddToWatchlist}
               rankedIds={rankedIds} tvRankedIds={tvRankedIds}
               watchlistIds={watchlistIds} tvWatchlistIds={tvWatchlistIds}
@@ -4414,7 +4430,7 @@
               mine={ownProfile ? { card: account.card, name: shownAs(user), photoURL: user.photoURL, movies: rankedList, tvShows: tvRankedList, loading: isLoading, unreached: isUnreached } : null}
               onTabChange={(tab) => setMode(tab === "tv" ? "tv" : "movies")}
               onMovieClick={openDetails}
-              ctx={ctx} myMovies={rankedList} myTv={tvRankedList} onToast={showToast} />
+              ctx={ctx} myMovies={rankedList} myTv={tvRankedList} onToast={showToast} /></Guard>
           ))}
 
           {/* Kept while a profile is open, so Back finds everything as it was. */}
@@ -4520,12 +4536,12 @@
           )}
 
           {tab === "community" && (
-            <FeedTab key={account.uid || "out"} ctx={ctx} user={user} account={account} activity={activity} library={{ movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist }}
+            <Guard key={account.uid || "out"}><FeedTab ctx={ctx} user={user} account={account} activity={activity} library={{ movies: rankedList, tvShows: tvRankedList, watchlist, tvWatchlist }}
               tools={{ TrophyShelf, computeTrophies, computePersonalBadges, computeCompatibility, timeAgo }}
               onMovieClick={handleActivityMovieClick} onInvite={() => setShowInvite(true)}
               onSignIn={askToSignIn} onPickUsername={() => setPickUsername("")} seenAt={seenAt}
               dismissed={dismissedFollowers} onDismissFollower={dismissFollower} onSeeFollowers={seeAllFollowers}
-              adminPanel={user && user.uid === ADMIN_UID ? <AdminPanel db={db} ctx={ctx} timeAgo={timeAgo} loadProfiles={loadAllProfiles} removePerson={removePerson} /> : null} />
+              adminPanel={user && user.uid === ADMIN_UID ? <AdminPanel db={db} ctx={ctx} timeAgo={timeAgo} loadProfiles={loadAllProfiles} removePerson={removePerson} /> : null} /></Guard>
           )}
           </>}
           </div>}
@@ -4558,4 +4574,4 @@
       );
     }
 
-    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+    ReactDOM.createRoot(document.getElementById("root")).render(<Guard><App /></Guard>);

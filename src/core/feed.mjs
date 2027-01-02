@@ -6,7 +6,8 @@ import { safePhoto, shownToOthers } from "./people.mjs";
 const missing = value => value === null || value === undefined;
 const text = value => (typeof value === "string" ? value : "");
 
-function readTitle(movie) {
+// A title someone else stored, with only the fields a title has, each of its own kind.
+export function readTitle(movie) {
   return shownToOthers({
     id: movie.id, title: text(movie.title), year: Number.isInteger(movie.year) ? String(movie.year) : text(movie.year), genre: text(movie.genre),
     poster: typeof movie.poster === "string" ? movie.poster : null, rating: typeof movie.rating === "number" ? movie.rating : null,

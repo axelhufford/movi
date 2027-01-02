@@ -1,7 +1,7 @@
 // Run with: npm run test:rules (needs Java). Talks only to the local emulator.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ADMIN, NOW, commit, get, query, ranked, reset, status, where } from "./client.mjs";
+import { ADMIN, NOW, commit, get, nextTick, query, ranked, reset, status, where } from "./client.mjs";
 
 const yes = async (p, what) => assert.ok((await p) !== false, `${what || ""} should be allowed: ${commit.why || query.why || ""}`);
 const no = async (p, what) => assert.equal(await p, false, `${what || ""} should be refused`);
@@ -79,6 +79,7 @@ test("rewording it", async () => {
   await write("ann");
   await yes(edit("ann", { text: "Better the second time.", spoilers: true, rank: 2 }));
   await no(edit("ann", { text: "Mine now." }, id("ann"), "bob"), "someone else's");
+  await nextTick();
   await no(commit("ann", [`activity/${id("ann")}`, { text: "No time." }, "merge"]), "without saying when");
   await no(edit("ann", { text: "" }), "to nothing");
   await no(edit("ann", { displayName: "x".repeat(1001) }), "under a huge name");

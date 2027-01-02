@@ -3,7 +3,7 @@
 // emulator.
 import { withChange, withWatch, withoutWatch } from "./core/diary.mjs";
 import { reviewId, reviewRankChanges } from "./core/reviews.mjs";
-import { listForOthers, readablePost } from "./others.mjs";
+import { readableCard, readablePost, readableProfile } from "./others.mjs";
 import { USERNAME, cardFields, chunks, followBack, friendsOfFriends, matchesSearch, nameKeys, newcomers, searchKey, shownToOthers, similarFollows, similarTaste, topIds } from "./core/people.mjs";
 
 const IN = 30; // Firestore's limit for an "in" query
@@ -24,7 +24,7 @@ export function createSocial({ db, firebase }) {
   const commit = work => db.runTransaction(async tx => { work(tx); });
 
   const keep = snap => {
-    const card = snap.exists ? { uid: snap.id, ...snap.data() } : null;
+    const card = snap.exists ? readableCard(snap.id, snap.data()) : null;
     cards.set(snap.id, { card, at: Date.now() });
     return card;
   };
@@ -35,7 +35,7 @@ export function createSocial({ db, firebase }) {
   function askCards(part) {
     const request = users.where(firebase.firestore.FieldPath.documentId(), "in", part).get(SERVER).then(snap => {
       const got = new Map(part.map(uid => [uid, null]));
-      snap.docs.forEach(d => got.set(d.id, { uid: d.id, ...d.data() }));
+      snap.docs.forEach(d => got.set(d.id, readableCard(d.id, d.data())));
       // Only what nobody has changed or asked for again since.
       got.forEach((card, uid) => { if (asking.get(uid) === request) cards.set(uid, { card, at: Date.now() }); });
       return got;
@@ -72,15 +72,21 @@ export function createSocial({ db, firebase }) {
 
   // Claims `name`, and makes the account's card (and an empty profile, for a new
   // account) the first time. Returns { card, created }. Throws { code: "taken" }.
-  async function claimUsername(user, name, { displayName, library, isPrivate }) {
+  // `choice` is who may see the account, if they were asked: true for private, null if
+  // not. The profile, the card and the posts so far change in that same save, so a
+  // private account is never public after it. `isPrivate` is for a new profile.
+  async function claimUsername(user, name, { displayName, library, isPrivate, choice = null }) {
     let created = false, written = null;
+    const shownToAll = choice === true
+      ? (await activity.where("uid", "==", user.uid).where("visibility", "==", "public").limit(200).get(SERVER)).docs.map(d => d.ref) : [];
     await db.runTransaction(async tx => {
       const cardRef = users.doc(user.uid), profileRef = profiles.doc(user.uid);
       const [taken, card, profile] = [await tx.get(usernames.doc(name)), await tx.get(cardRef), await tx.get(profileRef)];
       if (taken.exists && taken.data().uid !== user.uid) throw Object.assign(new Error("taken"), { code: "taken" });
       created = !profile.exists;
       const old = card.exists ? card.data().username : null;
-      const hidden = profile.exists ? !!profile.data().isPrivate : !!isPrivate;
+      const before = profile.exists && !!profile.data().isPrivate;
+      const hidden = choice !== null ? choice : profile.exists ? before : !!isPrivate;
       const shown = (displayName || (card.exists && card.data().displayName) || user.displayName || name).trim().slice(0, 50);
       if (!profile.exists) {
         tx.set(profileRef, {
@@ -88,7 +94,10 @@ export function createSocial({ db, firebase }) {
           movies: [], tvShows: [], watchlist: [], tvWatchlist: [],
           movieCount: 0, tvShowCount: 0, watchlistCount: 0, tvWatchlistCount: 0,
         });
+      } else if (hidden !== before) {
+        tx.set(profileRef, { isPrivate: hidden, rev: (profile.data().rev || 0) + 1, updatedAt: now() }, { merge: true });
       }
+      shownToAll.forEach(ref => tx.update(ref, { visibility: "followers" }));
       if (!taken.exists) tx.set(usernames.doc(name), { uid: user.uid });
       const fields = {
         username: name, displayName: shown, nameLower: shown.toLowerCase(), nameKeys: nameKeys(shown, name), photoURL: user.photoURL || null,
@@ -533,7 +542,7 @@ export function createSocial({ db, firebase }) {
   // as stored, for an admin's changes, which are written back.
   async function visibleProfiles(uids, { raw = false } = {}) {
     const got = await Promise.all(uids.map(uid => profiles.doc(uid).get(SERVER).then(s => (s.exists ? { uid, ...s.data() } : null), e => { if (refused(e)) return null; throw e; })));
-    return got.filter(Boolean).map(p => (raw ? p : { ...p, movies: listForOthers(p.movies), tvShows: listForOthers(p.tvShows) }));
+    return got.filter(Boolean).map(p => (raw ? p : readableProfile(p)));
   }
 
   return {

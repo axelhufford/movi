@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { firstLetter, listForOthers, readablePost, suggestionNote } from "../src/others.mjs";
+import { firstLetter, listForOthers, readableCard, readablePost, readableProfile, suggestionNote } from "../src/others.mjs";
 import { safePhoto, shownToOthers } from "../src/core/people.mjs";
 
 test("a letter stands in for a photo, whole", () => {
@@ -20,10 +20,23 @@ test("only photos from Google accounts are opened", () => {
 });
 
 test("typed-in titles are filtered for other people; TMDB's aren't", () => {
-  const real = { id: 500, title: "Shit Year" };
+  const real = { id: 500, title: "Shit Year", year: "2010", genre: "Drama", poster: null, rating: 5.5 };
   assert.equal(shownToOthers(real), real);
   assert.deepEqual(listForOthers([real, null, { id: 1 }, { id: 2, title: {} }]), [real]);
   assert.deepEqual(listForOthers(undefined), []);
+});
+
+// Each of these, drawn as it is, takes the page down for whoever looks.
+test("odd fields in someone's profile or card can't reach the page", () => {
+  const odd = { toString: "a", valueOf: "a" };
+  const title = { id: 1, title: "Heat", year: odd, genre: odd, poster: odd, rating: odd, extra: odd };
+  const profile = readableProfile({ uid: "eve", displayName: odd, photoURL: odd, movies: [title], tvShows: odd, movieCount: odd, watchlistCount: odd });
+  assert.deepEqual(profile.movies, [{ id: 1, title: "Heat", year: "", genre: "", poster: null, rating: null }]);
+  assert.deepEqual(profile.tvShows, []);
+  assert.deepEqual([profile.displayName, profile.photoURL, profile.movieCount, profile.watchlistCount], [null, null, 0, 0]);
+  const card = readableCard("eve", { username: "eve", displayName: "Eve", photoURL: null, movieCount: "x".repeat(999), tvShowCount: 3, top: [odd, "m1"] });
+  assert.deepEqual(card, { uid: "eve", username: "eve", displayName: "Eve", photoURL: null, movieCount: 0, tvShowCount: 3, top: ["m1"] });
+  assert.equal(listForOthers([{ id: 1, title: "Heat", year: 1995 }])[0].year, "1995", "a year kept as a number still shows");
 });
 
 test("a post that isn't what a post holds is left out", () => {

@@ -1,7 +1,7 @@
 // Run with: npm run test:rules (needs Java). Talks only to the local emulator.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ADMIN, NOW, at, commit, get, post, query, ranked, reset, status, where } from "./client.mjs";
+import { ADMIN, NOW, at, commit, get, post, nextTick, query, ranked, reset, status, where } from "./client.mjs";
 
 const yes = async (p, what) => assert.ok((await p) !== false, `${what || ""} should be allowed: ${commit.why || query.why || ""}`);
 const no = async (p, what) => assert.equal(await p, false, `${what || ""} should be refused`);
@@ -66,6 +66,7 @@ test("when someone joined is the server's to say", async () => {
   await no(join("new", "newbie", { createdAt: 5 }), "a made-up time");
   await no(join("new", "newbie", { createdAt: at("2099-01-01T00:00:00Z") }), "a time to come");
   await yes(join("new", "newbie"));
+  await nextTick();
   await no(commit("new", ["users/new", { createdAt: NOW }, "merge"]), "joining again");
   const joined = "2026-12-01T10:20:30.123456Z";
   await commit("owner", ["users/ann", card("ann", { createdAt: at(joined) })]);

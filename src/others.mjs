@@ -1,6 +1,5 @@
 // What this person sees of other people: pure, so it can be tested.
-import { readPost } from "./core/feed.mjs";
-import { shownToOthers } from "./core/people.mjs";
+import { readPost, readTitle } from "./core/feed.mjs";
 
 // The first letter of a name, for someone without a photo. An emoji, or a letter
 // with its accents, counts as one.
@@ -11,9 +10,23 @@ export function firstLetter(name) {
   return Array.from(text)[0];
 }
 
-// Someone else's lists, without what isn't a title.
+// Someone else's lists, without what isn't a title. Anyone can write anything into their
+// own profile, and one odd field mustn't take the page down for whoever opens it.
 export const listForOthers = list => (Array.isArray(list) ? list : [])
-  .filter(m => !!m && (typeof m.id === "number" || typeof m.id === "string") && typeof m.title === "string").map(shownToOthers);
+  .filter(m => !!m && (typeof m.id === "number" || typeof m.id === "string") && typeof m.title === "string").map(readTitle);
+
+const text = value => (typeof value === "string" ? value : null);
+const number = value => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+
+// The same for someone's profile, and for their card.
+export const readableProfile = p => ({
+  ...p, displayName: text(p.displayName), photoURL: text(p.photoURL), movies: listForOthers(p.movies), tvShows: listForOthers(p.tvShows),
+  ...Object.fromEntries(["movieCount", "tvShowCount", "watchlistCount", "tvWatchlistCount"].map(name => [name, number(p[name])])),
+});
+export const readableCard = (uid, c) => ({
+  uid, ...c, displayName: text(c.displayName) || "Someone", photoURL: text(c.photoURL), movieCount: number(c.movieCount), tvShowCount: number(c.tvShowCount),
+  top: (Array.isArray(c.top) ? c.top : []).filter(id => typeof id === "string"),
+});
 
 // A post as `me` sees it, or null for one whose fields aren't what a post holds:
 // anyone can write their own, and one odd post mustn't take the Feed down. Your own

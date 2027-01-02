@@ -8,7 +8,7 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 - **different on purpose**: the note says why. The reason comes from a comment or the history where there is one, otherwise from how the two screens are laid out.
 - **only on the website**, **only in the app**: the other side doesn’t have it. The section at the end lists these again.
 - **needs fixing**: still different in that code, with no reason to be.
-- 215 rows: 142 the same, 53 different on purpose, 8 only on the website, 12 only in the app, none need fixing.
+- 217 rows: 142 the same, 53 different on purpose, 8 only on the website, 12 only in the app, 2 need fixing.
 - “Heat” and “Ann” stand for any title and any person.
 
 ## Names and tabs
@@ -284,6 +284,8 @@ Every feature, label, rule and message, and whether the two agree. Taken from th
 | Introduction | “Bring in the movies you’ve rated on Letterboxd. …” | The same, with three steps | same |  |
 | Choosing the file | Choose file | The same | same |  |
 | What it reads | The same files, columns and stars; a ZIP is told by its contents | The same | same |  |
+| Finding a film | By name and the year it first came out | The first answer for any release that year, which can be the original of a remake | needs fixing | The app is to follow: `next-app-version.md`. |
+| Going private when picking a username | In the same save | A moment after | needs fixing | The same. |
 | Problems with the file | “This ZIP file has no ratings.csv. Is it Letterboxd’s export?” and so on | The same | same |  |
 | Merge | Merge, or Import into an empty list | Add 12 movies | same | The same placing. |
 | Replace all | Yes, with a question | No | only on the website | On purpose, says the app’s code: it only adds. |
