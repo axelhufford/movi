@@ -58,6 +58,13 @@ test("going back takes back one answer at a time, as if it was never given", () 
   }
 });
 
+test("quick placing matches the fixtures", () => {
+  for (const c of fixture("quick")) {
+    const s = c.choices.reduce(recordChoice, createSession(c.newMovie, c.list, { quick: true }));
+    assert.deepEqual([s.insertIndex, !!s.rough], [c.insertIndex, c.rough]);
+  }
+});
+
 test("places in a list that has changed match the fixtures", () => {
   for (const c of fixture("position")) {
     const s = c.choices.reduce(recordChoice, createSession(c.newMovie, c.list));

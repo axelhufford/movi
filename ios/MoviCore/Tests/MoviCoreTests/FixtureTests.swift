@@ -34,6 +34,73 @@ func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
     }
 }
 
+@Test func quickPlacingMatches() throws {
+    struct Step: Decodable { let compareId: TitleID, maxSteps: Int, phase: Int? }
+    struct Case: Decodable { let newMovie: Title, list: [Title], choices: [Bool], steps: [Step], insertIndex: Int, rough: Bool }
+    let cases = try fixture("quick", as: [Case].self)
+    #expect(cases.count(where: \.rough) > 20 && cases.contains { !$0.rough })
+    for c in cases {
+        var session = RankingSession(newTitle: c.newMovie, list: c.list, quick: true)
+        #expect(session.isQuick == (c.list.count >= 16))
+        for (step, choice) in zip(c.steps, c.choices) {
+            #expect(session.opponent?.id == step.compareId)
+            #expect(session.maxSteps == step.maxSteps)
+            #expect(session.phase?.rawValue == step.phase)
+            session.choose(preferNew: choice)
+        }
+        #expect(session.insertIndex == c.insertIndex)
+        #expect(session.isRough == c.rough)
+        // Going back stays quick, and is no longer rough.
+        if let before = session.previous { #expect(before.isQuick == session.isQuick && !before.isRough && !before.isDone) }
+    }
+}
+
+@Test func questionsAboutPlacesMatch() throws {
+    struct Ask: Decodable { let list: [TitleID], asked: [String], rough: [String], random: Double, question: String?, isRough: Bool, above: TitleID?, changed: [TitleID], fits: Bool }
+    struct Note: Decodable { let day: String, question: String? }
+    struct Day: Decodable { let notes: [Note], checks: PlaceChecks, left: [Int] }
+    struct Case: Decodable { let ask: Ask?, day: Day? }
+    let cases = try fixture("checks", as: [Case].self)
+    let asks = cases.compactMap(\.ask), days = cases.compactMap(\.day)
+    #expect(asks.count > 100 && days.count > 20 && asks.contains(where: \.isRough) && asks.contains(where: \.fits))
+    for c in asks {
+        let check = PlaceCheck.next(in: c.list.map { Title(id: $0) }, asked: c.asked, rough: Set(c.rough), random: c.random)
+        #expect(check?.question == c.question)
+        switch check {
+        case .rough: #expect(c.isRough)
+        case .pair(let above, _): #expect(above.id == c.above)
+        case nil: #expect(c.question == nil)
+        }
+        #expect((check?.fits(c.changed.map { Title(id: $0) }, rough: Set(c.rough)) ?? false) == c.fits)
+    }
+    for c in days {
+        var checks = PlaceChecks()
+        for note in c.notes { checks.note(note.question, on: note.day) }
+        #expect(checks == c.checks)
+        #expect(["2027-01-01", "2027-01-02", "2027-01-03"].map(checks.left) == c.left)
+    }
+}
+
+@Test func onlySoManyQuestionsAreRemembered() {
+    var checks = PlaceChecks()
+    for n in 0..<400 { checks.note("k\(n)", on: "2027-01-03") }
+    #expect(checks.asked.count == 300 && checks.asked.last == "k399")
+}
+
+@Test func comparingMatches() throws {
+    struct Case: Decodable { let username: String?, isTV: Bool?, link: String?, list: [TitleID]?, count: Int? }
+    let cases = try fixture("compare", as: [Case].self)
+    #expect(cases.count == 10)
+    for c in cases {
+        if let username = c.username, let isTV = c.isTV {
+            let link = compareLink(username: username, isTV: isTV)
+            #expect(link.absoluteString == c.link)
+            #expect(WebLink(link) == nil) // it opens in the browser
+        }
+        if let list = c.list { #expect(comparable(list.map { Title(id: $0) }) == c.count) }
+    }
+}
+
 @Test func goingBackTakesBackOneAnswerAtATime() throws {
     struct Case: Decodable { let newMovie: Title, list: [Title], choices: [Bool], insertIndex: Int }
     func seen(_ s: RankingSession) -> [String] { ["\(s.step) of \(s.maxSteps)", "\(s.opponent?.id.description ?? "-")", "\(s.insertIndex ?? -1)", "\(s.phase?.rawValue ?? 0)"] }

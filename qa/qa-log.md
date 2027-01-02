@@ -312,6 +312,8 @@ What was found in a full check of the website and the iPhone app, and what becam
 
 - **January 1, 2027, on a Windows PC**: Back, Quick or careful, “Does this look right?” and Compare with me, on the practice server in Chromium, WebKit and Firefox at phone size, and in Chromium in dark mode, at desktop size and by keyboard. Website tests 291 of 291. Not tried on a real phone.
 
+- **January 2, 2027, in the app**: the same four features, on the practice server in iOS 27 simulators of the iPhone SE and iPhone 17, with the largest text and in dark mode. Website tests 292 of 292, the app’s shared logic 131 of 131, the app’s own tests 138 of 138. Not tried on a real iPhone.
+
 ## What was not
 
 - iOS 18, the oldest version the app supports: its simulators are no longer offered for this Xcode.

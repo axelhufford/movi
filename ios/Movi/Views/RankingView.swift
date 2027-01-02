@@ -8,6 +8,8 @@ struct RankingView: View {
     @Environment(Ranker.self) private var ranker
     @Environment(Social.self) private var social
     @Environment(GenreBook.self) private var genreBook
+    @Environment(PlaceQuestions.self) private var questions
+    @Environment(\.scenePhase) private var scenePhase
     @State private var removing: Title?
     @State private var query = ""
     /// Only titles of this genre, as the website's genre buttons do.
@@ -28,6 +30,10 @@ struct RankingView: View {
             List {
                 ProblemLabel().listRowBackground(theme.surface)
                 if genres.count > 1 { genreButtons(genres) }
+                if !isNarrowed && (questions.answer != nil || questions.current != nil) {
+                    PlaceCheckCard(kind: kind)
+                        .listRowBackground(theme.surface).moveDisabled(true)
+                }
                 rankings
             }
             .listStyle(.plain)
@@ -41,6 +47,13 @@ struct RankingView: View {
                         Menu("More", systemImage: "ellipsis") {
                             Button("Diary", systemImage: "calendar") { opened = .diary(uid) }
                             if !ranked.isEmpty { Button("Stats", systemImage: "chart.bar") { opened = .stats } }
+                            if let compare {
+                                ShareLink(item: compare) {
+                                    Text("Compare")
+                                    Text("A link for friends to compare their taste with yours")
+                                    Image(systemName: "person.2")
+                                }
+                            }
                         }
                     } else if !ranked.isEmpty {
                         Button("Stats", systemImage: "chart.bar") { opened = .stats }
@@ -54,6 +67,9 @@ struct RankingView: View {
                 if ranked.isEmpty && store.loadError == nil {
                     if let awaited = store.awaited { ListAwaited(what: "ranking", awaited: awaited) } else { empty }
                 }
+            }
+            .onChange(of: Asked(kind: kind, ranked: ranked.map(\.id), rough: store.rough(kind), isActive: scenePhase == .active), initial: true) {
+                questions.refresh(kind)
             }
             // Movies and shows have different genres.
             .onChange(of: kind) { genre = nil }
@@ -77,6 +93,25 @@ struct RankingView: View {
         } message: { _ in
             Text("It leaves your ranking. You can rank it again later.")
         }
+    }
+
+    /// What the daily question depends on. The day may be another when the app comes back.
+    private struct Asked: Equatable {
+        let kind: MediaKind
+        let ranked: [TitleID]
+        let rough: Set<String>
+        let isActive: Bool
+    }
+
+    /// Where friends can compare with me, if they could see my list there and it's long enough.
+    private var compare: URL? {
+        guard social.state == .ready else { return nil }
+        return Self.compare(social.me, isPrivate: store.library.isPrivate, ranked, kind)
+    }
+
+    static func compare(_ me: Person?, isPrivate: Bool, _ list: [Title], _ kind: MediaKind) -> URL? {
+        guard let me, !me.username.isEmpty, !me.isPrivate, !isPrivate, comparable(list) >= compareTitles else { return nil }
+        return compareLink(username: me.username, isTV: kind == .tv)
     }
 
     private var empty: some View {
@@ -170,13 +205,14 @@ struct RankingView: View {
             .listRowBackground(theme.background).listRowSeparator(.hidden)
         }
         ForEach(shown, id: \.element.id) { index, title in
+            let isRough = store.isRough(title.id, in: kind)
             NavigationLink(value: TitleRef(title: title, kind: kind)) {
-                RankedRow(index: index, total: ranked.count, title: title, theme: theme)
+                RankedRow(index: index, total: ranked.count, title: title, theme: theme, isRough: isRough)
             }
             .navigationLinkIndicatorVisibility(.hidden)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
-            .accessibilityLabel(RankedRow.spoken(index, of: ranked.count, title))
+            .accessibilityLabel(RankedRow.spoken(index, of: ranked.count, title, isRough: isRough))
             .listRowBackground(theme.surface)
             .swipeActions(edge: .leading) {
                 Button("Re-rank", systemImage: "arrow.up.arrow.down") { ranker.start(title) }.tint(theme.accent)

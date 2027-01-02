@@ -13,6 +13,7 @@ struct RootView: View {
     @Environment(\.requestReview) private var requestReview
     @State private var screen = Screen.browse
     @State private var ranker: Ranker
+    @State private var questions: PlaceQuestions
     /// A new one shows a list from its start, not a page left open over it.
     @State private var visits = 0
     @State private var movies = BrowseModel(kind: .movies)
@@ -31,6 +32,7 @@ struct RootView: View {
 
     init(store: LibraryStore, link: Binding<WidgetLink?>, webLink: Binding<WebLink?> = .constant(nil)) {
         _ranker = State(initialValue: Ranker(store: store))
+        _questions = State(initialValue: PlaceQuestions(store: store))
         _link = link
         _webLink = webLink
     }
@@ -93,6 +95,7 @@ struct RootView: View {
         // Outside the sheets, so what they show has it too.
         .tint(Theme.of(ranker.kind).accent)
         .environment(ranker)
+        .environment(questions)
         .task(id: store.status) {
             switch store.status {
             case .waiting: await account.stopIfDeleted()
@@ -181,6 +184,7 @@ private struct RankerScreens: ViewModifier {
                 let title = matchup.session.newTitle
                 let canWait = !ranker.isRanked(title.id, in: matchup.kind) && !ranker.isOnWatchlist(title.id, in: matchup.kind)
                 MatchupView(session: matchup.session, kind: matchup.kind,
+                            onQuick: { ranker.isQuick = $0 },
                             onWatchLater: canWait ? { ranker.watchLater(title, in: matchup.kind) } : nil) { session in
                     ranker.finish(session, in: matchup.kind)
                 }
@@ -301,11 +305,13 @@ private struct NoticeBar: ViewModifier {
                         if hasActions { actions }
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(notice).padding(.top, hasActions ? 10 : 0)
+                        Text(notice).fixedSize(horizontal: false, vertical: true).padding(.top, hasActions ? 10 : 0)
                         if hasActions { actions }
                     }
                 }
                 .font(.subheadline.bold()).foregroundStyle(.white)
+                // Larger than this, the buttons lose their words and cover the screen.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .buttonStyle(.plain)
                 .padding(.leading, 18).padding(.trailing, hasActions ? 10 : 18).padding(.vertical, hasActions ? 2 : 12)
                 .background(Theme.of(ranker.kind).fill, in: .rect(cornerRadius: 22))
@@ -319,36 +325,27 @@ private struct NoticeBar: ViewModifier {
     /// the width, with less said if need be, or one under another when the words are large.
     private var actions: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { first; second() }
+            HStack(spacing: 10) { first(); second }
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) { first }
-                HStack(spacing: 10) { second() }
+                HStack(spacing: 10) { first() }
+                HStack(spacing: 10) { second }
             }
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) { first }
-                HStack(spacing: 10) { second(isShort: true) }
+                HStack(spacing: 10) { first(isShort: true) }
+                HStack(spacing: 10) { second }
             }
-            VStack(alignment: .leading, spacing: 0) { first; second() }
+            VStack(alignment: .leading, spacing: 0) { first(); second }
         }
     }
 
-    @ViewBuilder private var first: some View {
+    /// Paired so that two rows keep their words on the smallest iPhone.
+    @ViewBuilder private func first(isShort: Bool = false) -> some View {
         if let item = ranker.shareable {
             Button {
                 withAnimation { ranker.notice = nil }
                 ranker.sharing = item
             } label: { pill("Share", "square.and.arrow.up") }
         }
-        if let target = ranker.reviewable, social.state == .ready {
-            Button {
-                withAnimation { ranker.notice = nil }
-                ranker.reviewing = target
-            } label: { pill("Review", "text.bubble") }
-                .accessibilityLabel("Review \(target.title.title)")
-        }
-    }
-
-    @ViewBuilder private func second(isShort: Bool = false) -> some View {
         if let target = ranker.loggable, social.keepsDiary {
             Button {
                 withAnimation { ranker.notice = nil }
@@ -361,6 +358,16 @@ private struct NoticeBar: ViewModifier {
                 }
             } label: { pill(isShort ? nil : "Watched today", "calendar.badge.plus") }
                 .accessibilityLabel("Log \(target.title.title) as watched today")
+        }
+    }
+
+    @ViewBuilder private var second: some View {
+        if let target = ranker.reviewable, social.state == .ready {
+            Button {
+                withAnimation { ranker.notice = nil }
+                ranker.reviewing = target
+            } label: { pill("Review", "text.bubble") }
+                .accessibilityLabel("Review \(target.title.title)")
         }
         if ranker.canChangeAnswer {
             Button { withAnimation { ranker.changeAnswer() } } label: { pill("Change answer", "arrow.uturn.backward") }
@@ -418,6 +425,8 @@ struct ProblemLabel: View {
 struct TitleRow: View {
     let title: Title
     let theme: Theme
+    /// A label after what it is.
+    var tag: String?
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
@@ -425,11 +434,24 @@ struct TitleRow: View {
             Poster(title: title, size: "w154").frame(width: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title.title).font(.system(.body, design: .serif, weight: .semibold)).lineLimit(textSize.isAccessibilitySize ? nil : 2)
-                Text([title.year, title.genre].filter { !$0.isEmpty }.joined(separator: " · "))
+                let what = [title.year, title.genre].filter { !$0.isEmpty }.joined(separator: " · ")
+                if let tag {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) { Text(what).lineLimit(1); label(tag) }
+                        VStack(alignment: .leading, spacing: 3) { Text(what); label(tag) }
+                    }
                     .font(.caption).foregroundStyle(theme.muted)
+                } else {
+                    Text(what).font(.caption).foregroundStyle(theme.muted)
+                }
             }
             Spacer(minLength: 0)
         }
+    }
+
+    private func label(_ words: String) -> some View {
+        Text(words).padding(.horizontal, 7).padding(.vertical, 1)
+            .overlay { Capsule().strokeBorder(theme.muted, style: StrokeStyle(lineWidth: 1, dash: [3, 2])) }
     }
 }
 
@@ -439,7 +461,11 @@ struct RankedRow: View {
     let total: Int
     let title: Title
     let theme: Theme
+    /// Placed quickly, so its place is a guess.
+    var isRough = false
     @Environment(\.dynamicTypeSize) private var textSize
+
+    private var row: some View { TitleRow(title: title, theme: theme, tag: isRough ? "Rough spot" : nil) }
 
     var body: some View {
         // Large words need the whole width for the title.
@@ -450,12 +476,12 @@ struct RankedRow: View {
                     Spacer()
                     points
                 }
-                TitleRow(title: title, theme: theme)
+                row
             }
         } else {
             HStack(spacing: 12) {
                 place.frame(minWidth: 28)
-                TitleRow(title: title, theme: theme)
+                row
                 points
             }
         }
@@ -467,7 +493,7 @@ struct RankedRow: View {
         Text(formatScore(value)).font(.headline.monospacedDigit()).foregroundStyle(theme.score(value))
     }
 
-    static func spoken(_ index: Int, of total: Int, _ title: Title) -> String {
-        "Number \(index + 1), \(title.title), score \(formatScore(score(index: index, total: total)))"
+    static func spoken(_ index: Int, of total: Int, _ title: Title, isRough: Bool = false) -> String {
+        "Number \(index + 1), \(title.title), score \(formatScore(score(index: index, total: total)))\(isRough ? ", rough spot" : "")"
     }
 }

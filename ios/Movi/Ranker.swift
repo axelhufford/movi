@@ -45,12 +45,16 @@ final class Ranker {
     private(set) var ratingMoments = 0
     static let askForRatingAfter: Set<Int> = [10, 50, 200]
     private static let rankedHereKey = "rankedHere"
+    /// How to place the next title, as chosen last time.
+    var isQuick: Bool { didSet { defaults.set(isQuick, forKey: Self.quickKey) } }
+    private static let quickKey = "quickPlacing"
     private let store: LibraryStore
     @ObservationIgnored private let defaults: UserDefaults
 
     init(store: LibraryStore, defaults: UserDefaults = .standard) {
         self.store = store
         self.defaults = defaults
+        isQuick = defaults.bool(forKey: Self.quickKey)
     }
 
     /// New titles ranked on this phone. Re-ranking doesn't count.
@@ -68,7 +72,8 @@ final class Ranker {
             withAnimation { notice = "That’s your only ranked \(kind.noun)." }
             return
         }
-        let session = RankingSession(newTitle: title, list: others)
+        // Placed quickly before: this time it's for the exact spot.
+        let session = RankingSession(newTitle: title, list: others, quick: isQuick && !store.isRough(title.id, in: kind))
         if session.isDone { finish(session, in: kind) } else { matchup = Matchup(kind: kind, session: session) }
     }
 
@@ -76,7 +81,7 @@ final class Ranker {
     func finish(_ session: RankingSession, in kind: MediaKind) {
         guard let index = session.position(in: store.ranked(kind)) else { return }
         let wasNew = matchup?.wasNew == true || !isRanked(session.newTitle.id, in: kind)
-        finish(session.newTitle, at: index, in: kind)
+        finish(session.newTitle, at: index, in: kind, isRough: session.isRough)
         // With an answer changed it's re-ranked, but still just watched.
         if wasNew { loggable = ReviewTarget(title: session.newTitle, kind: kind) }
         lastMatchup = session.previous.map { Matchup(kind: kind, session: $0, wasNew: wasNew) }
@@ -92,9 +97,9 @@ final class Ranker {
         matchup = last
     }
 
-    func finish(_ title: Title, at index: Int, in kind: MediaKind) {
+    func finish(_ title: Title, at index: Int, in kind: MediaKind, isRough: Bool = false) {
         let isNew = !isRanked(title.id, in: kind)
-        store.place(title, at: index, in: kind)
+        store.place(title, at: index, in: kind, isRough: isRough)
         matchup = nil
         finished += 1
         if isNew {
@@ -103,7 +108,7 @@ final class Ranker {
             if Self.askForRatingAfter.contains(count) { ratingMoments += 1 }
         }
         let value = score(index: index, total: store.ranked(kind).count)
-        withAnimation { notice = "\(title.title) \(isNew ? "ranked" : "re-ranked") #\(index + 1) (\(formatScore(value)))." }
+        withAnimation { notice = "\(title.title) \(isNew ? "ranked" : "re-ranked") \(isRough ? "about " : "")#\(index + 1) (\(formatScore(value)))." }
         shareable = ShareItem(title.id, in: store.ranked(kind), isTV: kind == .tv)
         reviewable = ReviewTarget(title: title, kind: kind)
         if isNew { loggable = ReviewTarget(title: title, kind: kind) }

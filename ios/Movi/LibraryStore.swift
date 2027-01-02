@@ -20,7 +20,14 @@ final class LibraryStore {
     /// Set when the saved file exists but can't be read. Nothing is saved over it.
     private(set) var loadError: String?
     private(set) var saveError: String?
+    /// Titles placed quickly, by the numbers of their lists here. On this phone only, never
+    /// in the lists or the account, as older versions read those.
+    private(set) var rough = RoughSpots() {
+        didSet { if rough != oldValue { defaults.set(try? JSONEncoder().encode(rough), forKey: Self.roughKey) } }
+    }
+    private static let roughKey = "roughSpots"
 
+    @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let file: URL
     @ObservationIgnored private let engine: SyncEngine
     /// The file was read but isn't one. Otherwise the phone may let it be read next time.
@@ -41,9 +48,11 @@ final class LibraryStore {
     }
 
     init(file: URL = URL.applicationSupportDirectory.appending(path: "library.json"),
-         backend: any SyncBackend = NoCloud(), clock: any SyncClock = SystemClock(),
+         backend: any SyncBackend = NoCloud(), clock: any SyncClock = SystemClock(), defaults: UserDefaults = .standard,
          onSaved: @escaping (SyncEngine.Saved) -> Void = { _ in }) {
         self.file = file
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Self.roughKey), let found = try? JSONDecoder().decode(RoughSpots.self, from: data) { rough = found }
         var saved = SavedFile(library: Library(), sync: SyncEngine.State())
         var problem: String?
         if FileManager.default.fileExists(atPath: file.path) {
@@ -73,6 +82,7 @@ final class LibraryStore {
         do { try FileManager.default.moveItem(at: file, to: file.deletingLastPathComponent().appending(path: name)) } catch { return false }
         loadError = nil
         isDamaged = false
+        rough = RoughSpots() // they were about the lists set aside
         if let uid = waiting { signIn(uid) }
         return true
     }
@@ -97,10 +107,30 @@ final class LibraryStore {
     func ranked(_ kind: MediaKind) -> [Title] { library[keyPath: kind.ranked.titles] }
     func watchlist(_ kind: MediaKind) -> [Title] { library[keyPath: kind.watchlist.titles] }
 
+    // MARK: Rough spots
+
+    func rough(_ kind: MediaKind) -> Set<String> { rough[keyPath: kind.rough] }
+    func isRough(_ id: TitleID, in kind: MediaKind) -> Bool { rough(kind).contains(id.description) }
+
+    private func mark(_ ids: [TitleID], in kind: MediaKind, isRough: Bool) {
+        guard loadError == nil else { return }
+        let ids = Set(ids.map(\.description))
+        if isRough { rough[keyPath: kind.rough].formUnion(ids) } else { rough[keyPath: kind.rough].subtract(ids) }
+    }
+
+    /// The marks are about one account's lists, so they go when another's replace those.
+    private func keepingRough(_ change: () -> Void) {
+        let owner = engine.state.owner
+        change()
+        if let owner, engine.state.owner != owner { rough = RoughSpots() }
+    }
+
     // MARK: Edits
 
-    /// Puts a title at a position, whether it is new or being re-ranked.
-    func place(_ title: Title, at index: Int, in kind: MediaKind) {
+    /// Puts a title at a position, whether it is new or being re-ranked. `isRough` when the
+    /// place is a guess among a few.
+    func place(_ title: Title, at index: Int, in kind: MediaKind, isRough: Bool = false) {
+        mark([title.id], in: kind, isRough: isRough)
         edit { next in
             let list = kind.ranked.titles
             // Keep what is already stored if the title was ranked before.
@@ -127,6 +157,7 @@ final class LibraryStore {
     /// The only way a title leaves a list. Recorded so a sync can tell it from a loss.
     func remove(_ id: TitleID, from list: ListName) {
         guard library[keyPath: list.titles].contains(where: { $0.id == id }) else { return }
+        unmark([id], from: list)
         edit { next in
             engine.recordRemoved([id], from: list)
             next[keyPath: list.titles].removeAll { $0.id == id }
@@ -138,6 +169,7 @@ final class LibraryStore {
     func remove(_ ids: [TitleID], from list: ListName) {
         let gone = Set(ids).intersection(library[keyPath: list.titles].map(\.id))
         guard !gone.isEmpty else { return }
+        unmark(Array(gone), from: list)
         edit(quietly: true) { next in
             engine.recordRemoved(ids.filter(gone.contains), from: list)
             next[keyPath: list.titles].removeAll { gone.contains($0.id) }
@@ -154,7 +186,12 @@ final class LibraryStore {
         if list == .movies { lastImport = nil }
     }
 
+    private func unmark(_ ids: [TitleID], from list: ListName) {
+        if let kind = MediaKind.allCases.first(where: { $0.ranked == list }) { mark(ids, in: kind, isRough: false) }
+    }
+
     func move(from source: IndexSet, to destination: Int, in kind: MediaKind) {
+        mark(source.map { ranked(kind)[$0].id }, in: kind, isRough: false)
         edit { next in
             var list = next[keyPath: kind.ranked.titles]
             let moving = source.map { list[$0] }
@@ -162,6 +199,18 @@ final class LibraryStore {
             for index in source.sorted(by: >) { list.remove(at: index) }
             list.insert(contentsOf: moving, at: target)
             next[keyPath: kind.ranked.titles] = list
+        }
+    }
+
+    /// Puts a title just above another, as an answer to “Does this look right?”. Kept out of
+    /// the feed.
+    func put(_ id: TitleID, above other: TitleID, in kind: MediaKind) {
+        let list = ranked(kind)
+        guard id != other, let title = list.first(where: { $0.id == id }), list.contains(where: { $0.id == other }) else { return }
+        edit(quietly: true) { next in
+            next[keyPath: kind.ranked.titles].removeAll { $0.id == id }
+            let place = next[keyPath: kind.ranked.titles].firstIndex { $0.id == other } ?? 0
+            next[keyPath: kind.ranked.titles].insert(title, at: place)
         }
     }
 
@@ -226,7 +275,7 @@ final class LibraryStore {
         if isDamaged, startOver() { return }
         guard loadError == nil else { return }
         lastImport = nil
-        engine.signIn(uid)
+        keepingRough { engine.signIn(uid) }
     }
 
     func signOut() {
@@ -240,13 +289,13 @@ final class LibraryStore {
         waiting = nil
         lastImport = nil
         guard loadError == nil else { return }
-        engine.putAway()
+        keepingRough { engine.putAway() }
     }
 
     /// After this account has been deleted. Nobody else's lists are touched.
     func forget(_ uid: String) {
         guard loadError == nil else { return }
-        engine.forget(uid)
+        keepingRough { engine.forget(uid) }
     }
 
     /// After this account was deleted on another device. Its lists stay but belong to

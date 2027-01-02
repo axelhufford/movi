@@ -5,6 +5,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { getScore } from "../src/core/score.mjs";
 import { computeStats } from "../src/core/stats.mjs";
 import { bestAnswer, mergeImported, parseLetterboxdRatings, ratingsFileName } from "../src/core/letterboxd.mjs";
+import { afterCheck, checksLeft, nextCheck, readChecks, stillFits } from "../src/core/checks.mjs";
+import { compareChoices, compareLink } from "../src/core/compare.mjs";
 import { createSession, positionIn, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
@@ -456,3 +458,48 @@ const shared = [
 const LINK = "https://movirank.com/u/a_longer_username";
 write("share", shared.map(([title, rank, total, isTV, name]) => ({ title, rank, total, isTV, name, link: LINK,
   caption: shareCaption({ movie: title, rank, total, isTV, score: getScore(rank - 1, total) }, name, LINK) })));
+
+// Quick placing. Lists shorter than 16 are placed carefully whatever was asked.
+const quickCases = [];
+for (let n = 0; n < 80; n++) {
+  const list = shuffled(titles(1, n < 24 ? n : int(n % 10 === 0 ? 900 : 120))), newMovie = title(5000 + int(5));
+  const steps = [], choices = [];
+  let s = createSession(newMovie, list, { quick: true });
+  while (!s.done) {
+    steps.push({ compareId: s.compareMovie.id, maxSteps: s.maxSteps, phase: s.phase });
+    choices.push(rand() < 0.5);
+    s = recordChoice(s, choices.at(-1));
+  }
+  quickCases.push({ newMovie: { id: newMovie.id, genre: newMovie.genre }, list: list.map(m => ({ id: m.id, genre: m.genre })), choices, steps, insertIndex: s.insertIndex, rough: !!s.rough });
+}
+write("quick", quickCases);
+
+// Does this look right? What is asked, whether it still fits a changed list, and the day's count.
+const asks = [];
+for (let n = 0; n < 120; n++) {
+  const list = shuffled(titles(1, n < 14 ? n : int(60))).map(m => ({ id: m.id }));
+  const rough = n % 3 ? [] : list.filter(() => int(8) === 0).map(m => String(m.id));
+  const asked = [];
+  // Some already asked, by asking them.
+  for (let k = int(n % 10 === 9 ? 80 : 12); k > 0; k--) { const c = nextCheck(list, asked, rough, () => rand()); if (c) asked.push(c.question); }
+  const random = n % 7 === 0 ? 0.9999999999 : n % 7 === 1 ? 0 : rand();
+  const check = nextCheck(list, asked, rough, () => random);
+  const changed = [...list];
+  if (changed.length && n % 2) changed.splice(int(changed.length), 1);
+  asks.push({ list: ids(list), asked, rough, random, question: check && check.question, isRough: !!(check && check.rough), above: check && check.above ? check.above.id : null,
+    changed: ids(changed), fits: !!check && stillFits(check, changed, rough) });
+}
+const days = ["2027-01-01", "2027-01-02", "2027-01-03"], countCases = [];
+for (let n = 0; n < 30; n++) {
+  let checks = readChecks(null).movies;
+  const notes = Array.from({ length: int(8) }, () => ({ day: days[int(3)], question: int(4) ? "q" + int(4) : null })).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
+  for (const { day, question } of notes) checks = afterCheck(checks, day, question);
+  countCases.push({ notes, checks, left: days.map(day => checksLeft(checks, day)) });
+}
+write("checks", [...asks.map(ask => ({ ask })), ...countCases.map(day => ({ day }))]);
+
+// Comparing: the link, and how many of a list's titles others can know.
+write("compare", [
+  ...[["ann", false], ["ann", true], ["movie_fan_2", true]].map(([username, isTV]) => ({ username, isTV, link: compareLink(username, isTV) })),
+  ...[0, 4, 5, 6, 11, 23].map(n => titles(1, n)).concat([[{ id: 0 }, { id: -3 }, { id: "custom_x" }, { id: 7 }]]).map(list => ({ list: ids(list), count: compareChoices(list).length })),
+]);

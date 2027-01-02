@@ -8,10 +8,7 @@ On the App Store now: 1.0.6, build 9. The next upload must be build 10 or higher
 
 | Change | Where |
 |---|---|
-| Back in a matchup: one answer at a time, and “Change answer” in the message after the last one. Each session keeps the one before it (`previous` in `recordChoice`). | `RankingSession.swift`, `Ranker.swift` and the matchup screen |
-| Quick or careful placing, from 16 titles: `createSession(…, { quick })` in `src/core/ranking.mjs`. Keep rough marks on the phone only, never in the profile: older versions read it. | `RankingSession.swift`, with the cases in `tests/core.test.mjs` |
-| “Does this look right?”, up to two a day: `src/core/checks.mjs`. Swapping two titles makes no post. | A new file in `MoviCore`, and My Ranking |
-| “Compare” in My Ranking, which shares `https://movirank.com/compare/<username>` (`?type=tv` for shows). Public accounts with five or more only. The page itself stays on the website. | My Ranking and Account |
+| Diary: easier to find, and filled in by ranking a new title. Being planned for the website and the app together. | Not decided yet |
 
 ## For a later release of its own
 
@@ -27,6 +24,11 @@ On the App Store now: 1.0.6, build 9. The next upload must be build 10 or higher
 | Picking a username: who can see your rankings is saved in the same step as the username, for the profile, the card and the posts so far | Tried in a simulator with the practice server. |
 | Letterboxd import: a remake comes in as itself, not as the original, by the website’s rules and test cases | Tried in a simulator with Halloween and The Lion King, old and new. |
 | Tapping a notification opens what it’s about. Until now it closed the app, unless the app was already open. | Tried in a simulator with the app open, in the background and closed. Try a real one on an iPhone, and on iOS 18 if there is one. |
+| Back in a matchup, and “Change answer” in the message after the last one | Tried in a simulator, on the smallest iPhone and with the largest text. |
+| Quick or careful placing, from 16 titles. The rough marks stay on the phone. | The same. |
+| “Does this look right?” in My Ranking, up to two a day | The same. Listen to it with VoiceOver on an iPhone. |
+| “Compare” in the menu in My Ranking | The share sheet opened in a simulator. Send a link from a real iPhone. |
+| How-it-works and support pages, and `llms.txt`, say these are “on the website” | Change them once the app version is out. |
 
 ## Before sending it to Apple
 
