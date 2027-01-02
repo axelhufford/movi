@@ -206,13 +206,9 @@ struct LetterboxdImportView: View {
         withAnimation { step = .found(matches: matches, missed: missed, unreached: unreached) }
     }
 
-    /// TMDB's first answer for the name and year, or for the name alone when it has none.
-    /// Throws when it couldn't be asked: another year's movie is no answer to that.
+    /// Throws when TMDB couldn't be asked: another year's movie is no answer to that.
     private func lookUp(_ entry: LetterboxdEntry) async throws -> Title? {
         let source = source
-        for year in entry.year.isEmpty ? [""] : [entry.year, ""] {
-            if let title = try await source.page(.search(entry.title, isTV: false, year: year), 1, isTV: false).titles.first { return title }
-        }
-        return nil
+        return try await findFilm(entry.title, year: entry.year) { try await source.page(.film(entry.title, $0), 1, isTV: false) }
     }
 }
