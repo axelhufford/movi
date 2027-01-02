@@ -8,7 +8,17 @@ export function globalIndexOf(list, movie) {
   return -1;
 }
 
-export function createSession(newMovie, rankedList) {
+// Quick placing asks this many at most, then takes the middle of what's left. Shorter
+// lists never need more than that anyway.
+export const QUICK_MATCHUPS = 4;
+export const canBeQuick = list => list.length >= 2 ** QUICK_MATCHUPS;
+
+// With `quick`, a long list isn't searched to the end, nor by genre first: each answer
+// halves the whole list. The finished session says if the place is `rough`.
+export function createSession(newMovie, rankedList, { quick = false } = {}) {
+  if (quick && canBeQuick(rankedList)) {
+    return advanceSession({ newMovie, list: rankedList, low: 0, high: rankedList.length, step: 0, maxSteps: QUICK_MATCHUPS, phase: null, quick: true });
+  }
   if (newMovie.genre && rankedList.length > 0) {
     const gs = buildGenreSession(newMovie, rankedList);
     if (gs) return gs;
@@ -66,6 +76,9 @@ function advanceSession(session) {
     return { ...session, done: false, compareMovie: session.genreList[mid], mid };
   }
   if (session.low >= session.high) return { ...session, done: true, insertIndex: session.low };
+  if (session.quick && session.step >= QUICK_MATCHUPS) {
+    return { ...session, done: true, rough: true, insertIndex: Math.floor((session.low + session.high) / 2) };
+  }
   const mid = Math.floor((session.low + session.high) / 2);
   return { ...session, done: false, compareMovie: session.list[mid], mid };
 }

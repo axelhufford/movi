@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { getScore } from "../src/core/score.mjs";
-import { createSession, positionIn, recordChoice } from "../src/core/ranking.mjs";
+import { QUICK_MATCHUPS, createSession, positionIn, recordChoice } from "../src/core/ranking.mjs";
 import { computeCompatibility, computeListCompatibility } from "../src/core/compatibility.mjs";
 import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
 import { computeStats } from "../src/core/stats.mjs";
@@ -26,6 +26,23 @@ test("ranking sessions match the fixtures", () => {
     });
     assert.equal(s.done, true);
     assert.equal(s.insertIndex, c.insertIndex);
+  }
+});
+
+test("quick placing stops after four, close to the right place", () => {
+  for (const n of [0, 1, 5, 15, 16, 17, 40, 100, 501]) {
+    const list = Array.from({ length: n }, (_, i) => ({ id: i, genre: "Drama" }));
+    for (let right = 0; right <= n; right += Math.max(1, Math.floor(n / 23))) {
+      // Whoever answers knows the right place: above everything from there down.
+      const play = options => { let s = createSession({ id: "new", genre: "Drama" }, list, options); while (!s.done) s = recordChoice(s, s.compareMovie.id >= right); return s; };
+      const quick = play({ quick: true }), careful = play();
+      assert.equal(careful.insertIndex, right);
+      assert.ok(!careful.rough);
+      if (n < 16) { assert.deepEqual([quick.insertIndex, quick.step], [careful.insertIndex, careful.step], "short lists are placed exactly"); continue; }
+      assert.ok(quick.step <= QUICK_MATCHUPS);
+      assert.ok(Math.abs(quick.insertIndex - right) <= Math.ceil(n / 32) + 1, `${n}: ${quick.insertIndex} for ${right}`);
+      if (!quick.rough) assert.equal(quick.insertIndex, right);
+    }
   }
 });
 

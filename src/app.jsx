@@ -1,9 +1,10 @@
     // Pure logic shared with the iPhone app's tests (see shared/fixtures).
     import { getScore, scoreClass } from "./core/score.mjs";
-    import { globalIndexOf, createSession, positionIn, recordChoice } from "./core/ranking.mjs";
+    import { QUICK_MATCHUPS, canBeQuick, globalIndexOf, createSession, positionIn, recordChoice } from "./core/ranking.mjs";
     import { computeCompatibility } from "./core/compatibility.mjs";
     import { computeStats } from "./core/stats.mjs";
     import { findFilm, mergeImported, orderMatches, parseLetterboxdRatings, ratingsFileName, putBack, undoImport } from "./core/letterboxd.mjs";
+    import { markRough, readRough } from "./core/checks.mjs";
     import { mergeLists } from "./core/merge.mjs";
     import { joinTabs, markOf } from "./core/tabs.mjs";
     import { backupNames, isBeforeRemoval } from "./core/backups.mjs";
@@ -1265,8 +1266,9 @@
       return <Matchup session={session} {...rest} />;
     }
 
+    // onQuick changes between quick and careful placing, before the first answer.
     // onBack is null when there is no answer to take back.
-    function Matchup({ session, onChoice, onBack, onCancel, onWatchlist }) {
+    function Matchup({ session, onChoice, onBack, onCancel, onWatchlist, onQuick }) {
       const { newMovie, compareMovie, step, maxSteps } = session;
       // The choice on show, before it counts.
       const [picked, setPicked] = useState(null);
@@ -1340,6 +1342,15 @@
               </button>
               <button className="comparison-cancel" onClick={() => { settle(); onCancel(); }}>Cancel</button>
             </div>
+            {onQuick && step === 0 && canBeQuick(session.list) && (
+              <div className="comparison-pace" role="group" aria-label="How many matchups">
+                {[[true, "Quick", `${QUICK_MATCHUPS} matchups, rough spot`], [false, "Careful", `Up to ${createSession(newMovie, session.list).maxSteps}, exact spot`]].map(([quick, name, what]) => (
+                  <button key={name} type="button" aria-pressed={!!session.quick === quick} onClick={() => { settle(); setPicked(null); onQuick(quick); }}>
+                    <b>{name}</b> <small>{what}</small>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       );
@@ -1412,7 +1423,7 @@
     }
 
     // ─── Ranked List (with optional read-only mode) ─────────────
-    function RankedList({ list, onRemove, onClear, onShare, onShareCard, onMove, readOnly, user, onAddMovie, onBookmark, rankedIds, watchlistIds, itemLabel, onMovieClick, isPrivate, onTogglePrivate, canTogglePrivate = true, onImport, importToUndo, onUndoImport, onDiary, loading, unreached }) {
+    function RankedList({ list, onRemove, onClear, onShare, onShareCard, onMove, readOnly, user, onAddMovie, onBookmark, rankedIds, watchlistIds, itemLabel, onMovieClick, isPrivate, rough, onTogglePrivate, canTogglePrivate = true, onImport, importToUndo, onUndoImport, onDiary, loading, unreached }) {
       const [confirmClear, setConfirmClear] = useState(false);
       const [confirmUndo, setConfirmUndo] = useState(false);
       const [chosenGenre, setGenreFilter] = useState(null);
@@ -1702,10 +1713,11 @@
               if (overIndex === displayIdx && overIndex !== dragIndex && overIndex !== dragIndex + 1) itemClass += " drop-before";
               if (overIndex === displayList.length && displayIdx === overIndex - 1 && dragIndex !== displayIdx) itemClass += " drop-after";
               const Row = onMovieClick ? "button" : "div";
+              const isRough = !!rough && rough.includes(String(movie.id));
               return (
                 <div key={movie.id} className={itemClass} style={{"--score-scale": Math.max(0.04, Math.min(1, score / 10))}}>
                   <Row className="ranked-item-tap" onPointerDown={onMovieClick && (() => readyPoster(movie))} onClick={onMovieClick && (() => onMovieClick(movie))}
-                    aria-label={onMovieClick && `Number ${i + 1}, ${movie.title}, score ${score.toFixed(1)}`}>
+                    aria-label={onMovieClick && `Number ${i + 1}, ${movie.title}, score ${score.toFixed(1)}${isRough ? ", rough spot" : ""}`}>
                     <span className="rank-number">{i + 1}</span>
                     <Poster small poster={movie.poster} title={movie.title}
                       className={movie.poster ? "ranked-poster" : "ranked-poster-ph poster-placeholder"} />
@@ -1714,6 +1726,7 @@
                       <span className="ranked-item-year">
                         {[movie.year, movie.genre].filter(Boolean).join(" \u00b7 ")}
                         <NytTag id={movie.id} isTV={isTV} />
+                        {isRough && <span className="rough-tag" title="Placed quickly. Re-rank it for an exact spot.">Rough spot</span>}
                       </span>
                     </span>
                     <span className={`score-badge ${scoreClass(score)}`}>{score.toFixed(1)}</span>
@@ -3038,7 +3051,10 @@
         // then is kept, moved onto the new list. `replace` is a different
         // account's lists, which share nothing with what was here.
         onLibrary: (next, seen, replace, stands, away) => {
-          if (replace) return changeLists(next, stands, away);
+          if (replace) {
+            setRough(readRough(null)); // it was about the other lists
+            return changeLists(next, stands, away);
+          }
           const apply = (set, name) => set(prev => rebaseList(seen[name], prev, next[name], sync.removedIds()[name]));
           apply(setRankedList, "movies");
           apply(setTvRankedList, "tvShows");
@@ -3052,6 +3068,12 @@
         onStatus: (state, error) => syncHandlers.current.status(state, error),
       }));
       const toastTimerRef = useRef(null);
+
+      // Places that are a guess (src/core/checks.mjs), and how to place the next title.
+      const [rough, setRough] = useState(() => readRough(browserStore.get("movi-rough")));
+      useEffect(() => { browserStore.set("movi-rough", JSON.stringify(rough)); }, [rough]);
+      const noteRough = (useTV, id, isRough) => setRough(prev => markRough(prev, useTV ? "tvShows" : "movies", id, isRough));
+      const [quick, setQuick] = useState(() => browserStore.get("movi-quick") === "true");
 
       // Titles only leave a list through here; anything else that goes missing is
       // put back by the next sync.
@@ -4158,7 +4180,7 @@
           setMode(forceType);
         }
 
-        const s = createSession(movie, targetList);
+        const s = createSession(movie, targetList, { quick });
         // Store type in session so handleChoice uses the correct list
         s._isTV = useTV;
         if (s.done) finishRanking(s); else targetSetSession(s);
@@ -4175,7 +4197,8 @@
         next.splice(index, 0, had || title);
         (useTV ? setTvRankedList : setRankedList)(next);
         removeFromWatchlistById(title.id, useTV);
-        showToast(`${title.title} ${had ? "re-ranked" : "ranked"} #${index + 1} (${getScore(index, next.length).toFixed(1)}).`, 6000, { ...rankPayload(had || title, next, index, useTV), lastMatchup: s.previous || null });
+        noteRough(useTV, title.id, !!s.rough);
+        showToast(`${title.title} ${had ? "re-ranked" : "ranked"} ${s.rough ? "about " : ""}#${index + 1} (${getScore(index, next.length).toFixed(1)}).`, 6000, { ...rankPayload(had || title, next, index, useTV), lastMatchup: s.previous || null });
       }
 
       // The last answer places the title at once, so taking it back is offered with the
@@ -4197,7 +4220,8 @@
           showToast(`That’s your only ranked ${useTV ? "TV show" : "movie"}.`);
           return;
         }
-        const s = createSession(movie, others);
+        // Placed quickly before: this time it's for the exact spot.
+        const s = createSession(movie, others, { quick: quick && !rough[useTV ? "tvShows" : "movies"].includes(String(movie.id)) });
         s._isTV = useTV;
         if (s.done) finishRanking(s); else (useTV ? setTvSession : setSession)(s);
       }
@@ -4207,6 +4231,15 @@
         setJustRanked(null);
         setSession(null);
         setTvSession(null);
+      }
+
+      // The same title again, from the first matchup, and what to do next time too.
+      function handleQuick(next) {
+        setQuick(next);
+        browserStore.set("movi-quick", String(next));
+        const s = createSession(activeSession.newMovie, activeSession.list, { quick: next });
+        s._isTV = activeSession._isTV;
+        (s._isTV ? setTvSession : setSession)(s);
       }
 
       function handleBackInMatchup() {
@@ -4236,12 +4269,14 @@
       function removeRanked({ title, isTV: fromTV }) {
         setRemoving(null);
         recordRemoved(fromTV ? "tvShows" : "movies", [title.id]);
+        noteRough(fromTV, title.id, false);
         (fromTV ? setTvRankedList : setRankedList)(prev => prev.filter(m => m.id !== title.id));
         setDetails(null);
         setReviewFor(null);
       }
       function handleClear() {
         recordRemoved(isTV ? "tvShows" : "movies", activeList.map(m => m.id));
+        setRough(prev => ({ ...prev, [isTV ? "tvShows" : "movies"]: [] }));
         setActiveList([]);
       }
       function handleMove(draggedId, beforeId) {
@@ -4407,7 +4442,7 @@
       const sessionId = activeSession && activeSession.newMovie.id;
       const isTaken = !!activeSession && (activeSession._isTV ? [tvRankedIds, tvWatchlistIds] : [rankedIds, watchlistIds]).some(ids => ids.has(sessionId));
       const detailsTV = !!details && details.isTV;
-      const matchup = <ComparisonView session={activeSession} onChoice={handleChoice} onCancel={handleCancelSession}
+      const matchup = <ComparisonView session={activeSession} onChoice={handleChoice} onCancel={handleCancelSession} onQuick={handleQuick}
         onBack={activeSession && activeSession.previous ? handleBackInMatchup : null}
         onWatchlist={activeSession && !isTaken ? handleAddToWatchlistFromComparison : null} />;
 
@@ -4494,7 +4529,7 @@
               <Recommendations key={"lists" + isTV} isTV={isTV} onSelect={handleSelectMovie} onOpen={openDetails}
                 rankedIds={activeIds} watchlistIds={activeWatchlistIds} rankedList={activeList} />
               <RankedList list={activeList} onRemove={handleRemove} onClear={handleClear}
-                onMove={handleMove} onShare={handleShare} user={user}
+                onMove={(id, before) => { noteRough(isTV, id, false); handleMove(id, before); }} rough={rough[isTV ? "tvShows" : "movies"]} onShare={handleShare} user={user}
                 onShareCard={(m) => openShareCardFor(m, isTV)}
                 onMovieClick={openDetails}
                 isPrivate={isPrivate} onTogglePrivate={handleTogglePrivate} canTogglePrivate={canTogglePrivate}
