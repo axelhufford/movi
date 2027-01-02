@@ -70,9 +70,10 @@ function advanceSession(session) {
   return { ...session, done: false, compareMovie: session.list[mid], mid };
 }
 
+// The session after an answer. `previous` is the one before it, for going back.
 export function recordChoice(session, preferNew) {
   const next = {
-    ...session, step: session.step + 1,
+    ...session, previous: session, step: session.step + 1,
     low: preferNew ? session.low : session.mid + 1,
     high: preferNew ? session.mid : session.high,
   };

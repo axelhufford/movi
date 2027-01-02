@@ -1260,12 +1260,13 @@
     }
 
     // onWatchlist is null for a title that is ranked or on the watchlist already.
-    function ComparisonView({ session, onChoice, onCancel, onWatchlist }) {
+    function ComparisonView({ session, ...rest }) {
       if (!session || session.done) return null;
-      return <Matchup session={session} onChoice={onChoice} onCancel={onCancel} onWatchlist={onWatchlist} />;
+      return <Matchup session={session} {...rest} />;
     }
 
-    function Matchup({ session, onChoice, onCancel, onWatchlist }) {
+    // onBack is null when there is no answer to take back.
+    function Matchup({ session, onChoice, onBack, onCancel, onWatchlist }) {
       const { newMovie, compareMovie, step, maxSteps } = session;
       // The choice on show, before it counts.
       const [picked, setPicked] = useState(null);
@@ -1286,6 +1287,16 @@
         const next = recordChoice(session, preferNew);
         if (!next.done && next.compareMovie.poster) new Image().src = TMDB_IMG_LG + next.compareMovie.poster;
         settling.current = setTimeout(() => { settling.current = null; choice.current(preferNew); }, 200);
+      }
+      // An answer still on show hasn't counted yet, so Back takes just that one.
+      function goBack() {
+        const waiting = !!settling.current;
+        settle();
+        setPicked(null);
+        if (waiting) return;
+        // The button goes with the first answer, and the focus would go with it.
+        if (step === 1) box.current.focus({ preventScroll: true });
+        onBack();
       }
       const stateOf = isNew => !picked || picked.step !== step ? null : picked.preferNew === isNew ? "winning" : "losing";
 
@@ -1316,6 +1327,9 @@
               <ComparisonCard movie={compareMovie} onClick={() => choose(false)} score={compareScore} state={stateOf(false)} />
             </div>
             <div className="comparison-others">
+              {onBack && (
+                <button className="comparison-cancel" onClick={goBack} aria-label="Back to the matchup before"><span aria-hidden="true">&#x2190; </span>Back</button>
+              )}
               {onWatchlist && (
                 <button className="comparison-cancel" onClick={() => { if (!isMeant()) return; settle(); onWatchlist(); }} style={{borderColor:"var(--gold)",color:"var(--gold)"}}>
                   <span aria-hidden="true">&#x2606; </span>Add to watchlist
@@ -2402,16 +2416,17 @@
 
     // ─── Toast ──────────────────────────────────────────────────
     // The outer element is always there, or screen readers wouldn't notice a message.
-    function Toast({ message, actionLabel, onAction, secondLabel, onSecond }) {
+    function Toast({ message, actionLabel, onAction, secondLabel, onSecond, thirdLabel, onThird }) {
       return (
         <div role="status">
           {message && (
             <div className="toast">
               <span className="toast-text">{message}</span>
-              {(actionLabel || secondLabel) && (
+              {(actionLabel || secondLabel || thirdLabel) && (
                 <span className="toast-actions">
                   {actionLabel && onAction && <button className="toast-action" onClick={onAction}>{actionLabel}</button>}
                   {secondLabel && onSecond && <button className="toast-action" onClick={onSecond}>{secondLabel}</button>}
+                  {thirdLabel && onThird && <button className="toast-action" onClick={onThird}>{thirdLabel}</button>}
                 </span>
               )}
             </div>
@@ -4160,7 +4175,15 @@
         next.splice(index, 0, had || title);
         (useTV ? setTvRankedList : setRankedList)(next);
         removeFromWatchlistById(title.id, useTV);
-        showToast(`${title.title} ${had ? "re-ranked" : "ranked"} #${index + 1} (${getScore(index, next.length).toFixed(1)}).`, 6000, rankPayload(had || title, next, index, useTV));
+        showToast(`${title.title} ${had ? "re-ranked" : "ranked"} #${index + 1} (${getScore(index, next.length).toFixed(1)}).`, 6000, { ...rankPayload(had || title, next, index, useTV), lastMatchup: s.previous || null });
+      }
+
+      // The last answer places the title at once, so taking it back is offered with the
+      // message. The title stays where it is until the matchup is answered again.
+      function reopenMatchup({ lastMatchup }) {
+        (lastMatchup._isTV ? setTvSession : setSession)(lastMatchup);
+        setToast("");
+        setJustRanked(null);
       }
 
       function handleRerank(movie, useTV = isTV) {
@@ -4184,6 +4207,10 @@
         setJustRanked(null);
         setSession(null);
         setTvSession(null);
+      }
+
+      function handleBackInMatchup() {
+        (activeSession._isTV ? setTvSession : setSession)(activeSession.previous);
       }
 
       function handleChoice(preferNew) {
@@ -4381,6 +4408,7 @@
       const isTaken = !!activeSession && (activeSession._isTV ? [tvRankedIds, tvWatchlistIds] : [rankedIds, watchlistIds]).some(ids => ids.has(sessionId));
       const detailsTV = !!details && details.isTV;
       const matchup = <ComparisonView session={activeSession} onChoice={handleChoice} onCancel={handleCancelSession}
+        onBack={activeSession && activeSession.previous ? handleBackInMatchup : null}
         onWatchlist={activeSession && !isTaken ? handleAddToWatchlistFromComparison : null} />;
 
       return (
@@ -4567,7 +4595,9 @@
             actionLabel={justRanked ? "Share" : null}
             onAction={() => { setShareCard(justRanked); setToast(""); setJustRanked(null); }}
             secondLabel={justRanked && account.uid ? "Review" : null}
-            onSecond={() => reviewJustRanked(justRanked)} />
+            onSecond={() => reviewJustRanked(justRanked)}
+            thirdLabel={justRanked && justRanked.lastMatchup ? "Change answer" : null}
+            onThird={() => reopenMatchup(justRanked)} />
           <AppStoreLink />
           <Footer />
         </div>

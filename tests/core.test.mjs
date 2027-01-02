@@ -29,6 +29,18 @@ test("ranking sessions match the fixtures", () => {
   }
 });
 
+test("going back takes back one answer at a time, as if it was never given", () => {
+  for (const c of fixture("ranking").slice(0, 60)) {
+    const start = createSession(c.newMovie, c.list), seen = [start];
+    c.choices.forEach(choice => seen.push(recordChoice(seen.at(-1), choice)));
+    let at = seen.at(-1);
+    for (let i = seen.length - 2; i >= 0; i--) { at = at.previous; assert.equal(at, seen[i]); }
+    assert.equal(at.previous, undefined, "nothing before the first");
+    // The other answer from there, then the rest as before, still finishes.
+    if (c.choices.length) assert.equal(c.choices.slice(1).reduce((s, choice) => (s.done ? s : recordChoice(s, choice)), recordChoice(start, !c.choices[0])).previous !== undefined, true);
+  }
+});
+
 test("places in a list that has changed match the fixtures", () => {
   for (const c of fixture("position")) {
     const s = c.choices.reduce(recordChoice, createSession(c.newMovie, c.list));
