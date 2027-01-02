@@ -66,3 +66,45 @@ import Testing
     #expect(Calendar(identifier: .buddhist).component(.year, from: noon) == 2569)
     #expect(validDay(dayOf(.now), today: dayOf(.now)))
 }
+
+/// Filling in and looking back, as the website does (shared/fixtures/lookback.json).
+@Test func lookingBackMatchesTheWebsite() throws {
+    struct After: Decodable { let isNew, isTV: Bool, before, today: Int, choice: DiaryChoice?, isLogged: Bool, does: DiaryStep }
+    struct Counted: Decodable { let kept: RankedOn?, day: String, count: Int }
+    struct Weeks: Decodable { let month: String, first: Int, weeks: [[String?]] }
+    struct Shift: Decodable { let month: String, by: Int, `is`: String }
+    struct Back: Decodable { let day: String, n: Int, `is`: String }
+    struct Stored: Decodable {
+        let _id: String?, titleId: TitleID, isTV: Bool, day: String?, rewatch: Bool?
+        var entry: DiaryEntry { DiaryEntry(id: _id ?? "", title: Title(id: titleId), isTV: isTV, day: day ?? "", rewatch: rewatch ?? false, at: .now) }
+    }
+    struct Totals: Decodable { let movies, shows, rewatches: Int }
+    struct Years: Decodable { let entries: [Stored], today: String, years: [String], totals: [Totals], lines: [String] }
+    struct Lately: Decodable { let ranked: [TitleID], copies: [RankedCopy], entries: [Stored], leftOut: [String], today: String, found: [RankedLately] }
+    struct Kind: Decodable {
+        let after: [After]?, counted: [Counted]?, weeks: [Weeks]?, months: [Shift]?, back: [Back]?, years: [Years]?, lately: [Lately]?
+    }
+    var played = 0
+    for kind in try fixture("lookback", as: [Kind].self) {
+        for c in kind.after ?? [] {
+            #expect(afterRanking(isNew: c.isNew, isTV: c.isTV, before: c.before, today: c.today, choice: c.choice, isLogged: c.isLogged) == c.does, "\(c)")
+            played += 1
+        }
+        for c in kind.counted ?? [] { #expect(rankedOn(c.kept, c.day) == c.count); played += 1 }
+        for c in kind.weeks ?? [] { #expect(monthWeeks(c.month, firstWeekday: c.first) == c.weeks, "\(c.month) \(c.first)"); played += 1 }
+        for c in kind.months ?? [] { #expect(monthAfter(c.month, c.by) == c.is); played += 1 }
+        for c in kind.back ?? [] { #expect(daysBefore(c.day, c.n) == c.is); played += 1 }
+        for c in kind.years ?? [] {
+            let entries = c.entries.map(\.entry), totals = c.years.map { YearTotals(entries, year: $0) }
+            #expect(diaryYears(entries, today: c.today) == c.years)
+            #expect(totals.map { [$0.movies, $0.shows, $0.rewatches] } == c.totals.map { [$0.movies, $0.shows, $0.rewatches] })
+            #expect(totals.map(\.line) == c.lines)
+            played += 1
+        }
+        for c in kind.lately ?? [] {
+            #expect(rankedLately(c.ranked, copies: c.copies, entries: c.entries.map(\.entry), leftOut: Set(c.leftOut), today: c.today) == c.found)
+            played += 1
+        }
+    }
+    #expect(played == 120 + 3 + 21 + 5 + 5 + 8 + 7)
+}

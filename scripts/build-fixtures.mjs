@@ -13,7 +13,7 @@ import { mergeLists, mergeProfiles } from "../src/core/merge.mjs";
 import { activityItems, likedWhat, unseen, visibleLikers } from "../src/core/likes.mjs";
 import { cleanReview, hasSlur, reviewId, reviewLength, reviewProblem, reviewRankChanges, titleReviews } from "../src/core/reviews.mjs";
 import { countryName, watchOptions, watchRegion } from "../src/core/watch.mjs";
-import { diaryMonths, seenBefore, validDay, watchFacts, watchesOf, withChange, withWatch, withoutWatch } from "../src/core/diary.mjs";
+import { afterRanking, daysBefore, diaryMonths, diaryYears, monthAfter, monthWeeks, rankedLately, rankedOn, totalsLine, yearTotals, seenBefore, validDay, watchFacts, watchesOf, withChange, withWatch, withoutWatch } from "../src/core/diary.mjs";
 import { countGenres, moveRows, titleGenres, wholeListMove } from "../src/core/genres.mjs";
 import { readPost } from "../src/core/feed.mjs";
 import { searchTitles, titleKey } from "../src/core/search.mjs";
@@ -503,3 +503,31 @@ write("compare", [
   ...[["ann", false], ["ann", true], ["movie_fan_2", true]].map(([username, isTV]) => ({ username, isTV, link: compareLink(username, isTV) })),
   ...[0, 4, 5, 6, 11, 23].map(n => titles(1, n)).concat([[{ id: 0 }, { id: -3 }, { id: "custom_x" }, { id: 7 }]]).map(list => ({ list: ids(list), count: compareChoices(list).length })),
 ]);
+
+// Filling the diary in by ranking, and looking back through it.
+const afterCases = [];
+for (const isNew of [true, false]) for (const isTV of [false, true]) for (const isLogged of [false, true]) for (const choice of ["on", "off", null])
+  for (const [before, today] of [[9, 0], [10, 0], [10, 1], [10, 2], [300, 7]]) {
+    const given = { isNew, isTV, before, today, choice, isLogged };
+    afterCases.push({ ...given, does: afterRanking(given) });
+  }
+const countedCases = [null, { day: "2027-01-02", count: 2 }, { day: "2027-01-01", count: 2 }].map(kept => ({ kept, day: "2027-01-02", count: rankedOn(kept, "2027-01-02") }));
+const weekCases = ["2026-12", "2027-01", "2027-02", "2024-02", "2026-02", "1900-02", "1888-01"].flatMap(month => [0, 1, 6].map(first => ({ month, first, weeks: monthWeeks(month, first) })));
+const shiftCases = [["2026-12", 1], ["2027-01", -1], ["2026-06", 0], ["2026-03", -15], ["2026-03", 22]].map(([month, by]) => ({ month, by, is: monthAfter(month, by) }));
+const backCases = [["2027-01-02", 7], ["2024-03-01", 1], ["2026-03-01", 1], ["2026-03-09", 1], ["2026-11-02", 1]].map(([day, n]) => ({ day, n, is: daysBefore(day, n) }));
+const yearCases = monthCases.slice(0, 8).map(({ entries: bare }) => {
+  const entries = bare.map((e, i) => ({ ...e, rewatch: i % 3 === 0 })), years = diaryYears(entries, "2027-01-02");
+  return { entries, today: "2027-01-02", years, totals: years.map(y => yearTotals(entries, y)), lines: years.map(y => totalsLine(yearTotals(entries, y))) };
+});
+const many = Array.from({ length: 21 }, (_, i) => 1000 + i);
+const week = [{ day: "2026-12-24", ids: [1, 2] }, { day: "2026-12-28", ids: [1, 2, 3, 9] }, { day: "2026-12-30", ids: [1, 2, 3, 4, "custom_a"] }, { day: "2027-01-01", ids: [1, 2, 3, 4, 5, "custom_a"] }];
+const latelyCases = [
+  { ranked: [7, 1, 5, 2, 4, "custom_a", 3, 9, 6], copies: week, entries: [], leftOut: [] },
+  { ranked: [7, 1, 5, 2, 4, "custom_a", 3, 6], copies: week, entries: [{ titleId: 5, isTV: false }, { titleId: 7, isTV: true }], leftOut: ["custom_a", "6"] },
+  { ranked: [1, 2, ...many], copies: week, entries: [], leftOut: [] },
+  { ranked: [1, 2, ...many.slice(1)], copies: week, entries: [], leftOut: [] },
+  { ranked: [1, 2], copies: [], entries: [], leftOut: [] },
+  { ranked: [1, 2, 8], copies: [{ day: "2026-12-25", ids: [1, 2] }, { day: "2026-12-26", ids: [1, 2, 8] }], entries: [], leftOut: [] },
+  { ranked: [1, 2, 8], copies: [{ day: "2027-01-03", ids: [1, 2] }], entries: [], leftOut: [] },
+].map(c => ({ ...c, today: "2027-01-02", found: rankedLately({ ...c, today: "2027-01-02" }) }));
+write("lookback", [{ after: afterCases }, { counted: countedCases }, { weeks: weekCases }, { months: shiftCases }, { back: backCases }, { years: yearCases }, { lately: latelyCases }]);
