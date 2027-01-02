@@ -16,10 +16,10 @@
     // (/movie/123, /tv/123) are forwarded to the app, which restores the path.
     (function () {
       var route = location.pathname.match(/^\/(movie|tv)\/(\d+)\/?$/)
-        || location.pathname.match(/^\/(u)\/@?([A-Za-z0-9_]{3,20})\/?$/);
+        || location.pathname.match(/^\/(u|compare)\/@?([A-Za-z0-9_]{3,20})\/?$/);
       if (!route) return;
       document.documentElement.style.visibility = "hidden";
-      location.replace("/?" + (route[1] === "u" ? "user" : route[1]) + "=" + route[2]);
+      location.replace("/?" + (route[1] === "u" ? "user" : route[1]) + "=" + route[2] + (route[1] === "compare" && /[?&]type=tv\b/.test(location.search) ? "&type=tv" : ""));
     })();
   </script>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />

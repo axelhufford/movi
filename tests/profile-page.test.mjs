@@ -29,6 +29,17 @@ test("a profile link has its own preview and still runs the app", async () => {
   assert.match(html, /<script src="\/app\.js\?v=\w+">/);
 });
 
+test("a compare link has its own preview too", async () => {
+  const res = await get("/compare/Axel?type=tv"), html = await res.text();
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("X-Robots-Tag"), "noindex");
+  assert.match(html, /<meta property="og:title" content="Compare your taste with @axel" \/>/);
+  assert.match(html, /href="https:\/\/movirank\.com\/compare\/axel"/);
+  assert.match(html, /<title>Compare with @axel · Movirank<\/title>/);
+  assert.equal((await get("/compare/ab")).status, 404);
+  assert.ok(JSON.parse(readFileSync(new URL("../_routes.json", import.meta.url))).include.includes("/compare/*"));
+});
+
 test("anything else there is left alone", async () => {
   for (const [path, init] of [["/u/ab", {}], ["/u/axel", { method: "POST" }]]) assert.equal((await get(path, init)).status, 404);
 });

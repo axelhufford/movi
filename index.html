@@ -820,6 +820,29 @@
     .comparison-pace small { color: var(--text-muted); }
     .comparison-pace button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
     .comparison-pace button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .compare-page { text-align: center; padding: 12px 0 30px; }
+    .compare-page h1 { font-family: var(--font-display); font-size: 1.8rem; font-weight: 600; line-height: 1.15; margin-bottom: 8px; outline: none; overflow-wrap: anywhere; }
+    .compare-page > p { color: var(--text-muted); max-width: 46ch; margin: 0 auto 16px; overflow-wrap: anywhere; }
+    .compare-note { padding: 60px 16px; }
+    .compare-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px; margin: 16px 0; }
+    .compare-choice { display: flex; flex-direction: column; min-width: 0; padding: 0 0 8px; overflow: hidden; cursor: pointer; font: inherit; color: var(--text); background: var(--surface); border: 2px solid var(--border); border-radius: 12px; }
+    .compare-choice img, .compare-choice .poster-placeholder { width: 100%; aspect-ratio: 2/3; object-fit: cover; display: block; }
+    .compare-choice > span { padding: 6px 6px 0; font-size: 0.8rem; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+    .compare-choice small { color: var(--text-muted); font-weight: 400; }
+    .compare-choice.is-on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+    .compare-choice:disabled { opacity: 0.45; cursor: default; }
+    .compare-choice:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    .compare-go { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: center; gap: 16px; padding: 12px; margin: 12px 0; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
+    .compare-go .import-btn { flex: none; min-width: 120px; }
+    .compare-score b { color: var(--accent-text); }
+    .compare-lists { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; max-width: 620px; margin: 16px auto; text-align: left; }
+    .compare-lists > div { min-width: 0; }
+    .compare-lists h3 { font-size: 1rem; margin-bottom: 8px; overflow-wrap: anywhere; }
+    .compare-lists ol { list-style: none; margin: 0; padding: 0; }
+    .compare-lists li { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 0.85rem; font-weight: 600; line-height: 1.25; }
+    .compare-lists li span { min-width: 0; overflow-wrap: anywhere; }
+    .compare-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 20px 0; }
+    .compare-btns .import-btn { flex: 0 1 auto; padding: 10px 18px; }
     .place-check { margin: 18px 0; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); outline: none; }
     .place-check h3 { margin: 0 0 4px; font-family: var(--font-display); font-size: 1.15rem; font-weight: 600; }
     .place-check p { margin: 0 0 12px; color: var(--text-muted); font-size: 0.9rem; overflow-wrap: anywhere; }
@@ -1925,6 +1948,6 @@
   <script src="/nyt-lists.js?v=f06f95b2d8"></script>
   <script src="/firebase-config.js?v=265ac4fcf9"></script>
 
-  <script src="/app.js?v=bb0bda2e61"></script>
+  <script src="/app.js?v=a0b595650d"></script>
 </body>
 </html>

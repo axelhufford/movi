@@ -1,5 +1,5 @@
 {
   "version": 1,
-  "include": ["/movie/*", "/tv/*", "/u/*", "/__/auth/handler", "/.well-known/apple-app-site-association"],
+  "include": ["/movie/*", "/tv/*", "/u/*", "/compare/*", "/__/auth/handler", "/.well-known/apple-app-site-association"],
   "exclude": []
 }
