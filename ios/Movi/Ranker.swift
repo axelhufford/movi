@@ -9,6 +9,8 @@ final class Ranker {
         let id = UUID()
         let kind: MediaKind
         let session: RankingSession
+        /// It was ranked for the first time a moment ago, and its last answer is being changed.
+        var wasNew = false
     }
 
     var kind = MediaKind.movies
@@ -18,6 +20,7 @@ final class Ranker {
             shareable = nil
             reviewable = nil
             loggable = nil
+            lastMatchup = nil
             if notice != nil { said += 1 }
         }
     }
@@ -33,6 +36,8 @@ final class Ranker {
     var writing = 0
     /// A title ranked for the first time, which the notice offers to log as watched today.
     private(set) var loggable: ReviewTarget?
+    /// The matchup that decided the place, for changing its answer.
+    private var lastMatchup: Matchup?
     /// Counts finished rankings, so a search can close after one.
     private(set) var finished = 0
     /// Goes up at a good moment to ask for an App Store rating: after the 10th, 50th and 200th
@@ -70,7 +75,21 @@ final class Ranker {
     /// The list may have changed meanwhile, from another device.
     func finish(_ session: RankingSession, in kind: MediaKind) {
         guard let index = session.position(in: store.ranked(kind)) else { return }
+        let wasNew = matchup?.wasNew == true || !isRanked(session.newTitle.id, in: kind)
         finish(session.newTitle, at: index, in: kind)
+        // With an answer changed it's re-ranked, but still just watched.
+        if wasNew { loggable = ReviewTarget(title: session.newTitle, kind: kind) }
+        lastMatchup = session.previous.map { Matchup(kind: kind, session: $0, wasNew: wasNew) }
+    }
+
+    /// Whether the notice offers to change the last answer: only while its title is still ranked.
+    var canChangeAnswer: Bool { lastMatchup.map { isRanked($0.session.newTitle.id, in: $0.kind) } ?? false }
+
+    /// Opens the last matchup again. The title stays where it is until that's answered.
+    func changeAnswer() {
+        guard canChangeAnswer, let last = lastMatchup else { return }
+        notice = nil
+        matchup = last
     }
 
     func finish(_ title: Title, at index: Int, in kind: MediaKind) {

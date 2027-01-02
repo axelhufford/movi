@@ -34,6 +34,28 @@ func fixture<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
     }
 }
 
+@Test func goingBackTakesBackOneAnswerAtATime() throws {
+    struct Case: Decodable { let newMovie: Title, list: [Title], choices: [Bool], insertIndex: Int }
+    func seen(_ s: RankingSession) -> [String] { ["\(s.step) of \(s.maxSteps)", "\(s.opponent?.id.description ?? "-")", "\(s.insertIndex ?? -1)", "\(s.phase?.rawValue ?? 0)"] }
+    for c in try fixture("ranking", as: [Case].self).prefix(60) {
+        var steps = [RankingSession(newTitle: c.newMovie, list: c.list)]
+        for choice in c.choices {
+            var next = steps.last!
+            next.choose(preferNew: choice)
+            steps.append(next)
+        }
+        var at = steps.last!
+        for before in steps.dropLast().reversed() {
+            at = try #require(at.previous)
+            #expect(seen(at) == seen(before))
+        }
+        #expect(at.previous == nil)
+        // Answered again as before, it ends in the same place.
+        for choice in c.choices { at.choose(preferNew: choice) }
+        #expect(at.insertIndex == c.insertIndex)
+    }
+}
+
 @Test func placesInAChangedListMatch() throws {
     struct Entry: Decodable { let id: TitleID, genre: String }
     struct Case: Decodable { let newMovie: Entry, list: [Entry], choices: [Bool], current: [TitleID], position: Int }

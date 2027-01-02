@@ -165,7 +165,7 @@ extension RootView {
 
 private extension Ranker {
     /// Whether the notice comes with something to do next.
-    var offersMore: Bool { shareable != nil || reviewable != nil || loggable != nil }
+    var offersMore: Bool { shareable != nil || reviewable != nil || loggable != nil || canChangeAnswer }
     var isShowingScreen: Bool { matchup != nil || sharing != nil || reviewing != nil || writing > 0 }
 }
 
@@ -292,7 +292,7 @@ private struct NoticeBar: ViewModifier {
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom) {
             if let notice = ranker.notice {
-                let hasActions = ranker.shareable != nil || (ranker.reviewable != nil && social.state == .ready) || (ranker.loggable != nil && social.keepsDiary)
+                let hasActions = ranker.shareable != nil || (ranker.reviewable != nil && social.state == .ready) || (ranker.loggable != nil && social.keepsDiary) || ranker.canChangeAnswer
                 // One line when it all fits; otherwise the words above and the buttons below,
                 // so a long title never squeezes a button's label onto two lines.
                 ViewThatFits(in: .horizontal) {
@@ -315,17 +315,24 @@ private struct NoticeBar: ViewModifier {
         }
     }
 
-    /// What can be done next with the title just ranked: in a row, with less said when
-    /// there isn't the width, or one under another when the words are large.
+    /// What can be done next with the title just ranked: in a row, or two when there isn't
+    /// the width, with less said if need be, or one under another when the words are large.
     private var actions: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { buttons() }
-            HStack(spacing: 10) { buttons(isShort: true) }
-            VStack(alignment: .leading, spacing: 0) { buttons() }
+            HStack(spacing: 10) { first; second() }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) { first }
+                HStack(spacing: 10) { second() }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) { first }
+                HStack(spacing: 10) { second(isShort: true) }
+            }
+            VStack(alignment: .leading, spacing: 0) { first; second() }
         }
     }
 
-    @ViewBuilder private func buttons(isShort: Bool = false) -> some View {
+    @ViewBuilder private var first: some View {
         if let item = ranker.shareable {
             Button {
                 withAnimation { ranker.notice = nil }
@@ -339,6 +346,9 @@ private struct NoticeBar: ViewModifier {
             } label: { pill("Review", "text.bubble") }
                 .accessibilityLabel("Review \(target.title.title)")
         }
+    }
+
+    @ViewBuilder private func second(isShort: Bool = false) -> some View {
         if let target = ranker.loggable, social.keepsDiary {
             Button {
                 withAnimation { ranker.notice = nil }
@@ -351,6 +361,9 @@ private struct NoticeBar: ViewModifier {
                 }
             } label: { pill(isShort ? nil : "Watched today", "calendar.badge.plus") }
                 .accessibilityLabel("Log \(target.title.title) as watched today")
+        }
+        if ranker.canChangeAnswer {
+            Button { withAnimation { ranker.changeAnswer() } } label: { pill("Change answer", "arrow.uturn.backward") }
         }
         if isReadAloud {
             Button { withAnimation { ranker.notice = nil } } label: { pill(nil, "xmark") }.accessibilityLabel("Close")

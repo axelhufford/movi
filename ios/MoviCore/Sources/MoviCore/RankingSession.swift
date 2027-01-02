@@ -23,6 +23,8 @@ public struct RankingSession: Sendable {
     private var high: Int
     private var mid = 0
     private var genreSteps = 0
+    /// Every answer so far, to go back by.
+    private var answers: [Bool] = []
 
     public var isDone: Bool { insertIndex != nil }
 
@@ -53,9 +55,19 @@ public struct RankingSession: Sendable {
 
     public mutating func choose(preferNew: Bool) {
         guard !isDone else { return }
+        answers.append(preferNew)
         step += 1
         if preferNew { high = mid } else { low = mid + 1 }
         advance()
+    }
+
+    /// As it was before the last answer. Nil before the first. The website keeps it in
+    /// `previous` (src/core/ranking.mjs).
+    public var previous: RankingSession? {
+        guard !answers.isEmpty else { return nil }
+        var session = RankingSession(newTitle: newTitle, list: list)
+        for answer in answers.dropLast() { session.choose(preferNew: answer) }
+        return session
     }
 
     /// Where it goes in the list as it is now, which may have changed since it began:

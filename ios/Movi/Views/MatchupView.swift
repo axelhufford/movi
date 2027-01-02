@@ -13,6 +13,8 @@ struct MatchupView: View {
     @State private var picked: TitleID?
     @State private var choices = 0
     @State private var glance: TitleRef?
+    /// The cards come from the other side when going back.
+    @State private var isGoingBack = false
     /// A choice being shown before it counts.
     @State private var settling: Task<Void, Never>?
 
@@ -48,15 +50,21 @@ struct MatchupView: View {
                         }
                         .fixedSize(horizontal: false, vertical: true)
                         .id(session.step)
-                        .transition(reduceMotion ? .opacity : .push(from: .trailing))
+                        .transition(reduceMotion ? .opacity : .push(from: isGoingBack ? .leading : .trailing))
                     }
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
-            // Side by side, or stacked when large text needs it.
-            ViewThatFits {
-                HStack(spacing: 12) { otherChoices }
-                VStack(spacing: 12) { otherChoices }
+            // Side by side, without pictures or in two rows when they don't fit, or stacked
+            // when large text needs it.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { back; cannotDecide; watchLater }
+                HStack(spacing: 8) { back; cannotDecide; watchLater }.labelStyle(.titleOnly)
+                VStack(spacing: 12) {
+                    HStack(spacing: 12) { back; cannotDecide }
+                    watchLater
+                }
+                VStack(spacing: 12) { back; cannotDecide; watchLater }
             }
             .buttonStyle(.bordered)
         }
@@ -74,8 +82,18 @@ struct MatchupView: View {
         }
     }
 
-    @ViewBuilder private var otherChoices: some View {
+    /// Not on the first matchup: there's nothing to take back.
+    @ViewBuilder private var back: some View {
+        if session.previous != nil {
+            Button("Back", systemImage: "arrow.backward", action: goBack).accessibilityLabel("Back to the matchup before")
+        }
+    }
+
+    private var cannotDecide: some View {
         Button("Can’t decide", systemImage: "dice") { choose(Bool.random()) }
+    }
+
+    @ViewBuilder private var watchLater: some View {
         if let onWatchLater {
             Button("Add to watchlist", systemImage: "bookmark") {
                 settling?.cancel()
@@ -128,10 +146,20 @@ struct MatchupView: View {
         }
     }
 
+    /// Takes back one answer: the one still being shown, if there is one.
+    private func goBack() {
+        settling?.cancel()
+        guard picked == nil else { return picked = nil }
+        guard let previous = session.previous else { return }
+        isGoingBack = true
+        withAnimation(.snappy) { session = previous }
+    }
+
     private func choose(_ preferNew: Bool) {
         guard picked == nil, let opponent = session.opponent else { return }
         picked = preferNew ? session.newTitle.id : opponent.id
         choices += 1
+        isGoingBack = false
         settling = Task {
             guard (try? await Task.sleep(for: .milliseconds(220))) != nil else { return }
             withAnimation(.snappy) {

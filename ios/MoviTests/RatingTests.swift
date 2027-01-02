@@ -41,6 +41,60 @@ struct RatingTests {
         #expect(ranker.notice == "T2 re-ranked #1 (10.0).")
     }
 
+    /// Answers the matchup showing until the title is placed.
+    private func answer(_ ranker: Ranker, _ preferNew: Bool) throws {
+        let matchup = try #require(ranker.matchup)
+        var session = matchup.session
+        while !session.isDone { session.choose(preferNew: preferNew) }
+        ranker.finish(session, in: matchup.kind)
+    }
+
+    @Test func theLastAnswerCanBeChanged() throws {
+        let store = store(), ranker = Ranker(store: store, defaults: defaults)
+        ranker.start(title(1))
+        #expect(!ranker.canChangeAnswer) // there was no matchup
+        ranker.start(title(2))
+        try answer(ranker, true)
+        #expect(store.ranked(.movies).map(\.id) == [2, 1])
+        #expect(ranker.canChangeAnswer && ranker.loggable != nil)
+
+        ranker.changeAnswer()
+        #expect(ranker.notice == nil && !ranker.canChangeAnswer)
+        #expect(store.ranked(.movies).map(\.id) == [2, 1]) // until it's answered
+        try answer(ranker, false)
+        #expect(store.ranked(.movies).map(\.id) == [1, 2])
+        #expect(ranker.notice == "T2 re-ranked #2 (0.0).")
+        #expect(ranker.rankedHere == 2) // not a third title
+        #expect(ranker.loggable?.title.id == 2) // still just watched
+        // And changed back.
+        ranker.changeAnswer()
+        try answer(ranker, true)
+        #expect(store.ranked(.movies).map(\.id) == [2, 1])
+        #expect(ranker.rankedHere == 2 && ranker.loggable != nil)
+    }
+
+    @Test func reRankingIsNotJustWatched() throws {
+        let store = store(), ranker = Ranker(store: store, defaults: defaults)
+        for id in 1...3 { store.place(title(id), at: 0, in: .movies) }
+        ranker.start(title(1))
+        try answer(ranker, true)
+        #expect(ranker.loggable == nil && ranker.canChangeAnswer)
+        ranker.changeAnswer()
+        try answer(ranker, false)
+        #expect(ranker.loggable == nil)
+    }
+
+    @Test func noAnswerToChangeOnceTheTitleIsGone() throws {
+        let store = store(), ranker = Ranker(store: store, defaults: defaults)
+        ranker.start(title(1))
+        ranker.start(title(2))
+        try answer(ranker, true)
+        store.remove(title(2).id, from: .movies)
+        #expect(!ranker.canChangeAnswer)
+        ranker.changeAnswer()
+        #expect(ranker.matchup == nil && store.ranked(.movies).map(\.id) == [1])
+    }
+
     @Test func theCountOutlastsARestart() {
         let library = store()
         let first = Ranker(store: library, defaults: defaults)
