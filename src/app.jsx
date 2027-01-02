@@ -4,7 +4,7 @@
     import { computeCompatibility } from "./core/compatibility.mjs";
     import { computeStats } from "./core/stats.mjs";
     import { findFilm, mergeImported, orderMatches, parseLetterboxdRatings, ratingsFileName, putBack, undoImport } from "./core/letterboxd.mjs";
-    import { markRough, readRough } from "./core/checks.mjs";
+    import { afterCheck, checksLeft, dayOf, markRough, nextCheck, readChecks, readRough, stillFits } from "./core/checks.mjs";
     import { mergeLists } from "./core/merge.mjs";
     import { joinTabs, markOf } from "./core/tabs.mjs";
     import { backupNames, isBeforeRemoval } from "./core/backups.mjs";
@@ -1353,6 +1353,68 @@
             )}
           </div>
         </div>
+      );
+    }
+
+    // ─── Does this look right? ──────────────────────────────────
+    // A question or two a day about places in the ranking. `onSwap` moves a title to just
+    // above another; `onPlace` ranks one with a rough spot again.
+    function PlaceCheck({ list, isTV, rough, onSwap, onPlace }) {
+      const name = isTV ? "tvShows" : "movies";
+      const [all, setAll] = useState(() => readChecks(browserStore.get("movi-checks")));
+      const checks = all[name], today = dayOf(new Date());
+      const [check, setCheck] = useState(null);
+      const [answer, setAnswer] = useState(null); // { text, undo }
+      const box = useRef(null);
+      const left = checksLeft(checks, today);
+      const current = check && stillFits(check, list, rough) ? check : null;
+      useEffect(() => {
+        if (!answer && !current) setCheck(left ? nextCheck(list, checks.asked, rough) : null);
+      }, [list, rough, answer, current, left]);
+      function note(question) {
+        const next = { ...all, [name]: afterCheck(checks, today, question) };
+        setAll(next);
+        setCheck(null);
+        browserStore.set("movi-checks", JSON.stringify(next));
+      }
+      const say = said => { setAnswer(said); if (box.current) box.current.focus({ preventScroll: true }); };
+      if (!answer && !current) return null;
+      const place = current && !current.rough ? list.findIndex(m => m.id === current.above.id) + 1 : 0;
+      function prefer(wantsBelow) {
+        const { question, above, below } = current;
+        note(question);
+        if (wantsBelow) onSwap(below.id, above.id);
+        say(wantsBelow ? { text: `${below.title} is now #${place}, just above ${above.title}.`, undo: () => onSwap(above.id, below.id) }
+          : { text: `${above.title} stays at #${place}, just above ${below.title}.` });
+      }
+      const choice = (title, wantsBelow) => (
+        <button type="button" className="check-choice" aria-label={`I prefer ${title.title}`} onClick={() => prefer(wantsBelow)}>
+          <Poster small poster={title.poster} title={title.title} className={title.poster ? "ranked-poster" : "ranked-poster-ph poster-placeholder"} />
+          <span><b>{title.title}</b><small>{[title.year, `#${wantsBelow ? place + 1 : place}`].filter(Boolean).join(" \u00b7 ")}</small></span>
+        </button>
+      );
+      return (
+        <section className="place-check" ref={box} tabIndex={-1} aria-label="Does this look right?">
+          <h3>Does this look right?</h3>
+          {answer ? <>
+            <p role="status">{answer.text}</p>
+            <div className="check-btns">
+              {answer.undo && <button className="share-btn" onClick={() => { answer.undo(); setAnswer({ text: "Put back as it was." }); }}>Undo</button>}
+              {left > 0 && <button className="share-btn" onClick={() => setAnswer(null)}>One more</button>}
+              <button className="share-btn" onClick={() => { setAnswer(null); note(null); }}>Done</button>
+            </div>
+          </> : current.rough ? <>
+            <p>{current.rough.title} was placed quickly, at about #{list.findIndex(m => m.id === current.rough.id) + 1}. A few more matchups find its exact spot.</p>
+            <div className="check-btns">
+              <button className="share-btn" onClick={() => { note(current.question); onPlace(current.rough); }}>Find its spot</button>
+              <button className="share-btn" onClick={() => note(null)}>Not now</button>
+            </div>
+          </> : <>
+            <p>These two are next to each other on your list. Which do you prefer?</p>
+            <div className="check-pair">{choice(current.above, false)}{choice(current.below, true)}</div>
+            <div className="check-btns"><button className="share-btn" onClick={() => note(null)}>Not now</button></div>
+          </>}
+        </section>
       );
     }
 
@@ -4528,6 +4590,10 @@
                 onRerank={handleRerank} rankedIds={activeIds} watchlistIds={activeWatchlistIds} />
               <Recommendations key={"lists" + isTV} isTV={isTV} onSelect={handleSelectMovie} onOpen={openDetails}
                 rankedIds={activeIds} watchlistIds={activeWatchlistIds} rankedList={activeList} />
+              {!isLoading && !isUnreached && (
+                <PlaceCheck key={"check" + isTV} list={activeList} isTV={isTV} rough={rough[isTV ? "tvShows" : "movies"]} onPlace={title => handleRerank(title)}
+                  onSwap={(id, before) => { if (sync) sync.quietly(); handleMove(id, before); }} />
+              )}
               <RankedList list={activeList} onRemove={handleRemove} onClear={handleClear}
                 onMove={(id, before) => { noteRough(isTV, id, false); handleMove(id, before); }} rough={rough[isTV ? "tvShows" : "movies"]} onShare={handleShare} user={user}
                 onShareCard={(m) => openShareCardFor(m, isTV)}
