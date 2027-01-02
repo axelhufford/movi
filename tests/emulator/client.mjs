@@ -29,6 +29,10 @@ async function call(uid, method, url, body) {
   return { ok: r.ok && !error, status: r.status, json, why: error && error.error && error.error.message };
 }
 
+// Waits for the clock to move. On Windows two saves in a row can get the same time, and
+// the one already stored would then pass for the second one's.
+export const nextTick = () => new Promise(done => setTimeout(done, 50));
+
 export const get = async (uid, path) => (await call(uid, "GET", `${root}/${path}`)).ok;
 
 export const status = async (uid, path) => (await call(uid, "GET", `${root}/${path}`)).status;

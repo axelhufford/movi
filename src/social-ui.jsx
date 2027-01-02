@@ -286,7 +286,7 @@ export function UsernameModal({ ctx, user, library, isPrivate, onDone, onLater, 
     setBusy(true);
     setError("");
     try {
-      const { card, created } = await social.claimUsername(user, name, { displayName: shown, library, isPrivate: hidden });
+      const { card, created } = await social.claimUsername(user, name, { displayName: shown, library, isPrivate: hidden, choice });
       onDone(card, choice, created);
     } catch (e) {
       console.error("Couldn't claim the username:", e);

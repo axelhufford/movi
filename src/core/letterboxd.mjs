@@ -3,6 +3,7 @@
 // shared/fixtures/letterboxd.json.
 import { mergeLists } from "./merge.mjs";
 import { getScore } from "./score.mjs";
+import { titleKey } from "./search.mjs";
 
 // One CSV line, keeping empty fields and quoted ones (with "" for a quote).
 export function splitCsvLine(line) {
@@ -51,6 +52,40 @@ export function parseLetterboxdRatings(csvText) {
     if (name && !isNaN(rating) && rating > 0) entries.push({ title: name, year, lbRating: rating });
   }
   return entries.sort((a, b) => b.lbRating - a.lbRating);
+}
+
+// A title without capitals, accents, spaces or signs: "Se7en" and "SE7EN" are the same.
+const nameKey = text => titleKey(text).replace(/&/g, "and").replace(/[^\p{L}\p{N}]/gu, "") || String(text || "").trim();
+
+// Which of TMDB's answers, in its own order, is the film with this name and year:
+// { index, sure }, or null if none is. Years can differ by one, as premieres and
+// releases do. Sure when the name is the same too; otherwise it's the first from about
+// that year, which may go by another name. Without a year, the first answer.
+export function bestAnswer(answers, title, year) {
+  if (!answers.length) return null;
+  const wanted = parseInt(year, 10), name = nameKey(title);
+  const same = a => nameKey(a.title) === name || nameKey(a.original_title) === name;
+  if (!wanted) return { index: 0, sure: same(answers[0]) };
+  const off = a => Math.abs(parseInt(a.release_date, 10) - wanted);
+  for (const years of [0, 1]) {
+    const index = answers.findIndex(a => off(a) === years && same(a));
+    if (index !== -1) return { index, sure: true };
+  }
+  const index = answers.findIndex(a => off(a) <= 1);
+  return index === -1 ? null : { index, sure: false };
+}
+
+// Looks a film up: by the year it first came out, then by any release that year (which
+// also brings older films shown again, so remakes need the first), then by name alone.
+// ask(title, { field: year }) gives TMDB's answers. Returns one of them, or null.
+export async function findFilm(title, year, ask) {
+  let maybe = null;
+  for (const when of year ? [{ primary_release_year: year }, { year }, {}] : [{}]) {
+    const answers = await ask(title, when), best = bestAnswer(answers, title, year);
+    if (best && best.sure) return answers[best.index];
+    if (best && !maybe) maybe = answers[best.index];
+  }
+  return maybe;
 }
 
 // Found titles, each { movie, lbRating }: best rated first, TMDB's rating breaking ties,

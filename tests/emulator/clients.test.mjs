@@ -5,7 +5,7 @@
 // and writeActivity in src/app.jsx; FirestoreSocial, FirestoreBackend and FirestoreEraser in ios.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { NOW, at, commit, reset, status } from "./client.mjs";
+import { NOW, at, commit, get, reset, status } from "./client.mjs";
 
 const yes = async (p, what) => assert.ok((await p) !== false, `${what || ""} should be allowed: ${commit.why || ""}`);
 const PHOTO = "https://lh3.googleusercontent.com/a/ACg8ocK=s96-c";
@@ -29,6 +29,15 @@ test("joining, public or private, with or without rankings already", async () =>
   await yes(commit("old", ["profiles/old", newProfile(false)], ["usernames/oldapp", { uid: "old" }], ["users/old", older]), "a card from before search keys");
   await commit("owner", ["profiles/bob", { ...lists, isPrivate: false, rev: 4 }]);
   await yes(commit("bob", ["usernames/bobby", { uid: "bob" }], ["users/bob", newCard("bobby", { movieCount: 1, top: ["m949"], photoURL: null })]), "with rankings saved already");
+});
+
+test("choosing private when picking a username, after syncing made a public profile", async () => {
+  await yes(commit("ann", ["profiles/ann", newProfile(false)]));
+  await yes(commit("ann", ["activity/joined", { uid: "ann", type: "joined", displayName: "Ann Lee", photoURL: null, visibility: "public", timestamp: NOW, movie: null, rank: null, count: null }]));
+  await yes(commit("ann", ["profiles/ann", { isPrivate: true, rev: 2, updatedAt: NOW }, "merge"], ["activity/joined", { visibility: "followers" }, "merge"],
+    ["usernames/annlee", { uid: "ann" }], ["users/ann", newCard("annlee", { isPrivate: true })]));
+  assert.equal(await get("stranger", "profiles/ann"), false);
+  assert.equal(await get("stranger", "activity/joined"), false);
 });
 
 test("changing a username, a name, privacy and rankings", async () => {

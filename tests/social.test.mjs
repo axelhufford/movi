@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createSocial } from "../src/social.mjs";
+import { memory } from "./memory.mjs";
 
 // Just enough of Firestore to see what is asked for, and how failures come back.
 // answer(path, options) gives the documents, as [[id, data]], or throws.
@@ -127,4 +128,30 @@ test("an admin gets titles as stored; everyone else gets them filtered", async (
   const { social } = fake(() => [["ann", { movies, tvShows: [] }]]);
   assert.deepEqual((await social.visibleProfiles(["ann"]))[0].movies.map(m => m.title), ["Hidden title", "Heat"]);
   assert.deepEqual((await social.visibleProfiles(["ann"], { raw: true }))[0].movies, movies);
+});
+
+// Syncing has made a public profile by the time anyone is asked.
+test("choosing who can see the account is part of the save that makes it", async () => {
+  const user = { uid: "me", displayName: "Me" };
+  const start = isPrivate => ({
+    "profiles/me": { movies: [{ id: 949, title: "Heat" }], tvShows: [], isPrivate, rev: 4 },
+    "activity/mine": { uid: "me", type: "joined", visibility: isPrivate ? "followers" : "public" }, "activity/other": { uid: "ann", type: "joined", visibility: "public" },
+  });
+  const claim = async (before, choice) => {
+    const w = memory(start(before));
+    let saves = 0;
+    w.beforeCommit = () => { saves++; };
+    await createSocial(w).claimUsername(user, "me_too", { displayName: "Me", library: {}, isPrivate: before, choice });
+    assert.equal(saves, 1);
+    const at = path => w.docs.get(path);
+    assert.equal(at("users/me").isPrivate, at("profiles/me").isPrivate, "card and profile agree");
+    assert.deepEqual(at("profiles/me").movies, [{ id: 949, title: "Heat" }]);
+    assert.equal(at("activity/other").visibility, "public");
+    return [at("profiles/me").isPrivate, at("profiles/me").rev, at("users/me").top, at("activity/mine").visibility];
+  };
+  assert.deepEqual(await claim(false, true), [true, 5, [], "followers"]);
+  assert.deepEqual(await claim(false, false), [false, 4, ["m949"], "public"]);
+  assert.deepEqual(await claim(true, false), [false, 5, ["m949"], "followers"]);
+  assert.deepEqual(await claim(true, null), [true, 4, [], "followers"], "not asked: as it was");
+  assert.deepEqual(await claim(false, null), [false, 4, ["m949"], "public"]);
 });

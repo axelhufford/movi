@@ -6,7 +6,10 @@ On the App Store now: 1.0.6, build 9. The next upload must be build 10 or higher
 
 ## To do in the app
 
-Nothing yet.
+| Change | Where |
+|---|---|
+| Picking a username: the answer to “Who can see your rankings?” goes into the same save as the username, for the profile, the card and the posts so far. The website's `claimUsername` in `src/social.mjs` does this (`choice`). | `claim` in `ios/Movi/Cloud/FirestoreSocial.swift` |
+| Letterboxd import: find a film by `primary_release_year`, then `year`, then the name alone, and check its name and year, as `bestAnswer` and `findFilm` in `src/core/letterboxd.mjs` do. Remakes come in as the original until then. | `search` in `Browse.swift`, `LetterboxdImportView.swift`, and a Swift test against `shared/fixtures/films.json` |
 
 ## In the code, but not on people's phones yet
 

@@ -89,7 +89,7 @@ test("a card that couldn't load fails everyone waiting, and is asked for again",
 
 test("a card changed while it's being read is read again, and the old one isn't kept", async () => {
   const user = { uid: "me", displayName: "Me" };
-  const card = { username: "old", displayName: "Me", isPrivate: false, movieCount: 0, tvShowCount: 0, top: [], nameKeys: [] };
+  const card = { username: "old", displayName: "Me", photoURL: null, isPrivate: false, movieCount: 0, tvShowCount: 0, top: [], nameKeys: [] };
   const changes = {
     "a new username": social => social.claimUsername(user, "new_name", { displayName: "Me" }),
     "a new name": social => social.setDisplayName("me", "Other", "old"),
