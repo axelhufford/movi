@@ -34,8 +34,12 @@ When the two sides differ, the website changes to match the app unless this page
 
 - Question: Which do you prefer?
 - Progress: 3 of 5. Read aloud as “Matchup 3 of 5”.
-- Buttons in a matchup: Can’t decide, Add to watchlist, Cancel.
+- Buttons in a matchup: Back, Can’t decide, Add to watchlist, Cancel. How to place it: Quick, Careful.
 - After ranking: Heat ranked #3 (8.6). After re-ranking: Heat re-ranked #3 (8.6).
+- Placed quickly: Heat ranked about #34 (7.1). Its label: Rough spot.
+- Taking back the last answer: Change answer.
+- The daily question: Does this look right? These two are next to each other on your list. Which do you prefer?
+- Comparing: 70% match with Ann. You agree on 7 of the 10 pairs you can make from these five movies.
 - Only one title: That’s your only ranked movie. / That’s your only ranked TV show.
 - Watchlist: Heat added to your watchlist. / Heat removed from your watchlist.
 - Removing: Remove Heat? It leaves your ranking. You can rank it again later.

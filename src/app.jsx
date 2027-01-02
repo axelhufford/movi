@@ -2358,7 +2358,7 @@
         return (
           <div className="compare-page">
             <h1 ref={heading} tabIndex={-1} className="compare-score"><b>{score}%</b> match with {who}</h1>
-            <p>You put {same} of the {pairs} pairs in these five {noun} the same way round.</p>
+            <p>You agree on {same} of the {pairs} pairs you can make from these five {noun}.</p>
             <div className="compare-lists">{order("You", result)}{order(who, theirs)}</div>
             <div className="compare-btns">
               {canKeep(tv) && <button className="import-btn import-btn-primary" onClick={() => onKeep(result, tv)}>Start my ranking with these</button>}

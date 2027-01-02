@@ -24,6 +24,7 @@ Facts to know before describing it:
 - Stats by genre and decade
 - Following people, with a match % for how alike two people's rankings are, and awards among the people you follow
 - Share cards for a ranking
+- On the website, a link that lets anyone rank five of your titles and see how well you match, without an account
 - Restoring an earlier version of your rankings
 - On iPhone: Home Screen widgets, notifications, and ranking without a connection
 
