@@ -4,6 +4,13 @@ export const USERNAME = /^[a-z0-9_]{3,20}$/;
 
 const RESERVED = new Set(["admin", "administrator", "movi", "movirank", "support", "help", "about", "privacy", "terms", "settings", "login", "signin", "signup", "signout", "me", "you", "everyone", "official", "staff", "team", "moderator", "mod", "root", "system", "null", "undefined", "anonymous", "user", "users", "movie", "movies", "tv", "feed", "search", "invite"]);
 
+// Said when an account goes private: nobody following it stops seeing it.
+// MoviCore's People.swift must say the same.
+export function nowPrivate(followers) {
+  return "Your account is private." + (followers > 0
+    ? ` Your ${followers} current ${followers === 1 ? "follower" : "followers"} can still see your lists.` : "");
+}
+
 // Short on purpose; reports cover the rest. The first list is matched anywhere,
 // ignoring case, look-alike digits and separators. The second holds words that
 // sit inside ordinary names (Matsushita, Ignazio), so they must stand alone.

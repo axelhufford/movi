@@ -17,14 +17,14 @@ function fakeTMDB(pages = 5) {
   } };
   return tmdb;
 }
-const make = (tmdb, more) => createBrowse({ isTV: false, year: 2026, catalog: [], popular: [], fetchPage: tmdb.fetchPage, ...more });
+const make = (tmdb, more) => createBrowse({ isTV: false, today: "2026-06-15", catalog: [], popular: [], fetchPage: tmdb.fetchPage, ...more });
 
 test("the lists are the app's, in its order", () => {
-  assert.deepEqual(browseLists(false, 2026).map(l => l.title),
+  assert.deepEqual(browseLists(false, "2026-06-15").map(l => l.title),
     ["Movies You May Like", "Popular", "Highest Rated", "New Releases", "Horror", "Animation", "Comedy", "Romance", "Classics"]);
-  assert.deepEqual(browseLists(true, 2026).map(l => l.title),
+  assert.deepEqual(browseLists(true, "2026-06-15").map(l => l.title),
     ["Shows You May Like", "Popular", "Highest Rated", "New Releases", "Drama", "Comedy", "Animation", "Sci-Fi & Fantasy", "Classics"]);
-  assert.deepEqual(browseLists(true, 2026)[3].query, { sort_by: "popularity.desc", "first_air_date.gte": "2025-01-01" });
+  assert.deepEqual(browseLists(true, "2026-06-15")[3].query, { sort_by: "popularity.desc", "first_air_date.gte": "2025-01-01", "first_air_date.lte": "2026-06-15" });
 });
 
 test("suggestions take turns between favorites and skip typed-in titles", async () => {
@@ -59,7 +59,7 @@ test("someone who has ranked a lot gets more pages, up to a limit", async () => 
 });
 
 test("Movirank's own titles stand in only when TMDB can't be reached", async () => {
-  const catalog = [T(1, "2026"), T(2, "1980", "Horror"), T(3, "1980", "Horror")];
+  const catalog = [T(1, "2026"), T(9, "2027"), T(2, "1980", "Horror"), T(3, "1980", "Horror")];
   const tmdb = fakeTMDB(), browse = make(tmdb, { catalog, popular: [3, 1, 3, 99] });
   tmdb.down = true;
   await browse.load([T(2)]);
@@ -75,7 +75,7 @@ test("Movirank's own titles stand in only when TMDB can't be reached", async () 
 });
 
 test("offline suggestions share a genre and a decade with the top half", () => {
-  const list = browseLists(false, 2026)[0];
+  const list = browseLists(false, "2026-06-15")[0];
   const ranked = [T(1, "1994", "Crime"), T(2, "1995", "Crime"), T(3, "2020", "Comedy")];
   const catalog = [T(4, "1999", "Crime"), T(5, "2005", "Crime"), T(6, "1991", "Comedy")];
   assert.deepEqual(ids(bundled(list, { catalog, popular: [], ranked })), [4]);
@@ -109,7 +109,7 @@ test("the lists are kept between page loads for an hour, without anyone's sugges
 
 test("one favorite TMDB no longer has doesn't cost the suggestions", async () => {
   const tmdb = fakeTMDB();
-  const browse = createBrowse({ isTV: false, year: 2026, catalog: [], popular: [],
+  const browse = createBrowse({ isTV: false, today: "2026-06-15", catalog: [], popular: [],
     fetchPage: (path, query, page) => path.startsWith("movie/2/") ? Promise.reject(new Error("404")) : tmdb.fetchPage(path, query, page) });
   await browse.load([T(1), T(2), T(3)]);
   assert.equal(browse.shelves.forYou.movies.length, 40);

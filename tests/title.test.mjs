@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseTitle, runtimeText, titleFacts } from "../src/core/title.mjs";
+import { OWN_TITLE_LIMIT, ownTitle, parseTitle, runtimeText, titleFacts, withYear } from "../src/core/title.mjs";
 
 const genres = { 878: "Sci-Fi" };
 
@@ -27,4 +27,17 @@ test("a show names its creators, not whoever directed it", () => {
 
 test("running times read as the app writes them", () => {
   assert.deepEqual([45, 60, 139, 0, null].map(runtimeText), ["45m", "1h", "2h 19m", null, null]);
+});
+
+test("a typed-in title stops at its limit, without cutting a character in half", () => {
+  assert.equal(ownTitle("  Our wedding "), "Our wedding");
+  assert.equal(ownTitle("a".repeat(200)), "a".repeat(200));
+  assert.equal(ownTitle("a".repeat(900)).length, OWN_TITLE_LIMIT);
+  assert.equal([...ownTitle("🎬".repeat(300))].length, OWN_TITLE_LIMIT);
+  assert.equal(ownTitle("a".repeat(199) + " bc"), "a".repeat(199));
+});
+
+test("two films of one name are read out with their years", () => {
+  assert.equal(withYear({ title: "Dune", year: "2021" }), "Dune (2021)");
+  assert.equal(withYear({ title: "Home video", year: "" }), "Home video");
 });

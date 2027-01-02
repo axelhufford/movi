@@ -10,17 +10,17 @@ const MOST_PAGES = 6;
 const FRESH_FOR = 60 * 60 * 1000;
 
 // `path` and `query` are where TMDB keeps a list. Suggestions are put together from
-// several requests, so they have none.
-export function browseLists(isTV, year) {
+// several requests, so they have none. `today` is a day, such as 2027-01-02.
+export function browseLists(isTV, today) {
   const type = isTV ? "tv" : "movie", date = isTV ? "first_air_date" : "primary_release_date";
   const genres = isTV ? [["Drama", 18], ["Comedy", 35], ["Animation", 16], ["Sci-Fi & Fantasy", 10765]]
     : [["Horror", 27], ["Animation", 16], ["Comedy", 35], ["Romance", 10749]];
-  const since = year - 1, through = isTV ? 2005 : 1990;
+  const year = Number(today.slice(0, 4)), since = year - 1, through = isTV ? 2005 : 1990;
   return [
     { key: "forYou", title: isTV ? "Shows You May Like" : "Movies You May Like" },
     { key: "popular", title: "Popular", path: type + "/popular", query: {} },
     { key: "acclaimed", title: "Highest Rated", path: type + "/top_rated", query: {} },
-    { key: "newReleases", title: "New Releases", path: "discover/" + type, query: { sort_by: "popularity.desc", [date + ".gte"]: since + "-01-01" }, since },
+    { key: "newReleases", title: "New Releases", path: "discover/" + type, query: { sort_by: "popularity.desc", [date + ".gte"]: since + "-01-01", [date + ".lte"]: today }, since, until: year },
     ...genres.map(([title, id]) => ({ key: "genre" + id, title, path: "discover/" + type, query: { sort_by: "popularity.desc", with_genres: id }, genre: title })),
     { key: "classics", title: "Classics", path: "discover/" + type, query: { sort_by: "vote_count.desc", [date + ".lte"]: through + "-12-31" }, through },
   ];
@@ -64,19 +64,20 @@ export function bundled(list, { catalog, popular, ranked }) {
     const byId = new Map(catalog.map(m => [m.id, m]));
     return [...new Set(popular)].map(id => byId.get(id)).filter(Boolean);
   }
-  if (list.since) return catalog.filter(m => year(m) >= list.since);
+  if (list.since) return catalog.filter(m => year(m) >= list.since && year(m) <= list.until);
   if (list.genre) return catalog.filter(m => m.genre === list.genre);
   if (list.through) return catalog.filter(m => year(m) <= list.through);
   return [];
 }
 
 // Loads and keeps the lists for movies or for shows.
+//   today: the day it is here
 //   fetchPage(path, query, page) -> { movies, totalPages }, or throws
 //   saved: { get(), set(value) } keeps the lists between page loads
 // `shelves` holds { movies, nextPage } by list key: a list with no shelf yet is still
 // loading, and nextPage is null when there is no more to get.
-export function createBrowse({ isTV, year, catalog, popular, fetchPage, saved, now = Date.now }) {
-  const lists = browseLists(isTV, year);
+export function createBrowse({ isTV, today, catalog, popular, fetchPage, saved, now = Date.now }) {
+  const lists = browseLists(isTV, today);
   const listeners = new Set(), gettingMore = new Set();
   let shelves = {}, offline = false, loadedAt = 0, favoritesNow = null, loading = null, version = 0;
 

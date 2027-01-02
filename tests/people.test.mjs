@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { USERNAME, cardFields, chunks, cleanUsername, displayNameProblem, followBack, friendsOfFriends, hasBlockedWord, matchesSearch, nameKeys, safePhoto, searchKey, shownToOthers, similarFollows, similarTaste, suggestUsernames, usernameProblem, newcomers } from "../src/core/people.mjs";
+import { USERNAME, cardFields, chunks, cleanUsername, displayNameProblem, followBack, friendsOfFriends, hasBlockedWord, matchesSearch, nameKeys, safePhoto, searchKey, shownToOthers, similarFollows, similarTaste, suggestUsernames, usernameProblem, newcomers, nowPrivate } from "../src/core/people.mjs";
 
 test("usernames", () => {
   for (const ok of ["axel", "a_b", "movie_fan_99", "x".repeat(20), "scunthorpe_fan", "matsushita"]) assert.equal(usernameProblem(ok), null, ok);
@@ -138,4 +138,10 @@ test("suggestions match the fixtures the iPhone app is held to", () => {
     assert.deepEqual(similarFollows(c.theirFollowers, c.me, new Set(c.following), new Set(c.hidden)), c.alike);
     assert.deepEqual(newcomers(c.joined, c.me, new Set(c.following), new Set(c.hidden), c.now), c.fresh);
   }
+});
+
+test("going private says who can still see the lists", () => {
+  assert.equal(nowPrivate(0), "Your account is private.");
+  assert.equal(nowPrivate(1), "Your account is private. Your 1 current follower can still see your lists.");
+  assert.equal(nowPrivate(12), "Your account is private. Your 12 current followers can still see your lists.");
 });
