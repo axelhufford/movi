@@ -14,6 +14,16 @@ export function readTitle(movie) {
   });
 }
 
+// How many movies are worth a post of their own.
+export const MILESTONES = [10, 25, 50, 100, 200, 500];
+
+// The milestone a save reached, going from `before` movies to `total`, or null.
+// `posted` is the highest one already posted from here: taking a title off and ranking
+// it again isn't news twice.
+export function milestoneReached(before, total, posted = 0) {
+  return MILESTONES.filter(m => before < m && total >= m && m > posted).pop() || null;
+}
+
 // The post with safe fields, or null if it can't be shown. Fields it doesn't know
 // (_id, timestamp, visibility) are passed on.
 export function readPost(post) {

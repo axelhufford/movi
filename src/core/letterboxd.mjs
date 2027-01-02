@@ -27,8 +27,9 @@ export function splitCsvLine(line) {
 }
 
 // Which file in the export holds the ratings: ratings.csv itself, or else the first
-// whose name ends that way.
-export function ratingsFileName(names) {
+// whose name ends that way. A Mac puts notes of its own in a ZIP, named after each file.
+export function ratingsFileName(all) {
+  const names = all.filter(n => !/(^|\/)(__MACOSX\/|\._)/i.test(n));
   return names.find(n => n.toLowerCase() === "ratings.csv")
     || names.find(n => n.toLowerCase().endsWith("ratings.csv"))
     || null;

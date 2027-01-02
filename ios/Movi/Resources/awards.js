@@ -398,12 +398,9 @@
       { g: "Animation", e: "🕸️", l: "Anime Acolyte" },
       { g: "Reality", e: "🙈", l: "Reality Rider" },
       { g: "Documentary", e: "📄", l: "Docu-Series Devotee" },
-      { g: "Sci-Fi", e: "🚀", l: "Sci-Fi Showrunner" },
-      { g: "Thriller", e: "😨", l: "Edge-of-Seat Fan" },
-      { g: "Fantasy", e: "🌉", l: "Fantasy Realm" },
-      { g: "Action", e: "💨", l: "TV Action Fan" },
-      { g: "Horror", e: "👻", l: "Scary TV Fan" },
-      { g: "Romance", e: "💞", l: "TV Romantic" }
+      { g: "Sci-Fi & Fantasy", e: "🚀", l: "Sci-Fi Showrunner" },
+      { g: "Mystery", e: "😨", l: "Edge-of-Seat Fan" },
+      { g: "Action & Adventure", e: "💨", l: "TV Action Fan" }
     ];
     var DECADE_DEFS = [
       { min: 1900, max: 1969, l: "Classic Cinephile", e: "🎩", era: "pre-1970" },
@@ -666,10 +663,7 @@
       "Docu-Series Devotee",
       "Sci-Fi Showrunner",
       "Edge-of-Seat Fan",
-      "Fantasy Realm",
       "TV Action Fan",
-      "Scary TV Fan",
-      "TV Romantic",
       // Social / comparative
       "Hottest Take",
       "#1 Defender",

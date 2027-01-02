@@ -13,8 +13,10 @@
     import { countryName, watchOptions, watchRegion } from "./core/watch.mjs";
     import { ENOUGH_TO_SUGGEST, createBrowse, favorites, mixed } from "./core/browse.mjs";
     import { searchTitles } from "./core/search.mjs";
+    import { milestoneReached } from "./core/feed.mjs";
+    import { nowPrivate } from "./core/people.mjs";
     import { firstName, rankingsLink, shareCaption } from "./core/share.mjs";
-    import { parseTitle, titleFacts } from "./core/title.mjs";
+    import { ownTitle, parseTitle, titleFacts, withYear } from "./core/title.mjs";
     import { closeWindowsIn, useDialog, usePopup } from "./dialog.mjs";
     import { countGenres, parseGenres, titleGenres, wholeListMove } from "./core/genres.mjs";
     import { createSync, rebaseList } from "./core/sync.mjs";
@@ -859,8 +861,6 @@
     }
 
     // ─── Firestore Helpers ──────────────────────────────────────
-    const MILESTONES = [10, 25, 50, 100, 200, 500];
-
     async function writeActivityEvent(event) {
       if (!db) return;
       try {
@@ -896,11 +896,18 @@
       }),
     });
 
+    // The highest milestone posted from this browser, by account.
+    function postedMilestones() {
+      try { return JSON.parse(browserStore.get("movi-milestones")) || {}; } catch (e) { return {}; }
+    }
+
     // Announces what the user just did on this device (see edits in sync.mjs).
     function writeActivity(user, { edits, library, created }) {
       if (!user) return;
-      // Throttle activity writes: max once per 30s (client-side tracking)
-      if (Date.now() - _lastActivityWrite < 30000) return;
+      const posted = postedMilestones(), total = library.movies ? library.movies.length : 0;
+      const milestone = created ? null : milestoneReached(total - edits.added.movies.length, total, posted[user.uid]);
+      // At most one post every 30 seconds, except a milestone: it only comes once.
+      if (!milestone && Date.now() - _lastActivityWrite < 30000) return;
       const event = fields => writeActivityEvent({
         uid: user.uid,
         displayName: (myCard && myCard.displayName) || user.displayName || "Anonymous",
@@ -920,9 +927,11 @@
 
       // Priority: joined > milestone > top10 > ranked (check both movies and TV)
       if (created) { event({ type: "joined" }); return; }
-      const total = library.movies.length, before = total - edits.added.movies.length;
-      const milestone = MILESTONES.filter(m => before < m && total >= m).pop();
-      if (milestone) { event({ type: "milestone", count: milestone }); return; }
+      if (milestone) {
+        browserStore.set("movi-milestones", JSON.stringify({ ...posted, [user.uid]: milestone }));
+        event({ type: "milestone", count: milestone });
+        return;
+      }
       if (edits.top10.movies) { event({ type: "top10" }); return; }
       if (ranked(library.movies, edits.added.movies)) return;
       if (ranked(library.tvShows, edits.added.tvShows, { isTV: true })) return;
@@ -979,7 +988,7 @@
       if (!browseLists[key]) {
         const place = "movi-browse-" + key;
         browseLists[key] = createBrowse({
-          isTV, year: new Date().getFullYear(),
+          isTV, today: () => dayOf(new Date()),
           catalog: isTV ? TV_DB : MOVIE_DB, popular: isTV ? POPULAR_TV_IDS : POPULAR_MOVIE_IDS,
           // Titles without a poster are left out of these lists, but not out of a search.
           fetchPage: (path, query, page) => askTMDB(path, { ...query, page })
@@ -1147,13 +1156,12 @@
       const containerRef = useRef(null);
       const noun = isTV ? "TV show" : "movie";
       const text = query.trim();
-      const isLong = [...text].length >= 2;
 
       const own = useMemo(() => searchTitles(text, isTV ? TV_DB : MOVIE_DB), [text, isTV]);
 
       // Waits for a pause in typing. An answer to an earlier search is dropped.
       useEffect(() => {
-        if (!isLong) return;
+        if (!text) return;
         let live = true;
         const timer = setTimeout(() => {
           searchTMDB(text, isTV).then(titles => ({ titles, failed: false }), e => {
@@ -1164,7 +1172,8 @@
         return () => { live = false; clearTimeout(timer); };
       }, [text, isTV]);
 
-      const answered = isLong && online.query === text;
+      const mine = ownTitle(text);
+      const answered = !!text && online.query === text;
       const results = useMemo(() => mixed([own.concat(answered ? online.titles : [])]), [own, answered, online]);
 
       useEffect(() => {
@@ -1215,14 +1224,14 @@
                   </div>
                 );
               })}
-              {isLong && !answered && <div className="search-note" role="status">Searching TMDB…</div>}
+              {!answered && <div className="search-note" role="status">Searching TMDB…</div>}
               {answered && online.failed && <div className="search-note" role="status">Couldn’t search TMDB. Check your connection and try again.</div>}
               {answered && !online.failed && !results.length && <div className="search-note" role="status">Nothing called “{text}” on TMDB.</div>}
               {/* For what TMDB doesn't have, so not until it has answered. */}
-              {(answered || !isLong) && (
-                <button type="button" className="search-add-custom" onClick={() => choose({ id: "custom_" + Date.now(), title: text, year: "", genre: "", poster: null })}>
+              {answered && (
+                <button type="button" className="search-add-custom" onClick={() => choose({ id: "custom_" + Date.now(), title: mine, year: "", genre: "", poster: null })}>
                   <span className="search-add-icon">+</span>
-                  <span>Add “{text}” as your own {noun}</span>
+                  <span>Add “{mine}” as your own {noun}</span>
                 </button>
               )}
             </div>
@@ -1252,7 +1261,7 @@
     // ─── Comparison View ────────────────────────────────────────
     function ComparisonCard({ movie, onClick, score, state }) {
       return (
-        <button type="button" className={"comparison-card" + (state ? " is-" + state : "")} onClick={onClick} aria-label={`I prefer ${movie.title}`}>
+        <button type="button" className={"comparison-card" + (state ? " is-" + state : "")} onClick={onClick} aria-label={`I prefer ${withYear(movie)}`}>
           <Poster poster={movie.poster} title={movie.title} size="lg" />
           <span className="comparison-card-info">
             <span className="comparison-card-title">{movie.title}</span>
@@ -1400,7 +1409,7 @@
           : { text: `${above.title} stays at #${place}, just above ${below.title}.` });
       }
       const choice = (title, wantsBelow) => (
-        <button type="button" className="check-choice" aria-label={`I prefer ${title.title}`} onClick={() => prefer(wantsBelow)}>
+        <button type="button" className="check-choice" aria-label={`I prefer ${withYear(title)}`} onClick={() => prefer(wantsBelow)}>
           <Poster small poster={title.poster} title={title.title} className={title.poster ? "ranked-poster" : "ranked-poster-ph poster-placeholder"} />
           <span><b>{title.title}</b><small>{[title.year, `#${wantsBelow ? place + 1 : place}`].filter(Boolean).join(" \u00b7 ")}</small></span>
         </button>
@@ -3948,7 +3957,8 @@
       }
       function setPrivacy(next) {
         setIsPrivate(next);
-        showToast(next ? "Your account is private." : "Your account is public.");
+        const followers = user ? account.connections.followers.size : 0;
+        showToast(next ? nowPrivate(followers) : "Your account is public.", next && followers ? 6000 : undefined);
       }
 
       // The share offer lives and dies with its toast: any later toast clears

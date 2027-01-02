@@ -358,7 +358,7 @@ export function AccountModal({ ctx, user, card, isPrivate, canTogglePrivate, onT
       {changed && <RulesNote />}
       <button className="import-btn import-btn-primary social-wide" disabled={!changed || !ok || busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
       <label className="social-switch">
-        <span><b>Private account</b><small>{isPrivate ? "Only followers you approve see your lists and activity." : "Anyone can follow you and see your lists and activity."}</small></span>
+        <span><b>Private account</b><small>{isPrivate ? "Only your followers see your lists and activity. You approve new ones." : "Anyone can follow you and see your lists and activity."}</small></span>
         <input type="checkbox" role="switch" checked={isPrivate} disabled={!canTogglePrivate} onChange={onTogglePrivate} />
       </label>
       <div className="social-links">
@@ -731,7 +731,7 @@ export function TitleReviews({ ctx, movie, isTV, myRank, startWriting, timeAgo }
         <div key={r._id} className="review">
           {head(r, named.get(r.uid))}
           <ReviewText review={r} />
-          {ctx.uid && <div className="review-actions"><button onClick={() => setReporting(r)}>Report</button></div>}
+          <div className="review-actions">{ctx.uid ? <button onClick={() => setReporting(r)}>Report</button> : <a href="/support#report">Report</a>}</div>
         </div>
       ))}
       {reporting && named.get(reporting.uid) && <ReportModal person={named.get(reporting.uid)} post={reporting} ctx={ctx} onClose={() => setReporting(null)} onToast={ctx.toast} />}

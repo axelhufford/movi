@@ -301,6 +301,8 @@ export function computePersonalBadges(allProfiles) {
     { g: "Music",       e: "\uD83C\uDFB5", l: "Music Lover" },
     { g: "History",     e: "\uD83D\uDCDC", l: "History Buff" }
   ];
+  // TMDB's genres for shows, which aren't the ones for movies: it has no Horror, Romance,
+  // Thriller or Fantasy shows.
   var TV_GENRES = [
     { g: "Comedy",      e: "\uD83D\uDCFA", l: "Sitcom Scholar" },
     { g: "Crime",       e: "\uD83D\uDEA8", l: "Procedural Pro" },
@@ -308,12 +310,9 @@ export function computePersonalBadges(allProfiles) {
     { g: "Animation",   e: "\uD83D\uDD78\uFE0F", l: "Anime Acolyte" },
     { g: "Reality",     e: "\uD83D\uDE48", l: "Reality Rider" },
     { g: "Documentary", e: "\uD83D\uDCC4", l: "Docu-Series Devotee" },
-    { g: "Sci-Fi",      e: "\uD83D\uDE80", l: "Sci-Fi Showrunner" },
-    { g: "Thriller",    e: "\uD83D\uDE28", l: "Edge-of-Seat Fan" },
-    { g: "Fantasy",     e: "\uD83C\uDF09", l: "Fantasy Realm" },
-    { g: "Action",      e: "\uD83D\uDCA8", l: "TV Action Fan" },
-    { g: "Horror",      e: "\uD83D\uDC7B", l: "Scary TV Fan" },
-    { g: "Romance",     e: "\uD83D\uDC9E", l: "TV Romantic" }
+    { g: "Sci-Fi & Fantasy",   e: "\uD83D\uDE80", l: "Sci-Fi Showrunner" },
+    { g: "Mystery",     e: "\uD83D\uDE28", l: "Edge-of-Seat Fan" },
+    { g: "Action & Adventure", e: "\uD83D\uDCA8", l: "TV Action Fan" }
   ];
   var DECADE_DEFS = [
     { min: 1900, max: 1969, l: "Classic Cinephile", e: "\uD83C\uDFA9", era: "pre-1970" },
@@ -542,8 +541,7 @@ export function computePersonalBadges(allProfiles) {
     "Family Viewer","Adventurer","War Film Fan","Wild West Fan","Music Lover","History Buff",
     // Genre — TV
     "Sitcom Scholar","Procedural Pro","Prestige Binger","Anime Acolyte","Reality Rider",
-    "Docu-Series Devotee","Sci-Fi Showrunner","Edge-of-Seat Fan","Fantasy Realm",
-    "TV Action Fan","Scary TV Fan","TV Romantic",
+    "Docu-Series Devotee","Sci-Fi Showrunner","Edge-of-Seat Fan","TV Action Fan",
     // Social / comparative
     "Hottest Take","#1 Defender","The Contrarian","Consensus Pick","Crowd Pleaser","Lone Wolf",
     // Year extremes

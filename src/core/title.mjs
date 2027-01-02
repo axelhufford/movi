@@ -19,6 +19,15 @@ export function parseTitle(data, { isTV, genres }) {
   };
 }
 
+// The most a title someone types in can hold, in characters.
+export const OWN_TITLE_LIMIT = 200;
+
+// What a typed-in title is kept as. MoviCore's Title.swift must do the same.
+export const ownTitle = text => [...String(text || "").trim()].slice(0, OWN_TITLE_LIMIT).join("").trim();
+
+// "Dune (2021)", to tell it from the other Dune when it's read out.
+export const withYear = title => title.title + (title.year ? ` (${title.year})` : "");
+
 // 2h 19m, from minutes.
 export function runtimeText(minutes) {
   if (!minutes) return null;

@@ -237,6 +237,9 @@ const lbNames = [
   ["deleted/ratings.csv", "ratings.csv"],
   ["letterboxd-x/Ratings.CSV"],
   ["watched.csv", "likes/films.csv"],
+  ["__MACOSX/letterboxd-x/._ratings.csv", "letterboxd-x/ratings.csv"],
+  ["__MACOSX/._ratings.csv"],
+  ["._ratings.csv", "x/._ratings.csv", "x/ratings.csv"],
   [],
 ];
 const lbMerges = [];
