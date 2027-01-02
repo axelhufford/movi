@@ -193,9 +193,20 @@ extension Push: UNUserNotificationCenterDelegate {
         [.banner, .list, .sound]
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let link = (response.notification.request.content.userInfo["link"] as? String).flatMap(URL.init(string:))
-        await MainActor.run { self.opened = link }
+    /// Not the async form of this: that one answers iOS away from the main thread, which
+    /// closes the app unless it was already open.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        nonisolated(unsafe) let done = completionHandler // called once, on the main thread
+        tapped((response.notification.request.content.userInfo["link"] as? String).flatMap(URL.init(string:))) { done() }
+    }
+
+    /// Keeps where a tapped notification goes, then answers iOS, both on the main thread.
+    nonisolated func tapped(_ link: URL?, done: @escaping @MainActor @Sendable () -> Void) {
+        Task { @MainActor in
+            self.opened = link
+            done()
+        }
     }
 }
 

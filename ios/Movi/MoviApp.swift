@@ -22,8 +22,9 @@ struct MoviApp: App {
                 .environment(updates)
                 .environment(genres)
                 .task { await updates.check() }
-                // A tapped notification opens what it's about, as a link would.
-                .onChange(of: account.push.opened) { _, url in
+                // A tapped notification opens what it's about, as a link would. It may have
+                // been what started the app, and come before this was watching.
+                .onChange(of: account.push.opened, initial: true) { _, url in
                     guard let url else { return }
                     account.push.opened = nil
                     if let opened = WebLink(url) { webLink = opened }
